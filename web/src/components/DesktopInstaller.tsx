@@ -103,7 +103,7 @@ export function DesktopInstaller() {
         ? `Checking package: ${verified}%`
         : status?.progress?.detail || "Starting installation…"
       : status?.progress?.runtimeVersion
-        ? `OMP runtime verified · ${status.progress.runtimeVersion}`
+        ? `Pi runtime verified · ${status.progress.runtimeVersion}`
         : "No administrator access is needed. You can uninstall from Windows Settings.";
 
   async function close() {
@@ -167,9 +167,9 @@ export function DesktopInstaller() {
           </h1>
           <p>
             {status?.installed
-              ? freshInstall ? "Continue to set up OMP and connect your providers." : "Your chats and settings are ready in Oh My GUI."
-              : freshInstall ? "Install for your account and bring the OMP runtime up to date."
-                : "Your chats and settings are kept. The OMP runtime will also be checked for updates."}
+              ? freshInstall ? "Continue to set up Pi and connect your providers." : "Your chats and settings are ready in Oh My GUI."
+              : freshInstall ? "Install for your account and bring the Pi runtime up to date."
+                : "Your chats and settings are kept. The Pi runtime will also be checked for updates."}
           </p>
           <div className="desktop-setup-inset desktop-installer-progress">
             <div className="flex items-center gap-3">

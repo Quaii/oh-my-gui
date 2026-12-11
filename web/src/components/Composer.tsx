@@ -1,8 +1,4 @@
 import { PermissionControl } from "./PermissionControl";
-import { VoiceControls } from './VoiceControls';
-import { appendDictation } from '../lib/dictation-draft';
-import { useWordCompletion } from '../lib/use-word-completion';
-import {supportsFastMode} from "../lib/model-capabilities";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@/components/ui/dropdown-menu";
 import { ContextUsage } from "./ContextUsage";
 import { Attachment, AttachmentContent, AttachmentTitle, AttachmentDescription, AttachmentMedia, AttachmentActions, AttachmentAction } from "@/components/ui/attachment";
@@ -11,7 +7,7 @@ import { PromptBox } from "@/components/ui/prompt-box";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import type { ChatState } from "../lib/store";
-import { Brain, ChevronDown, ListPlus, Paperclip, Search, X, Zap } from "lucide-react";
+import { Brain, ChevronDown, ListPlus, Paperclip, Search, X } from "lucide-react";
 import type { DraftImage } from "../lib/composer-queue";
 import type { ComposerQueue } from "../lib/use-composer-queue";
 import { QueuedMessages } from "./QueuedMessages";
@@ -31,14 +27,13 @@ export interface ComposerProps {
   queue: ComposerQueue;
   onModelChange: (provider: string, id: string) => void;
   onThinkingChange: (level: string) => void;
-  onToggleFast: () => void;
   onSlash: (name: string) => void;
   /** Text pushed in from "edit and resend"; n increments to force a reset. */
   seed?: { text: string; n: number } | null;
   onSeedConsumed?: () => void;
 }
 
-const PLACEHOLDERS = ["Give OMP a task, or ask a question…", "Describe the next feature you want to build…", "Ask OMP to explore this codebase…"];
+const PLACEHOLDERS = ["Give Pi a task, or ask a question…", "Describe the next feature you want to build…", "Ask Pi to explore this codebase…"];
 
 const MAX_IMAGES = 6;
 const MAX_BYTES = 8 * 1024 * 1024;
@@ -80,8 +75,6 @@ export function Composer(props: ComposerProps) {
   const running = !!st?.isStreaming || chat.running;
   const model = st?.model;
   const key = draftKey(chat.key);
-  const [cursor, setCursor] = useState(0), [focused, setFocused] = useState(false), [composing, setComposing] = useState(false);
-  const completion = useWordCompletion(chat.key, text, cursor, focused && !composing && chat.loaded);
 
   /* ---- per-thread draft persistence (spec §2.3 / §6.2) ---- */
   useEffect(() => {
@@ -137,17 +130,6 @@ export function Composer(props: ComposerProps) {
     requestAnimationFrame(() => taRef.current?.focus());
   }, [chat.editorUpdate, chat.key, draftText]);
   useEffect(() => {
-    const receive = (event: Event) => {
-      const result = event as CustomEvent<{ owner: string; text: string }>;
-      if (result.detail.owner !== chat.key) return;
-      event.preventDefault();
-      setText(previous => appendDictation(previous, result.detail.text));
-    };
-    window.addEventListener('omp:dictation-result', receive);
-    return () => window.removeEventListener('omp:dictation-result', receive);
-  }, [chat.key, editId]);
-
-  useEffect(() => {
     if (!notice) return;
     const t = window.setTimeout(() => setNotice(null), 4000);
     return () => window.clearTimeout(t);
@@ -201,13 +183,6 @@ export function Composer(props: ComposerProps) {
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     // never swallow IME composition keys
     if (e.nativeEvent.isComposing) return;
-    if (e.key === 'Tab' && !palette.open && completion.prediction && completion.prediction.text === text && cursor === text.length) {
-      e.preventDefault();
-      const accepted = completion.dismiss(true);
-      if (accepted) { setText(text + accepted.suffix); setCursor(text.length + accepted.suffix.length); }
-      return;
-    }
-    if (e.key === 'Escape' && completion.prediction) { completion.dismiss(); return; }
     if (editId && e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
@@ -307,7 +282,7 @@ export function Composer(props: ComposerProps) {
         </div>
       )}
 
-      {extensionBackup !== null && !editId && <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">OMP updated the draft.<button className="underline" onClick={() => { setDraftText(extensionBackup); setExtensionBackup(null); }}>Undo</button><button className="ml-auto" aria-label="Dismiss draft update" onClick={() => setExtensionBackup(null)}><X className="size-3" /></button></div>}
+      {extensionBackup !== null && !editId && <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">Pi updated the draft.<button className="underline" onClick={() => { setDraftText(extensionBackup); setExtensionBackup(null); }}>Undo</button><button className="ml-auto" aria-label="Dismiss draft update" onClick={() => setExtensionBackup(null)}><X className="size-3" /></button></div>}
       {notice && (
         <div className="mb-2 rounded-md border-0 bg-primary/10 px-2.5 py-1 text-[11.5px] text-primary">
           {notice}
@@ -325,7 +300,6 @@ export function Composer(props: ComposerProps) {
       <PromptBox
           trailingActions={<>
             <ContextUsage usage={st?.contextUsage} stats={props.stats}/>
-            <VoiceControls chat={chat} draft={text} insert={spoken => setText(previous => appendDictation(previous, spoken))}/>
             {running && !editId && (text.trim() || images.length > 0) && <Tooltip>
               <TooltipTrigger asChild>
                 <Button variant="ghost" size="icon-sm" aria-label="Queue message" disabled={permissionsPending || submitting} onClick={() => submit()}>
@@ -349,16 +323,9 @@ export function Composer(props: ComposerProps) {
         placeholder={editId ? "Edit queued message…" : running ? "Queue a follow-up…" : PLACEHOLDERS}
         hint={null}
         inputRef={taRef as any}
-        completion={completion.prediction?.text === text ? completion.prediction.suffix : undefined}
         inputProps={{
           onKeyDown,
-          onInput: e => setCursor(e.currentTarget.selectionStart === e.currentTarget.selectionEnd ? e.currentTarget.selectionStart : -1),
-          onSelect: e => setCursor(e.currentTarget.selectionStart === e.currentTarget.selectionEnd ? e.currentTarget.selectionStart : -1),
-          onFocus: e => { setFocused(true); setCursor(e.currentTarget.selectionStart); },
-          onBlur: () => { setFocused(false); completion.dismiss(); },
-          onCompositionStart: () => setComposing(true),
-          onCompositionEnd: () => setComposing(false),
-          "aria-label": editId ? "Edit queued message" : "Message OMP",
+          "aria-label": editId ? "Edit queued message" : "Message Pi",
         }}
         actions={
           <>
@@ -382,23 +349,6 @@ export function Composer(props: ComposerProps) {
             <ChatModelPicker className={chip} model={model} models={models} hidden={props.hiddenModels}
               onVisibilityChange={props.onModelVisibilityChange} onSelect={props.onModelChange} />
             <DropdownMenu open={thinkOpen} onOpenChange={setThinkOpen}><DropdownMenuTrigger asChild><button className={chip} aria-label={`Thinking level: ${st?.thinkingLevel ?? "off"}`}><Brain className="size-3.5"/><span>{st?.thinkingLevel ?? "off"}</span><ChevronDown className="size-3"/></button></DropdownMenuTrigger><DropdownMenuContent side="top" align="start" className="w-52 rounded-2xl p-2"><DropdownMenuLabel className="px-3 pb-2 pt-1 text-xs font-medium text-muted-foreground">Thinking level</DropdownMenuLabel><DropdownMenuRadioGroup value={st?.thinkingLevel || "off"} onValueChange={props.onThinkingChange}>{thinkingLevels.map(level=><DropdownMenuRadioItem key={level} value={level} className="min-h-9 rounded-lg text-[13px] capitalize">{level}</DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu>
-            {supportsFastMode(st?.model) && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  onClick={props.onToggleFast}
-                  className={`${chip} composer-fast-control`}
-                  aria-pressed={!!st?.fastModeEnabled}
-                  aria-label="Fast mode"
-                >
-                  <Zap className="size-3" /><span className="hidden sm:inline">Fast</span>
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="top">
-                {st?.fastModeEnabled ? "Fast mode on · Priority tier" : "Fast mode off"}
-              </TooltipContent>
-            </Tooltip>
-            )}
 
             <PermissionControl launchFlags={props.launchFlags} chatKey={props.chat.key} onPendingChange={setPermissionsPending}/>
 

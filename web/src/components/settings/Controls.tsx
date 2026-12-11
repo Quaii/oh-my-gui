@@ -117,11 +117,11 @@ export function SettingRow({
         <div className="flex items-center gap-2">
           <Label className="setting-label text-foreground" title={setting.key}>{label}</Label>
           {setting.explicit && (
-            <span className="size-1.5 rounded-full bg-primary" title="set explicitly in config.yml" />
+            <span className="size-1.5 rounded-full bg-primary" title="set explicitly in settings.json" />
           )}
         </div>
         {desc && <p className="setting-description">{desc}</p>}
-        {setting.ui?.rpcDefault && <p className="setting-description">When unset, OMP uses its RPC default. Config and launch or session overrides take priority.</p>}
+        {setting.ui?.rpcDefault && <p className="setting-description">When unset, Pi uses its built-in default. Launch and session overrides take priority.</p>}
       </div>
 
       <div className="setting-control flex min-w-0 flex-wrap items-center gap-2">

@@ -1,10 +1,5 @@
 [
   {
-    "type": "negotiate_protocol",
-    "section": "Protocol",
-    "schema": "{ id?: string; type: \"negotiate_protocol\"; protocolVersion: number }"
-  },
-  {
     "type": "prompt",
     "section": "Prompting",
     "schema": "{ id?: string; type: \"prompt\"; message: string; images?: ImageContent[]; streamingBehavior?: \"steer\" | \"followUp\" }"
@@ -20,29 +15,14 @@
     "schema": "{ id?: string; type: \"follow_up\"; message: string; images?: ImageContent[] }"
   },
   {
-    "type": "remove_queued_message",
-    "section": "Prompting",
-    "schema": "{ id?: string; type: \"remove_queued_message\"; message: string; queue: \"steering\" | \"followUp\" }"
-  },
-  {
-    "type": "promote_queued_message",
-    "section": "Prompting",
-    "schema": "{ id?: string; type: \"promote_queued_message\"; message: string }"
-  },
-  {
     "type": "abort",
     "section": "Prompting",
     "schema": "{ id?: string; type: \"abort\" }"
   },
   {
-    "type": "abort_and_prompt",
+    "type": "clear_queue",
     "section": "Prompting",
-    "schema": "{ id?: string; type: \"abort_and_prompt\"; message: string; images?: ImageContent[] }"
-  },
-  {
-    "type": "abort_and_restore_queue",
-    "section": "Prompting",
-    "schema": "{ id?: string; type: \"abort_and_restore_queue\" }"
+    "schema": "{ id?: string; type: \"clear_queue\" }"
   },
   {
     "type": "new_session",
@@ -50,124 +30,9 @@
     "schema": "{ id?: string; type: \"new_session\"; parentSession?: string }"
   },
   {
-    "type": "open_session",
-    "section": "Prompting",
-    "schema": "{ id?: string; type: \"open_session\"; sessionDir: string; provider?: string; modelId?: string }"
-  },
-  {
     "type": "get_state",
     "section": "State",
     "schema": "{ id?: string; type: \"get_state\" }"
-  },
-  {
-    "type": "set_fast_mode",
-    "section": "State",
-    "schema": "{ id?: string; type: \"set_fast_mode\"; enabled: boolean }"
-  },
-  {
-    "type": "set_slow_mode",
-    "section": "State",
-    "schema": "{ id?: string; type: \"set_slow_mode\"; enabled: boolean }"
-  },
-  {
-    "type": "goal",
-    "section": "State",
-    "schema": "{\n\t\t\tid?: string;\n\t\t\ttype: \"goal\";\n\t\t\top: RpcGoalOp;\n\t\t\tobjective?: string;\n\t\t\ttoken_budget?: number;\n\t  }"
-  },
-  {
-    "type": "set_ask_dialog",
-    "section": "State",
-    "schema": "{ id?: string; type: \"set_ask_dialog\"; enabled: boolean }"
-  },
-  {
-    "type": "get_available_commands",
-    "section": "State",
-    "schema": "{ id?: string; type: \"get_available_commands\" }"
-  },
-  {
-    "type": "get_entries",
-    "section": "State",
-    "schema": "{ id?: string; type: \"get_entries\"; since?: string }"
-  },
-  {
-    "type": "get_tree",
-    "section": "State",
-    "schema": "{ id?: string; type: \"get_tree\" }"
-  },
-  {
-    "type": "set_todos",
-    "section": "State",
-    "schema": "{ id?: string; type: \"set_todos\"; phases: TodoPhase[] }"
-  },
-  {
-    "type": "set_host_tools",
-    "section": "State",
-    "schema": "{ id?: string; type: \"set_host_tools\"; tools: RpcHostToolDefinition[] }"
-  },
-  {
-    "type": "set_host_uri_schemes",
-    "section": "State",
-    "schema": "{ id?: string; type: \"set_host_uri_schemes\"; schemes: RpcHostUriSchemeDefinition[] }"
-  },
-  {
-    "type": "set_subagent_subscription",
-    "section": "State",
-    "schema": "{ id?: string; type: \"set_subagent_subscription\"; level: RpcSubagentSubscriptionLevel }"
-  },
-  {
-    "type": "set_event_filter",
-    "section": "State",
-    "schema": "{ id?: string; type: \"set_event_filter\"; events: string[] | null; messageUpdates?: RpcMessageUpdates }"
-  },
-  {
-    "type": "get_subagents",
-    "section": "State",
-    "schema": "{ id?: string; type: \"get_subagents\" }"
-  },
-  {
-    "type": "get_subagent_messages",
-    "section": "State",
-    "schema": "{ id?: string; type: \"get_subagent_messages\"; subagentId?: string; sessionFile?: string; fromByte?: number }"
-  },
-  {
-    "type": "cancel_subagent",
-    "section": "State",
-    "schema": "{ id?: string; type: \"cancel_subagent\"; subagentId: string }"
-  },
-  {
-    "type": "steer_subagent",
-    "section": "State",
-    "schema": "{ id?: string; type: \"steer_subagent\"; subagentId: string; message: string }"
-  },
-  {
-    "type": "live_start",
-    "section": "Live voice",
-    "schema": "{ id?: string; type: \"live_start\"; voice?: string; instructions?: string }"
-  },
-  {
-    "type": "live_connect",
-    "section": "Live voice",
-    "schema": "{ id?: string; type: \"live_connect\"; sdpOffer: string; voice?: string; instructions?: string }"
-  },
-  {
-    "type": "live_stop",
-    "section": "Live voice",
-    "schema": "{ id?: string; type: \"live_stop\" }"
-  },
-  {
-    "type": "live_mute",
-    "section": "Live voice",
-    "schema": "{ id?: string; type: \"live_mute\"; muted?: boolean }"
-  },
-  {
-    "type": "dictation_start",
-    "section": "Dictation",
-    "schema": "{ id?: string; type: \"dictation_start\"; captureId: string }"
-  },
-  {
-    "type": "dictation_stop",
-    "section": "Dictation",
-    "schema": "{ id?: string; type: \"dictation_stop\" }"
   },
   {
     "type": "set_model",
@@ -210,11 +75,6 @@
     "schema": "{ id?: string; type: \"set_follow_up_mode\"; mode: \"all\" | \"one-at-a-time\" }"
   },
   {
-    "type": "set_interrupt_mode",
-    "section": "Queue modes",
-    "schema": "{ id?: string; type: \"set_interrupt_mode\"; mode: \"immediate\" | \"wait\" }"
-  },
-  {
     "type": "compact",
     "section": "Compaction",
     "schema": "{ id?: string; type: \"compact\"; customInstructions?: string }"
@@ -223,11 +83,6 @@
     "type": "set_auto_compaction",
     "section": "Compaction",
     "schema": "{ id?: string; type: \"set_auto_compaction\"; enabled: boolean }"
-  },
-  {
-    "type": "set_cache_warming",
-    "section": "Cache warming",
-    "schema": "{ id?: string; type: \"set_cache_warming\"; mode: CacheWarmingMode }"
   },
   {
     "type": "set_auto_retry",
@@ -255,11 +110,6 @@
     "schema": "{ id?: string; type: \"get_session_stats\" }"
   },
   {
-    "type": "get_session_lease",
-    "section": "Session",
-    "schema": "{ id?: string; type: \"get_session_lease\"; sessionIds: string[] }"
-  },
-  {
     "type": "export_html",
     "section": "Session",
     "schema": "{ id?: string; type: \"export_html\"; outputPath?: string }"
@@ -267,37 +117,32 @@
   {
     "type": "switch_session",
     "section": "Session",
-    "schema": "{ id?: string; type: \"switch_session\"; sessionPath: string; provider?: string; modelId?: string }"
-  },
-  {
-    "type": "branch",
-    "section": "Session",
-    "schema": "{ id?: string; type: \"branch\"; entryId: string }"
+    "schema": "{ id?: string; type: \"switch_session\"; sessionPath: string }"
   },
   {
     "type": "fork",
     "section": "Session",
-    "schema": "{ id?: string; type: \"fork\"; entryId?: string }"
+    "schema": "{ id?: string; type: \"fork\"; entryId: string }"
   },
   {
-    "type": "navigate_tree",
+    "type": "clone",
     "section": "Session",
-    "schema": "{ id?: string; type: \"navigate_tree\"; entryId: string; summarize?: boolean; customInstructions?: string }"
+    "schema": "{ id?: string; type: \"clone\" }"
   },
   {
-    "type": "abort_branch_summary",
+    "type": "get_fork_messages",
     "section": "Session",
-    "schema": "{ id?: string; type: \"abort_branch_summary\" }"
+    "schema": "{ id?: string; type: \"get_fork_messages\" }"
   },
   {
-    "type": "set_label",
+    "type": "get_entries",
     "section": "Session",
-    "schema": "{ id?: string; type: \"set_label\"; entryId: string; label?: string }"
+    "schema": "{ id?: string; type: \"get_entries\"; since?: string }"
   },
   {
-    "type": "get_branch_messages",
+    "type": "get_tree",
     "section": "Session",
-    "schema": "{ id?: string; type: \"get_branch_messages\" }"
+    "schema": "{ id?: string; type: \"get_tree\" }"
   },
   {
     "type": "get_last_assistant_text",
@@ -310,63 +155,13 @@
     "schema": "{ id?: string; type: \"set_session_name\"; name: string }"
   },
   {
-    "type": "handoff",
-    "section": "Session",
-    "schema": "{ id?: string; type: \"handoff\"; customInstructions?: string }"
-  },
-  {
     "type": "get_messages",
-    "section": "Messages",
+    "section": "State",
     "schema": "{ id?: string; type: \"get_messages\" }"
   },
   {
-    "type": "get_messages_page",
-    "section": "Messages",
-    "schema": "{ id?: string; type: \"get_messages_page\"; cursor?: string; limit?: number }"
-  },
-  {
-    "type": "get_login_providers",
-    "section": "Login",
-    "schema": "{ id?: string; type: \"get_login_providers\" }"
-  },
-  {
-    "type": "login",
-    "section": "Login",
-    "schema": "{ id?: string; type: \"login\"; providerId: string }"
-  },
-  {
-    "type": "get_logout_accounts",
-    "section": "Login",
-    "schema": "{ id?: string; type: \"get_logout_accounts\"; providerId: string }"
-  },
-  {
-    "type": "logout",
-    "section": "Login",
-    "schema": "{ id?: string; type: \"logout\"; providerId: string; credentialId: number }"
-  },
-  {
-    "type": "predict_word",
-    "section": "Word prediction",
-    "schema": "{ id?: string; type: \"predict_word\"; text: string; cursor: number }"
-  },
-  {
-    "type": "predict_word_feedback",
-    "section": "Word prediction",
-    "schema": "{\n\t\t\tid?: string;\n\t\t\ttype: \"predict_word_feedback\";\n\t\t\ttext: string;\n\t\t\tcursor: number;\n\t\t\tsuggestion: string;\n\t\t\taccepted: boolean;\n\t  }"
-  },
-  {
-    "type": "btw",
-    "section": "Side questions",
-    "schema": "{ id?: string; type: \"btw\"; question: string; recordId?: string }"
-  },
-  {
-    "type": "btw_cancel",
-    "section": "Side questions",
-    "schema": "{ id?: string; type: \"btw_cancel\"; recordId?: string }"
-  },
-  {
-    "type": "get_btw_history",
-    "section": "Side questions",
-    "schema": "{ id?: string; type: \"get_btw_history\" }"
+    "type": "get_commands",
+    "section": "Discoverable commands",
+    "schema": "{ id?: string; type: \"get_commands\" }"
   }
 ]

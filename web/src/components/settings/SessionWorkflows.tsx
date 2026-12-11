@@ -7,9 +7,14 @@ import { Textarea } from "../ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { Group } from "./Controls";
 import { flattenNativeTree } from "../../lib/native-tree";
-import { HostIntegration } from "./HostIntegration";
 
 type Command = (command: any) => Promise<any>;
+
+/**
+ * Advanced session diagnostics for the Pi surface: tree reads and navigation,
+ * fork/clone, compaction, retry/model cycling and shell execution. Pi has no
+ * native goals or side questions; those are extension territory.
+ */
 export function SessionWorkflows({
   chat,
   cmd,
@@ -17,30 +22,24 @@ export function SessionWorkflows({
   chat: ChatState;
   cmd: Command;
 }) {
-  const [objective, setObjective] = useState(""),
-    [budget, setBudget] = useState("");
   const [entries, setEntries] = useState<any[]>([]),
-    [entryId, setEntryId] = useState(""),
-    [label, setLabel] = useState("");
-  const [summarize, setSummarize] = useState(false),
-    [instructions, setInstructions] = useState("");
+    [entryId, setEntryId] = useState("");
+  const [label, setLabel] = useState("");
+  const [summarize, setSummarize] = useState(false);
+  const [instructions, setInstructions] = useState("");
   const [shell, setShell] = useState(""),
     [exclude, setExclude] = useState(true),
     [shellOutput, setShellOutput] = useState("");
-  const [question, setQuestion] = useState(""),
-    [topic, setTopic] = useState("");
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(""),
     [result, setResult] = useState("");
-  const [directory, setDirectory] = useState("");
-  const goal = chat.state?.goal?.goal ?? chat.state?.goal;
   async function run(command: any, receive?: (data: any) => void) {
     setError("");
     setBusy(command.type);
     try {
       const response = await cmd(command);
       if (!response?.ok)
-        throw new Error(response?.error || "OMP did not accept the command");
+        throw new Error(response?.error || "Pi did not accept the command");
       receive?.(response.data);
       return response.data;
     } catch (e: any) {
@@ -65,79 +64,6 @@ export function SessionWorkflows({
           {result}
         </p>
       )}
-      <Group title="Goal">
-        <div className="space-y-3 py-4">
-          {goal?.objective ? (
-            <>
-              <p className="text-sm">{goal.objective}</p>
-              <p className="text-xs text-muted-foreground">
-                {goal.status} · {goal.tokensUsed?.toLocaleString() ?? "—"}
-                {goal.tokenBudget
-                  ? ` / ${goal.tokenBudget.toLocaleString()}`
-                  : ""}{" "}
-                tokens · {goal.timeUsedSeconds ?? 0}s
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {["pause", "resume", "drop"].map((op) => (
-                  <Button
-                    key={op}
-                    size="sm"
-                    variant="outline"
-                    disabled={!!busy}
-                    onClick={() => void run({ type: "goal", op })}
-                  >
-                    {op}
-                  </Button>
-                ))}
-              </div>
-            </>
-          ) : (
-            <>
-              <Textarea
-                rows={2}
-                aria-label="Goal objective"
-                placeholder="What should the agent accomplish?"
-                value={objective}
-                onChange={(e) => setObjective(e.target.value)}
-              />
-              <Input
-                type="number"
-                min={1}
-                step={1}
-                aria-label="Optional goal token budget"
-                placeholder="Token budget (optional)"
-                value={budget}
-                onChange={(e) => setBudget(e.target.value)}
-              />
-              <Button
-                size="sm"
-                disabled={
-                  !!busy ||
-                  !objective.trim() ||
-                  (!!budget &&
-                    (!Number.isSafeInteger(Number(budget)) ||
-                      Number(budget) < 1))
-                }
-                onClick={() =>
-                  void run({
-                    type: "goal",
-                    op: "create",
-                    objective,
-                    ...(budget ? { token_budget: Number(budget) } : {}),
-                  })
-                }
-              >
-                Start goal
-              </Button>
-            </>
-          )}
-          <p className="text-xs text-muted-foreground">
-            Automatic goal continuation follows OMP’s goal.continuationModes
-            configuration.
-          </p>
-        </div>
-      </Group>
-
       <Group title="Branches and checkpoints">
         <div className="space-y-3 py-4">
           <div className="flex flex-wrap gap-2">
@@ -162,21 +88,6 @@ export function SessionWorkflows({
               }
             >
               Append history
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() =>
-                void run({ type: "get_branch_messages" }, (data) =>
-                  setResult(
-                    data.messages
-                      .map((message: any) => message.text)
-                      .join("\n\n"),
-                  ),
-                )
-              }
-            >
-              Read active branch
             </Button>
           </div>
           {entries.length > 0 && (
@@ -207,58 +118,49 @@ export function SessionWorkflows({
                 />
                 Summarize the abandoned branch (uses the session model)
               </label>
-              <Textarea
-                rows={2}
-                value={instructions}
-                onChange={(e) => setInstructions(e.target.value)}
-                aria-label="Summary and handoff instructions"
-                placeholder="Optional summary or handoff instructions"
-              />
               <div className="flex flex-wrap gap-2">
-                {[
-                  {
-                    title: "Continue here",
-                    command: {
-                      type: "navigate_tree",
-                      entryId,
-                      summarize,
-                      customInstructions: instructions || undefined,
-                    },
-                  },
-                  {
-                    title: "Branch here",
-                    command: { type: "branch", entryId },
-                  },
-                  { title: "Fork here", command: { type: "fork", entryId } },
-                  {
-                    title: "Set label",
-                    command: {
-                      type: "set_label",
-                      entryId,
-                      label: label || undefined,
-                    },
-                  },
-                ].map((action) => (
-                  <Button
-                    key={action.title}
-                    size="sm"
-                    variant="outline"
-                    disabled={!entryId || !!busy}
-                    onClick={() => void run(action.command)}
-                  >
-                    {action.title}
-                  </Button>
-                ))}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!entryId || !!busy}
+                  onClick={() => void run({ type: "navigate_tree", entryId, summarize, customInstructions: instructions || undefined })}
+                >
+                  Continue here
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!entryId || !!busy}
+                  onClick={() => void run({ type: "fork", entryId })}
+                >
+                  Fork here
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!entryId || !!busy}
+                  onClick={() => void run({ type: "set_label", entryId, label: label || undefined })}
+                >
+                  Set label
+                </Button>
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => void run({ type: "abort_branch_summary" })}
+                  disabled={!!busy}
+                  onClick={() => void run({ type: "clone" }, () => setResult("Cloned the active branch into a new session."))}
                 >
-                  Stop summary
+                  Clone session
                 </Button>
               </div>
             </>
           )}
+          <Textarea
+            rows={2}
+            value={instructions}
+            onChange={(e) => setInstructions(e.target.value)}
+            aria-label="Summary and compaction instructions"
+            placeholder="Optional summary or compaction instructions"
+          />
           <div className="flex flex-wrap gap-2">
             <Button
               size="sm"
@@ -272,27 +174,6 @@ export function SessionWorkflows({
               }
             >
               Compact with instructions
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!!busy}
-              onClick={() =>
-                void run(
-                  {
-                    type: "handoff",
-                    customInstructions: instructions || undefined,
-                  },
-                  (data) =>
-                    setResult(
-                      data?.savedPath
-                        ? `Handoff saved to ${data.savedPath}`
-                        : "OMP returned no saved handoff path.",
-                    ),
-                )
-              }
-            >
-              Create handoff
             </Button>
             <Button
               size="sm"
@@ -310,59 +191,6 @@ export function SessionWorkflows({
       </Group>
       <Group title="Session execution">
         <div className="space-y-3 py-4">
-          <label className="block space-y-2 text-sm">
-            Open a session directory
-            <Input
-              aria-label="Session directory"
-              value={directory}
-              onChange={(e) => setDirectory(e.target.value)}
-              placeholder="Folder containing an OMP session"
-            />
-          </label>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!directory.trim() || !!busy}
-            onClick={() =>
-              void run({ type: "open_session", sessionDir: directory })
-            }
-          >
-            Open directory session
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() =>
-              void run(
-                {
-                  type: "get_session_lease",
-                  sessionIds: [chat.state?.sessionId].filter(Boolean),
-                },
-                (data) => setResult(JSON.stringify(data, null, 2)),
-              )
-            }
-          >
-            Check session ownership
-          </Button>
-          <div className="flex items-center justify-between gap-3 text-sm">
-            <span>Interrupt delivery</span>
-            <Select value={chat.state?.interruptMode ?? "immediate"} onValueChange={mode => void run({ type: "set_interrupt_mode", mode })}>
-              <SelectTrigger aria-label="Interrupt delivery" size="sm" className="min-w-28"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="immediate">Immediate</SelectItem>
-                <SelectItem value="wait">Wait</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="flex items-center justify-between gap-3 text-sm">
-            <span>Cache warming</span>
-            <Select defaultValue="" onValueChange={mode => void run({ type: "set_cache_warming", mode }, data => setResult(`Cache warming: ${data.mode}`))}>
-              <SelectTrigger aria-label="Cache warming" size="sm" className="min-w-28"><SelectValue placeholder="Set mode…" /></SelectTrigger>
-              <SelectContent>
-                {["off", "streaming", "idle"].map(mode => <SelectItem key={mode} value={mode}>{mode}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
           <div className="flex flex-wrap gap-2">
             <Button
               size="sm"
@@ -430,82 +258,9 @@ export function SessionWorkflows({
               {shellOutput}
             </pre>
           )}
-        </div>
-      </Group>
-      <HostIntegration chatKey={chat.key} />
-      <Group title="Side questions">
-        <div className="space-y-3 py-4">
           <p className="text-xs text-muted-foreground">
-            An ephemeral model answer using this session’s context. It does not
-            edit files or join the main transcript.
+            Cache warming, steering and follow-up delivery are Pi settings; manage them in All settings.
           </p>
-          <Select value={topic ? `topic:${topic}` : "none"} onValueChange={value => setTopic(value === "none" ? "" : value.slice(6))}>
-            <SelectTrigger aria-label="Side-question topic" className="w-full"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="none">New topic</SelectItem>
-              {chat.sideQuestions.map(record => <SelectItem key={record.id} value={`topic:${record.id}`}>{record.question}</SelectItem>)}
-            </SelectContent>
-          </Select>
-          <Textarea
-            rows={2}
-            aria-label="Side question"
-            value={question}
-            onChange={(e) => setQuestion(e.target.value)}
-            placeholder="Ask a side question…"
-          />
-          <div className="flex gap-2">
-            <Button
-              size="sm"
-              disabled={!question.trim() || !!busy}
-              onClick={() =>
-                void run(
-                  {
-                    type: "btw",
-                    question,
-                    ...(topic ? { recordId: topic } : {}),
-                  },
-                  () => setQuestion(""),
-                )
-              }
-            >
-              Ask
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() =>
-                void run({
-                  type: "btw_cancel",
-                  ...(topic ? { recordId: topic } : {}),
-                })
-              }
-            >
-              Stop answer
-            </Button>
-          </div>
-          {chat.sideQuestions.map((record) => (
-            <details
-              key={record.id}
-              open={record.status === "running"}
-              className="rounded-lg border p-3"
-            >
-              <summary className="cursor-pointer text-sm">
-                {record.question}{" "}
-                <span className="text-xs text-muted-foreground">
-                  {record.status}
-                </span>
-              </summary>
-              {[record, ...(record.followUps ?? [])].map((turn, i) => (
-                <div key={i} className="mt-3 whitespace-pre-wrap text-sm">
-                  {i > 0 && <p className="mb-2 font-medium">{turn.question}</p>}
-                  {turn.answer}
-                  {turn.error && (
-                    <p className="text-destructive">{turn.error}</p>
-                  )}
-                </div>
-              ))}
-            </details>
-          ))}
         </div>
       </Group>
     </div>

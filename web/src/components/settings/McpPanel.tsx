@@ -363,7 +363,7 @@ export function McpPanel({ cwd, projectPath, onRestart }: { cwd: string; project
         </Group>
       )}
 
-      {Object.keys(live ?? {}).some(name => !names.includes(name)) && <Group title="Also discovered by OMP">
+      {Object.keys(live ?? {}).some(name => !names.includes(name)) && <Group title="Also discovered by Pi">
         {Object.entries(live ?? {}).filter(([name]) => !names.includes(name)).map(([name, server]) => (
           <div key={name} className="min-w-0 border-b border-border py-3 last:border-0">
             <div className="break-words text-sm font-medium">{name}</div>

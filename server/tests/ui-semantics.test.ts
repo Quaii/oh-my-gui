@@ -8,9 +8,11 @@ test('keyboard hints distinguish Windows, macOS, and Linux without changing the 
  assert.equal(shortcutLabel('K','windows'),'Ctrl+K');assert.equal(shortcutLabel('K','mac'),'⌘K');assert.equal(shortcutLabel('E','mac',true),'⌘⇧E');
 });
 test('built-in tools and tool behavior settings have semantic icons instead of the shared wrench fallback',()=>{
- const native=['read','edit','write','bash','grep','glob','find','eval','task','wait','todo','ask','web_search','lsp','ast_edit','debug','ida','ast_grep','github','checkpoint','rewind','context_notes','new_context','retain','recall','reflect','memory_edit','learn','manage_skill','security_scan'];
+ const native=['read','edit','write','bash','powershell','grep','find','ls'];
  for(const name of native)assert.notEqual(toolIconName(name),'Wrench',name);
- const screenshotTools=['debug','ida','ast_grep','github','checkpoint','manage_skill','security_scan'];assert.equal(new Set(screenshotTools.map(toolIconName)).size,screenshotTools.length);
+ assert.equal(new Set(native.map(toolIconName)).size,native.length);
+ const extension=['web_search','github','todo','task','codemode','tool_search'];
+ for(const name of extension)assert.notEqual(toolIconName(name),'Wrench',name);
  const schema=JSON.parse(readFileSync(new URL('../data/settings-ui.json',import.meta.url),'utf8'));for(const key of Object.keys(schema).filter(k=>k.startsWith('tools.')))assert.ok(toolSettingIconName(key),key);
  assert.equal(toolIconName('unknown-extension-tool'),'Wrench');assert.ok(Object.keys(TOOL_ICON_NAMES).length>=native.length);
 });

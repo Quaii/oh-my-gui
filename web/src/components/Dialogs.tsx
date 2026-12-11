@@ -120,7 +120,7 @@ function NativeDialog({
           <DialogTitle className="whitespace-pre-wrap text-sm">
             {d.method === "confirm"
               ? "Permission requested"
-              : d.authProvider ? "Complete provider sign-in" : d.title || "A question from OMP"}
+              : d.authProvider ? "Complete provider sign-in" : d.title || "A question from Pi"}
             {count > 1 && (
               <span className="ml-2 text-xs text-muted-foreground">
                 {count} pending
@@ -132,11 +132,10 @@ function NativeDialog({
               (d.method === "ask"
                 ? "Choose an option or write your own answer."
                 : d.authProvider
-                  ? "OMP uses the callback to complete sign-in."
+                  ? "The extension uses the callback to complete sign-in."
                   : "Your response is sent to the running agent.")}
           </DialogDescription>
           {authLink && <AuthLinkActions link={authLink} />}
-          {d.authProvider === 'zai-coding-plan' && <p className="text-xs text-muted-foreground">If the browser offers to open Z Code, cancel and paste the final redirect URL or code here.</p>}
         </DialogHeader>
         <div
           className="max-h-[60vh] space-y-4 overflow-auto p-5"

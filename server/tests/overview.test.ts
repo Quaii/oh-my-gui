@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {durableTodo,currentTodoPhases} from "../src/overview.ts";
+import {overviewWork} from "../src/overview.ts";
 import {projectForSession} from "../../shared/workspace.ts";
 test("project membership uses real folder boundaries and prefers the closest registered project",()=>{
  const projects=[{path:"C:\\Work\\app"},{path:"C:\\Work\\app\\nested"}];
@@ -8,11 +8,12 @@ test("project membership uses real folder boundaries and prefers the closest reg
  assert.equal(projectForSession({cwd:"c:/WORK/app/nested/src"},projects),projects[1]);
  assert.equal(projectForSession({cwd:"/Work/App"},[{path:"/work/app"}]),undefined);
 });
-test("unfinished work follows the active transcript branch and ignores failed or view-only snapshots",()=>{
- const phases=[{name:"Plan",tasks:[{content:"Ship",status:"pending"}]}];
- assert.equal(durableTodo({type:"message",message:{role:"toolResult",toolName:"todo",isError:true,details:{phases}}}),undefined);
- assert.equal(durableTodo({type:"message",message:{role:"toolResult",toolName:"todo",details:{op:"view",phases}}}),undefined);
- assert.deepEqual(durableTodo({type:"custom",customType:"user_todo_edit",data:{phases}}),phases);
- assert.deepEqual(currentTodoPhases([{id:"a",parentId:null,phases},{id:"b",parentId:"a",phases:[]},{id:"other",parentId:"a"}]),phases);
- assert.deepEqual(currentTodoPhases([{id:"a",parentId:null,phases},{id:"b",parentId:"a",phases:[]}]),[]);
+test("overview lists only sessions with a live run and never invents task state",async()=>{
+ const sessions=[
+  {path:"/s/running.jsonl",name:"Running chat",preview:"first prompt",updatedAt:"2026-11-14T12:00:00Z"},
+  {path:"/s/idle.jsonl",name:"Idle chat",preview:"older",updatedAt:"2026-11-15T12:00:00Z"},
+ ] as any[];
+ const work=await overviewWork(sessions,[{state:{sessionFile:"/s/running.jsonl",isStreaming:true}},{state:{sessionFile:"/s/idle.jsonl",isStreaming:false}}]);
+ assert.deepEqual(work,[{session:sessions[0],title:"Running chat",running:true}]);
+ assert.deepEqual(await overviewWork(sessions,[]),[]);
 });

@@ -25,7 +25,7 @@ export function webSources(input:any):SearchSource[]{
   const url=value.url??value.link??value.href;if(typeof url==='string')add(url,value.title??value.name,value.snippet??value.description);
   for(const key of ['sources','results','details','content','text','data'])visit(value[key],depth+1);
  };
- // Native OMP provides result pages here. Links quoted inside snippets are not search results.
+ // The native search tool provides result pages here. Links quoted inside snippets are not search results.
  const nativeSources=input?.details?.response?.sources??input?.response?.sources;
  if(Array.isArray(nativeSources)){
   visit(nativeSources);

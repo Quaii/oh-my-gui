@@ -1,7 +1,7 @@
 /**
  * Client-side session metadata (pin, archive, and sidebar project).
  *
- * OMP stores a session's name in the JSONL file (RPC `set_session_name`), but
+ * Pi stores a session's name in the JSONL file (RPC `set_session_name`), but
  * it has no notion of pinning or archiving a thread. Rather than fake a
  * backend, these preferences live in localStorage keyed by session path. They
  * are only used for organization — deleting the session drops them, and they

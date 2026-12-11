@@ -11,13 +11,13 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuPortal,
   DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuSubContent, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Cpu, ChartNoAxesCombined, MessagesSquare, Workflow, Terminal, Boxes, KeyRound, MousePointer2, Wrench, ListTodo, Sparkles, Puzzle, FileText, Network, Command, Library, Brain, FolderOpen, Palette, SlidersHorizontal, FileCode2, ShieldCheck, Info, ChevronsLeft, ChevronsRight, ChevronRight } from "../NavigationIcons";
+import { Cpu, ChartNoAxesCombined, MessagesSquare, Workflow, Terminal, Boxes, KeyRound, MousePointer2, Wrench, Puzzle, FileText, Network, Command, Library, Palette, SlidersHorizontal, FileCode2, ShieldCheck, Info, ChevronsLeft, ChevronsRight, ChevronRight } from "../NavigationIcons";
 
 const advanced = {
   section: "Advanced", items: [
     { id: "native", label: "Runtime maintenance", icon: Command },
     { id: "all", label: "All settings", icon: SlidersHorizontal },
-    { id: "config", label: "config.yml", icon: FileCode2 },
+    { id: "config", label: "settings.json", icon: FileCode2 },
     { id: "capabilities", label: "Runtime capabilities", icon: ShieldCheck },
   ],
 } as const;
@@ -36,21 +36,18 @@ export const SETTINGS_GROUPS = [
     { id: "session", label: "Session", icon: MessagesSquare },
     { id: "interaction", label: "Interaction", icon: MousePointer2 },
     { id: "tools", label: "Tools", icon: Wrench },
-    { id: "tasks", label: "Tasks", icon: ListTodo },
     { id: "commands", label: "Commands", icon: Command },
     { id: "context", label: "Context", icon: Library },
-    { id: "memory", label: "Memory", icon: Brain },
-    { id: "files", label: "Files", icon: FolderOpen },
     { id: "shell", label: "Shell", icon: Terminal },
   ] },
   { section: "Customize the agent", items: [
     { id: "skills", label: "Skills", icon: Library },
-    { id: "personas", label: "Personas", icon: Sparkles },
     { id: "context-files", label: "Prompts & rules", icon: FileText },
     { id: "extensions", label: "Extensions", icon: Puzzle },
     { id: "mcp", label: "MCP servers", icon: Network },
   ] },
   { section: "System", items: [
+    { id: "network", label: "Network", icon: Network },
     { id: "runtime", label: "Installation", icon: Cpu },
     { id: "updates", label: "Updates & changelog", icon: RotateCcw },
     { id: "about", label: "About & credits", icon: Info },

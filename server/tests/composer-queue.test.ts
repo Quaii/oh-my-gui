@@ -16,7 +16,7 @@ test("queue reorders by draft ID and preserves duplicate prompts and attachments
   assert.deepEqual(items, [first, second]);
 });
 
-test("follow-ups wait for native work and Steer sends exactly one interrupt request with attachments", async () => {
+test("follow-ups wait for native work and Steer aborts then sends exactly one prompt with attachments", async () => {
   const requests: Record<string, unknown>[] = [];
   const state = { sessionId: "session-one", isStreaming: true };
   const owner = queueOwner("new-bridge", state)!;
@@ -33,7 +33,8 @@ test("follow-ups wait for native work and Steer sends exactly one interrupt requ
   assert.equal(await deliverComposerDraft({ ...options, interrupt: true }), "sent");
   assert.deepEqual(requests.slice(1), [
     { type: "get_state" },
-    { type: "abort_and_prompt", message: second.text, images: [{ type: "image", data: "aW1hZ2U=", mimeType: "image/png" }] },
+    { type: "abort" },
+    { type: "prompt", message: second.text, images: [{ type: "image", data: "aW1hZ2U=", mimeType: "image/png" }] },
   ]);
   assert.equal(await deliverComposerDraft({
     ...options, interrupt: false,

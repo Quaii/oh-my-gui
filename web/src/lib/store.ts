@@ -47,8 +47,6 @@ export interface ChatState {
   messages: AnyRec[];
   live: AnyRec | null;
   tools: Record<string, ToolRun>;
-  todos: any[];
-  subagents: AnyRec[];
   dialogs: DialogRequest[];
   toasts: Toast[];
   widgets: Record<string, { lines: string[]; placement: string }>;
@@ -61,9 +59,6 @@ export interface ChatState {
   outputs: { id: string; text: string; kind: string; at: number }[];
   editorUpdate: { id: string; text: string } | null;
   authLinks: { id: string; url: string; instructions?: string; authProvider?: string }[];
-  sideQuestions: AnyRec[];
-  dictation: AnyRec | null;
-  voice: { phase: string; input?: number; output?: number; error?: string; turns: AnyRec[] };
 }
 
 export const initialChat: ChatState = {
@@ -74,8 +69,6 @@ export const initialChat: ChatState = {
   messages: [],
   live: null,
   tools: {},
-  todos: [],
-  subagents: [],
   dialogs: [],
   toasts: [],
   widgets: {},
@@ -88,9 +81,6 @@ export const initialChat: ChatState = {
   outputs: [],
   editorUpdate: null,
   authLinks: [],
-  sideQuestions: [],
-  dictation: null,
-  voice: { phase: 'off', turns: [] },
 };
 
 function pushToast(s: ChatState, kind: Toast["kind"], text: string): ChatState {
@@ -170,53 +160,8 @@ export function chatReducer(s: ChatState, rec: AnyRec): ChatState {
       const kind = rec.type.endsWith('error') ? 'error' : rec.level ?? rec.severity ?? 'info';
       return { ...s, outputs: [...s.outputs.slice(-63), { id, text: String(text), kind, at: rec.uiReceivedAt ?? Date.now() }] };
     }
-    case 'session_info_update':
-      return { ...s, title: rec.title ?? s.title };
-    case 'config_update':
-      return { ...s, state: { ...s.state, ...(rec.model ? { model: rec.model } : {}), ...(rec.thinkingLevel ? { thinkingLevel: rec.thinkingLevel } : {}) } };
-    case 'goal_updated':
-      return { ...s, state: { ...s.state, goal: rec.state ?? (rec.goal ? { goal: rec.goal } : null) } };
-    case 'subagents_snapshot': {
-      const activeIds = new Set((rec.subagents ?? []).map((agent: AnyRec) => agent.id));
-      return { ...s, subagents: [...(rec.subagents ?? []), ...s.subagents.filter(agent => !activeIds.has(agent.id) && ['completed', 'done', 'aborted', 'cancelled', 'failed', 'error'].includes(agent.status))].slice(0, 50) };
-    }
-    case 'subagent_lifecycle': {
-      const payload = rec.payload;
-      if (!payload?.id) return s;
-      const existing = s.subagents.find(agent => agent.id === payload.id);
-      if (existing?.parentToolCallId && payload.parentToolCallId && existing.parentToolCallId !== payload.parentToolCallId && payload.status !== 'started') return s;
-      const agent = { ...existing, ...payload, status: payload.status === 'started' ? 'running' : payload.status, lastUpdate: Date.now() };
-      return { ...s, subagents: [agent, ...s.subagents.filter(current => current.id !== agent.id)].slice(0, 50) };
-    }
-    case 'subagent_progress': {
-      const payload = rec.payload, id = payload?.progress?.id;
-      return { ...s, subagents: s.subagents.map(agent => agent.id === id && (!payload.parentToolCallId || !agent.parentToolCallId || agent.parentToolCallId === payload.parentToolCallId) ? { ...agent, ...payload, ...payload.progress, progress: payload.progress, lastUpdate: Date.now() } : agent) };
-    }
-    case 'subagent_event':
-      return { ...s, subagents: s.subagents.map(agent => agent.id === rec.payload?.id ? { ...agent, lastEvent: rec.payload.event?.type, lastUpdate: Date.now() } : agent) };
-    case 'btw_history':
-      return { ...s, sideQuestions: rec.records ?? [] };
-    case 'dictation_state':
-    case 'dictation_transcript':
-      return { ...s, dictation: { ...(s.dictation?.captureId === rec.captureId ? s.dictation : {}), ...rec } };
-    case 'dictation_end':
-      return { ...s, dictation: { ...rec, state: 'ended' } };
-    case 'live_phase':
-      return { ...s, voice: { ...s.voice, phase: rec.phase } };
-    case 'live_levels':
-      return { ...s, voice: { ...s.voice, input: rec.input, output: rec.output } };
-    case 'live_transcript':
-      return { ...s, voice: { ...s.voice, turns: [...s.voice.turns.filter(turn => turn.role !== rec.role || turn.turn !== rec.turn), rec].slice(-100) } };
-    case 'live_end':
-      return { ...s, voice: { ...s.voice, phase: 'off', error: rec.error, input: 0, output: 0 } };
-    case 'btw_record':
-      return { ...s, sideQuestions: [rec.record, ...s.sideQuestions.filter(record => record.id !== rec.record.id)] };
-    case 'btw_delta':
-      return { ...s, sideQuestions: s.sideQuestions.map(record => {
-        if (record.id !== rec.recordId) return record;
-        if (!record.followUps?.length) return { ...record, answer: (record.answer ?? '') + rec.delta };
-        return { ...record, followUps: record.followUps.map((turn: AnyRec, index: number) => index === record.followUps.length - 1 ? { ...turn, answer: (turn.answer ?? '') + rec.delta } : turn) };
-      }) };
+    case 'queue_update':
+      return { ...s, state: s.state && { ...s.state, pendingMessageCount: (rec.steering?.length ?? 0) + (rec.followUp?.length ?? 0) } };
     case "snapshot": {
       const st = rec.state ?? s.state;
       const changed = s.state?.sessionId && st?.sessionId && s.state.sessionId !== st.sessionId;
@@ -227,30 +172,23 @@ export function chatReducer(s: ChatState, rec: AnyRec): ChatState {
         messages: rec.messages ?? [],
         live: null,
         tools: {},
-        todos: st?.todoPhases ?? s.todos,
         title: st?.sessionName ?? s.title,
         running: !!st?.isStreaming,
         error: null,
-        ...(changed ? { outputs: [], authLinks: [], sideQuestions: [], statuses: {}, widgets: {}, subagents: [], editorUpdate: null } : {}),
+        ...(changed ? { outputs: [], authLinks: [], statuses: {}, widgets: {}, editorUpdate: null } : {}),
       };
     }
     case "snapshot_error":
       return { ...s, loaded: true, error: rec.message ?? "failed to load session" };
     case "bridge_exit":
-      return { ...s, connected: false, running: false, error: `omp exited (code ${rec.code ?? "?"})` };
+      return { ...s, connected: false, running: false, error: `Pi session ended (code ${rec.code ?? "?"})` };
     case "agent_start":
       return { ...s, running: true, error: null };
     case "agent_end":
       if (rec.yielded === false) return s;
       return { ...s, running: false, state: s.state && { ...s.state, isStreaming: false } };
     case "agent_settled":
-    case "session_settled":
       return { ...s, running: false, live: null, state: s.state && { ...s.state, isStreaming: false } };
-    case "prompt_result":
-      return { ...s, running: rec.sessionSettled ? false : s.running, live: rec.sessionSettled ? null : s.live };
-    case "advisor_yielded":
-    case "session_start":
-      return s;
     case "message_start": {
       const m = rec.message ?? {};
       if (m.role === "assistant") return { ...s, live: m, running: true };
@@ -290,7 +228,6 @@ export function chatReducer(s: ChatState, rec: AnyRec): ChatState {
       const prev = s.tools[id] ?? { id, name: rec.toolName, args: rec.args ?? {}, startedAt: Date.now() };
       return {
         ...s,
-        todos:(rec.toolName||prev.name)==="todo"&&!rec.isError&&Array.isArray(rec.result?.details?.phases)?rec.result.details.phases:s.todos,
         tools: {
           ...s.tools,
           [id]: { ...prev, result: rec.result, isError: !!rec.isError, durationMs: rec.durationMs, endedAt: Date.now() },
@@ -302,35 +239,19 @@ export function chatReducer(s: ChatState, rec: AnyRec): ChatState {
     case "session_info_changed":
       return { ...s, title: rec.name ?? null };
     case "compaction_start":
-    case 'manual_compaction_start':
-    case 'auto_compaction_start':
       return { ...s, notice: `Compacting (${rec.reason ?? "auto"})…` };
     case "compaction_end":
-    case 'manual_compaction_end':
-    case 'auto_compaction_end':
       return { ...s, notice: rec.aborted ? "Compaction aborted" : rec.errorMessage ? `Compaction failed: ${rec.errorMessage}` : "Compaction complete" };
     case "auto_retry_start":
       return pushToast(s, "warning", `Retrying (${rec.attempt}/${rec.maxAttempts}) — ${rec.errorMessage ?? ""}`);
     case "auto_retry_end":
       return rec.success ? s : pushToast(s, "error", `Retries exhausted: ${rec.finalError ?? ""}`);
-    case 'cache_warming_start':
-      return { ...s, statuses: { ...s.statuses, cache: `Warming ${rec.phase} cache · ${rec.provider}/${rec.model}` } };
-    case 'cache_warming_end':
-      return { ...s, statuses: { ...s.statuses, cache: `Cache ${rec.outcome}${rec.warmingStopReason ? ' · ' + rec.warmingStopReason : ''}` } };
-    case "available_commands_update":
-      return { ...s, commands: rec.commands ?? [] };
-    case 'provider_login_finished':
-      return {
-        ...s,
-        authLinks: s.authLinks.filter(link => link.authProvider !== rec.providerId),
-        dialogs: s.dialogs.filter(dialog => dialog.authProvider !== rec.providerId),
-      };
     case "extension_ui_request": {
       const method = rec.method;
       if (method === 'cancel') return { ...s, dialogs: s.dialogs.filter(dialog => dialog.id !== rec.targetId) };
       if (method === 'open_url') {
         const url = rec.launchUrl || rec.url;
-        if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return pushToast(s, 'error', 'OMP returned an unsupported sign-in link.');
+        if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return pushToast(s, 'error', 'Pi returned an unsupported link.');
         return {
           ...s,
           authLinks: [...s.authLinks.filter(link => link.id !== rec.id && (!rec.authProvider || link.authProvider !== rec.authProvider)), {
@@ -384,18 +305,8 @@ export function chatReducer(s: ChatState, rec: AnyRec): ChatState {
         ],
       };
     }
-    default: {
-      // tolerate unknown events that carry todo / subagent / state info
-      const t = String(rec.type ?? "");
-      if (t.includes("todo")) {
-        const phases = rec.phases ?? rec.todoPhases ?? rec.todos;
-        if (phases) return { ...s, todos: phases };
-      }
-      if (t.includes("subagent") && Array.isArray(rec.subagents)) {
-        return { ...s, subagents: rec.subagents };
-      }
+    default:
       return s;
-    }
   }
 }
 

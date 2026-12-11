@@ -83,7 +83,7 @@ export function PlanUsageMenu({ provider, connected, chatKey }: { provider?: str
         {!snapshot && <p role="status" className="mt-3 text-xs text-muted-foreground">Checking provider limits…</p>}
         {snapshot?.unavailable && (
           <p role="status" className="mt-3 text-xs text-muted-foreground">
-            {snapshot.accounts.some(account => account.windows.length) ? "Could not refresh. Showing the last reading." : "Could not read plan usage from OMP."}
+            {snapshot.accounts.some(account => account.windows.length) ? "Could not refresh. Showing the last reading." : "The Pi runtime does not report subscription limits for API-key providers."}
           </p>
         )}
         {snapshot && !snapshot.unavailable && !snapshot.accounts.length && (

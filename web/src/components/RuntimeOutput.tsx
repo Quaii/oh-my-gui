@@ -57,7 +57,7 @@ export function RuntimeOutput({
           <summary
             className={`cursor-pointer text-xs font-medium ${output.kind === "error" ? "text-destructive" : "text-muted-foreground"}`}
           >
-            OMP output
+            Runtime output
           </summary>
           <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-xs leading-relaxed">
             {output.text.length > 65536

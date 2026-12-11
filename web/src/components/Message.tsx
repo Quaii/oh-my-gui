@@ -305,7 +305,7 @@ export function AssistantTurn({ message, ...props }: AssistantViewProps) {
           </CollapsibleTrigger>
           <CollapsibleContent className="turn-activity-content">
             <div className="turn-activity-list">
-              {rows.length === 0 && <p className="text-xs text-muted-foreground">Waiting for activity from OMP.</p>}
+              {rows.length === 0 && <p className="text-xs text-muted-foreground">Waiting for activity from Pi.</p>}
               {rows.map(({ start, messages: items }) => items[0].role === "assistant" ? (
                 <AssistantMessage key={start} message={items[0]} tools={props.tools} results={props.results} compact
                   running={active} streaming={!!props.streaming && !reply && start === activity.length - 1} />

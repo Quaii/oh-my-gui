@@ -21,70 +21,102 @@ export type NativeHelp = {
   text: string;
 };
 
-/** OMP publishes its installed command tree through oclif help. Never execute help text. */
+/**
+ * Pi publishes its command tree through plain-text help ("Usage:", "Commands:",
+ * "Options…:" sections). Help text is parsed, never executed.
+ */
 export function parseNativeHelp(text: string): NativeHelp {
   text = text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/\r/g, "");
-  const sections = new Map<string, string[]>();
-  let section = "";
-  for (const line of text.split("\n")) {
-    if (/^[A-Z][A-Z ]+$/.test(line.trim()) && !/^\s/.test(line)) {
-      section = line.trim();
-      sections.set(section, []);
-    } else if (/^\S.*:\s*$/.test(line)) section = "";
-    else if (section) sections.get(section)!.push(line);
-  }
+  const lines = text.split("\n");
+  const isHeading = (line: string) => /^[A-Z][\w ,()'-]*:\s*$/.test(line) && !/^\s/.test(line);
+
+  const usage: string[] = [];
   const commands: NativeHelp["commands"] = [];
-  for (const line of sections.get("COMMANDS") ?? []) {
-    const match = line.match(/^\s{2}(\S+)\s{2,}(.+)$/);
-    if (match && /^[a-z][a-z0-9:-]*$/.test(match[1]))
-      commands.push({ name: match[1], description: match[2] });
-  }
   const flags: NativeFlag[] = [];
-  for (const line of sections.get("FLAGS") ?? []) {
-    const match = line.match(/^\s+(?:-\w,\s*)?(--[\w-]+)([^ ]*)\s{2,}(.+)$/);
-    if (!match) continue;
-    const description = match[3];
-    const choice = description.match(
-      /\[(?:options?|choices?):\s*([^\]]+)\]/i,
-    )?.[1];
-    flags.push({
-      name: match[1],
-      description,
-      value: /[=<[]/.test(match[2]),
-      repeatable: /repeatable|multiple times|can be used multiple/.test(
-        description,
-      ),
-      required: /\(required\)|\[required\]/i.test(description),
-      choices: choice
-        ? choice
-            .split(/[,|]/)
-            .map((value) => value.trim())
-            .filter(Boolean)
-        : [],
-    });
+  const argTokens = new Map<string, { required: boolean; multiple: boolean }>();
+  let section = "";
+  let lastFlag: NativeFlag | null = null;
+  let usageDone = false;
+  let description = "";
+
+  for (const line of lines) {
+    if (isHeading(line)) {
+      section = line.trim().replace(/:\s*$/, "");
+      lastFlag = null;
+      if (section === "Usage") usageDone = false;
+      continue;
+    }
+    if (section === "Usage") {
+      if (line.trim()) {
+        usage.push(line.trim()); usageDone = true;
+        for (const token of line.matchAll(/<([^>]+)>|\[([^\]]+)\]/g)) {
+          const name = (token[1] ?? token[2]).replace(/^\.\.\.|\.\.\.$/g, "");
+          if (!name || name.startsWith("-") || name === "options" || name === "@files" || /[|\s]/.test(name)) continue;
+          if (!argTokens.has(name)) argTokens.set(name, { required: !!token[1], multiple: /\.\.\./.test(token[0]) });
+        }
+      }
+      else if (usageDone) section = "";
+      continue;
+    }
+    if (!description && line.trim() && !/^\s/.test(line) && !/^pi\b/.test(line)) {
+      description = line.trim();
+      continue;
+    }
+    if (!description && /^pi - (.+)$/.test(line)) {
+      description = /^pi - (.+)$/.exec(line)![1];
+      continue;
+    }
+    if (section === "Commands") {
+      const match = /^\s+(?:pi\s+)?([a-z][a-z0-9-]*)((?:\s+(?:<[^>]+>|\[[^\]]+\]))*)\s{2,}(.+)$/.exec(line);
+      if (match) {
+        commands.push({ name: match[1], description: match[3] });
+        for (const token of match[2].matchAll(/<([^>]+)>|\[([^\]]+)\]/g)) {
+          const name = (token[1] ?? token[2]).replace(/^\.\.\.|\.\.\.$/g, "");
+          if (!name || name.startsWith("-") || name === "options" || /[|\s]/.test(name)) continue;
+          argTokens.set(name, { required: !!token[1], multiple: /\.\.\./.test(token[0]) });
+        }
+      }
+      continue;
+    }
+    if (/options/i.test(section)) {
+      const match = /^\s+(?:-[\w-]+,\s*)?(--[\w-]+)(?:,\s*-[\w-]+)?(\s+(?:<[^>]+>|\[[^\]]+\]))?(?:\s+(.+))?$/.exec(line);
+      if (match) {
+        lastFlag = {
+          name: match[1],
+          description: match[3] ?? "",
+          value: !!match[2],
+          repeatable: /repeatable|multiple times|can be used multiple/i.test(match[3] ?? ""),
+          required: /\(required\)/i.test(match[3] ?? ""),
+          choices: [],
+        };
+        flags.push(lastFlag);
+      } else if (lastFlag && /^\s{2,}\S/.test(line) && !/^\s*--/.test(line)) {
+        lastFlag.description = (lastFlag.description ? lastFlag.description + " " : "") + line.trim();
+        lastFlag.repeatable ||= /repeatable|multiple times|can be used multiple/i.test(line);
+      }
+      continue;
+    }
+    // Usage lines also carry the positional argument shape for this command.
+    if (/^\s*pi\b/.test(line) || usage.includes(line.trim())) {
+      for (const token of line.matchAll(/<([^>]+)>|\[([^\]]+)\]/g)) {
+        const name = (token[1] ?? token[2]).replace(/^\.\.\.|\.\.\.$/g, "");
+        if (!name || name.startsWith("-") || name === "options" || name === "@files" || /[|\s]/.test(name)) continue;
+        if (!argTokens.has(name)) argTokens.set(name, { required: !!token[1], multiple: /\.\.\./.test(token[0]) });
+      }
+    }
   }
-  const args: NativeHelp["arguments"] = [];
-  for (const line of sections.get("ARGUMENTS") ?? []) {
-    const match = line.match(/^\s{2}(\S+)\s{2,}(.+)$/);
-    if (match)
-      args.push({
-        name: match[1],
-        description: match[2],
-        required: /\[required\]|\(required\)/i.test(match[2]),
-        multiple:
-          /^(TARGETS|ARGS|IDS|FILES|MESSAGES)$/.test(match[1]) ||
-          /\.\.\.|multiple|files/i.test(match[2]),
-        choices:
-          match[2].match(/\(([\w-]+(?:\|[\w-]+)+)\)/)?.[1].split("|") ?? [],
-      });
-  }
+
+  const args: NativeHelp["arguments"] = [...argTokens].map(([name, shape]) => ({
+    name,
+    description: shape.required ? "Required argument" : "Optional argument",
+    required: shape.required,
+    multiple: shape.multiple,
+    choices: [],
+  }));
+
   return {
-    description:
-      text
-        .split("\n")
-        .find((line) => line.trim() && !line.startsWith("omp"))
-        ?.trim() ?? "",
-    usage: (sections.get("USAGE") ?? []).join("\n").trim(),
+    description,
+    usage: usage.join("\n"),
     arguments: args,
     flags,
     commands,
@@ -108,7 +140,7 @@ export function nativeArguments(
   const args: string[] = [];
   for (const [name, value] of Object.entries(values)) {
     const flag = known.get(name);
-    if (!flag) throw Error("This OMP version does not advertise " + name);
+    if (!flag) throw Error("This Pi version does not advertise " + name);
     if (/api-key|token|password|secret/i.test(name))
       throw Error("Use the native terminal workflow for credential arguments.");
     if (!flag.value) {
@@ -124,46 +156,29 @@ export function nativeArguments(
       if (!entry && !flag.required) continue;
       if (flag.choices.length && !flag.choices.includes(entry))
         throw Error("Choose an advertised value for " + name);
-      args.push(name + "=" + entry);
+      // Pi parses space-separated values; "--flag=value" is rejected.
+      args.push(name, entry);
     }
   }
   for (const flag of help.flags)
-    if (
-      flag.required &&
-      !args.some((arg) => arg === flag.name || arg.startsWith(flag.name + "="))
-    )
+    if (flag.required && !args.includes(flag.name))
       throw Error(flag.name + " is required");
-  // Keep argument values from being interpreted as a second flag or command option.
-  if (positionals.length) args.push("--", ...positionals);
+  // Positionals pass through verbatim (argv, never a shell). A literal "--"
+  // line is allowed for commands like "pi mcp add <server> -- <command>".
+  for (const value of positionals) {
+    if (value !== "--" && value.startsWith("-"))
+      throw Error("Arguments cannot look like flags. Use the options fields instead.");
+    args.push(value);
+  }
   return args;
 }
 
+/** Flows that must stay in pi's own terminal: interactive TUI and credentials. */
 export function needsNativeTerminal(path: string[]) {
-  if (path[0] === "skill" && path.includes("token")) return true;
-  return [
-    "auth",
-    "auth-broker",
-    "auth-gateway",
-    "token",
-    "login",
-    "config",
-    "acp",
-    "bash",
-    "sh",
-    "zsh",
-    "shell",
-    "git",
-    "gallery",
-    "render",
-    "play",
-    "predict",
-    "completions",
-    "join",
-    "stream",
-    "serve",
-    "share",
-    "clip",
-  ].includes(path[0]);
+  if (!path.length) return true;
+  if (path[0] === "config" || path[0] === "auth") return true;
+  if (path[0] === "mcp" && path[1] === "login") return true;
+  return false;
 }
 export function powershellLiteral(value: string) {
   return "'" + value.replace(/'/g, "''") + "'";

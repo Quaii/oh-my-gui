@@ -83,22 +83,16 @@ async function prepare(
     values?: Record<string, unknown>;
     positionals?: string[];
     cwd: string;
-    profile?: string;
   },
   allowMain = false,
 ) {
   const descriptor = await nativeDescriptor(input.path);
   if (!input.path.length && !allowMain)
-    throw Error("Choose an OMP operation before running it.");
+    throw Error("Choose a Pi operation before running it.");
   const cwd = await fs.realpath(input.cwd);
   if (!(await fs.stat(cwd)).isDirectory())
     throw Error("Choose an existing working folder");
-  if (input.profile && !/^[a-zA-Z0-9_.-]+$/.test(input.profile))
-    throw Error(
-      "Use a profile name containing letters, numbers, dots, underscores or hyphens",
-    );
   const argv = [
-    ...(input.profile ? ["--profile=" + input.profile] : []),
     ...input.path,
     ...nativeArguments(descriptor, input.values ?? {}, input.positionals ?? []),
   ];

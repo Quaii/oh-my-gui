@@ -34,8 +34,7 @@ export default function NativeManager({ cwd }: { cwd: string }) {
     [descriptor, setDescriptor] = useState<Descriptor | null>(null);
   const [values, setValues] = useState<Record<string, any>>({}),
     [args, setArgs] = useState<Record<string, string>>({});
-  const [profile, setProfile] = useState(""),
-    [folder, setFolder] = useState(cwd);
+  const [folder, setFolder] = useState(cwd);
   const [error, setError] = useState(""),
     [loading, setLoading] = useState(false),
     [pending, setPending] = useState(false);
@@ -105,7 +104,6 @@ export default function NativeManager({ cwd }: { cwd: string }) {
         path,
         values,
         positionals,
-        profile,
         cwd: folder,
       });
       if (kind.startsWith("terminal"))
@@ -135,7 +133,7 @@ export default function NativeManager({ cwd }: { cwd: string }) {
   return (
     <div className="settings-stack">
       <p className="text-sm text-muted-foreground">
-        Manage the installed OMP runtime. Commands and options come from this
+        Manage the installed Pi runtime. Commands and options come from this
         installation’s help. Operations run only when you choose Run; native
         terminal flows open separately.
       </p>
@@ -144,21 +142,13 @@ export default function NativeManager({ cwd }: { cwd: string }) {
           Working folder
           <Input value={folder} onChange={(e) => setFolder(e.target.value)} />
         </label>
-        <label className="space-y-1 text-xs">
-          Profile (blank uses OMP’s default)
-          <Input
-            value={profile}
-            onChange={(e) => setProfile(e.target.value)}
-            placeholder="work"
-          />
-        </label>
       </div>
       <nav
         className="flex flex-wrap items-center gap-2"
         aria-label="Native operation path"
       >
         <Button variant="ghost" size="sm" onClick={() => setPath([])}>
-          OMP
+          Pi
         </Button>
         {path.map((part, i) => (
           <Button
@@ -351,7 +341,7 @@ export default function NativeManager({ cwd }: { cwd: string }) {
               )}
               {terminalOnly && (
                 <p className="text-xs leading-relaxed text-muted-foreground">
-                  This flow uses OMP’s native terminal interface, including its
+                  This flow uses Pi’s native terminal interface, including its
                   interactive prompts. Credential material stays in that
                   terminal.
                 </p>

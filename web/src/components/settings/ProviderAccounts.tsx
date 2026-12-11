@@ -1,182 +1,118 @@
 import { useState } from "react";
 import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
+import { Input } from "../ui/input";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible";
 import { ProviderIcon } from "../ProviderIcon";
-import { post } from "../../lib/api";
+import { post, del } from "../../lib/api";
 
-export type LoginProvider = { id: string; name: string; available: boolean; authenticated: boolean };
-type StoredAccount = { credentialId: number; label: string; detail: string; type: string; active?: boolean };
+export type LoginProvider = { id: string; name: string; authenticated: boolean; source?: string; label?: string };
 
+/**
+ * Pi credentials are API keys stored in auth.json (literal, $ENV interpolation
+ * or !command). OAuth/Radius flows are intentionally not offered.
+ */
 export function ProviderAccounts({
   provider,
-  cwd,
-  cmd,
-  loginBusy,
-  onSignIn,
   onCredentialsChanged,
 }: {
   provider: LoginProvider;
-  cwd: string;
-  cmd: (command: any) => Promise<any>;
-  loginBusy: boolean;
-  onSignIn: (providerId: string) => Promise<boolean>;
   onCredentialsChanged: () => void;
 }) {
-  const providerId = provider.id === 'zai-coding-plan' ? 'zai' : provider.id;
   const [open, setOpen] = useState(false);
-  const [signingIn, setSigningIn] = useState(false);
-  const [terminalFallback, setTerminalFallback] = useState(false);
-  const [accounts, setAccounts] = useState<StoredAccount[] | null>(null),
-    [error, setError] = useState("");
-  const [selected, setSelected] = useState<number | null>(null),
-    [busy, setBusy] = useState(false);
-  async function refresh() {
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
+
+  async function save() {
+    if (busy || !key.trim()) return;
     setBusy(true);
     setError("");
+    setSaved(false);
     try {
-      const response = await cmd({ type: "get_logout_accounts", providerId });
-      if (!response.ok) throw Error(response.error);
-      setAccounts(response.data.accounts ?? []);
+      await post("/api/providers", { provider: provider.id, key });
+      setKey("");
+      setSaved(true);
+      onCredentialsChanged();
     } catch (error: any) {
-      setError(error.message);
+      setError(error?.message ?? "Could not save the API key.");
     } finally {
       setBusy(false);
     }
   }
-  async function signIn() {
-    setError('');
-    setSigningIn(true);
-    setTerminalFallback(false);
+
+  async function remove() {
+    if (busy) return;
+    setBusy(true);
+    setError("");
     try {
-      if (await onSignIn(provider.id) && open) await refresh();
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Sign-in failed.';
-      setTerminalFallback(/secret input|interactive prompts|terminal UI|terminal to log in/i.test(message) || provider.id === 'zai-coding-plan');
-      setError(message);
+      await del(`/api/providers?provider=${encodeURIComponent(provider.id)}`);
+      setConfirmRemove(false);
+      setSaved(false);
+      onCredentialsChanged();
+    } catch (error: any) {
+      setError(error?.message ?? "Could not remove the stored key.");
     } finally {
-      setSigningIn(false);
+      setBusy(false);
     }
   }
 
-  async function openTerminal() {
-    try {
-      await post('/api/native/operations', { action: 'terminal-launch', path: ['login'], positionals: [providerId], cwd });
-      setError('');
-    } catch (error) {
-      setError(error instanceof Error ? error.message : 'Could not open the OMP terminal.');
-    }
-  }
+  const sourceLabel = provider.source === "environment" ? "Environment"
+    : provider.source === "models_json_key" || provider.source === "models_json_command" ? "models.json"
+    : provider.source === "stored" ? "Stored key"
+    : provider.authenticated ? "Configured" : "No credential";
+
   return (
-    <Collapsible className="provider-account-card settings-card" open={open} onOpenChange={next => {
-      setOpen(next);
-      setSelected(null);
-      if (next) void refresh();
-    }}>
+    <Collapsible className="provider-account-card settings-card" open={open} onOpenChange={next => { setOpen(next); setConfirmRemove(false); setError(""); }}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <ProviderIcon provider={provider.id} className="size-6" />
         <div className="min-w-0 flex-1">
           <div className="setting-label truncate">{provider.name}</div>
           <div className="font-mono text-[11px] text-muted-foreground">{provider.id}</div>
         </div>
-        {(provider.authenticated || open || provider.available) && <div className="flex shrink-0 items-center gap-2">
-          {(provider.authenticated || open) && (
-            <CollapsibleTrigger asChild>
-              <Button size="xs" variant="ghost" className="provider-manage-trigger">
-                {open ? "Hide accounts" : "Manage accounts"}
-              </Button>
-            </CollapsibleTrigger>
-          )}
+        <div className="flex shrink-0 items-center gap-2">
+          <CollapsibleTrigger asChild>
+            <Button size="xs" variant="ghost" className="provider-manage-trigger">
+              {open ? "Hide API key" : "API key"}
+            </Button>
+          </CollapsibleTrigger>
           <div className="flex min-w-17 justify-end">
-            {provider.authenticated ? <Badge className="rounded-md">{signingIn ? "Signing in…" : "Signed in"}</Badge>
-              : provider.available && (
-                <Button size="xs" variant="outline" onClick={() => void signIn()} disabled={loginBusy || signingIn}>
-                  {signingIn ? "Signing in…" : "Sign in"}
-                </Button>
-              )}
+            {provider.authenticated
+              ? <Badge className="rounded-md" title={provider.label}>{sourceLabel}</Badge>
+              : <span className="text-xs text-muted-foreground">Not configured</span>}
           </div>
-        </div>}
+        </div>
       </div>
-      {error && (
-        <p className="mt-2 text-xs text-destructive" role="alert">
-          {error}
+      {error && <p className="mt-2 text-xs text-destructive" role="alert">{error}</p>}
+      {saved && <p className="mt-2 text-xs text-muted-foreground" role="status">API key saved to auth.json. New sessions use it immediately.</p>}
+      <CollapsibleContent className="space-y-3 pt-3">
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          Stored privately in <code>~/.pi/agent/auth.json</code>. A literal key, <code>$ENV_NAME</code> interpolation or <code>!command</code> output are all supported. Environment credentials are managed outside the GUI.
         </p>
-      )}
-      {terminalFallback && <Button size="xs" variant="outline" className="mt-2" onClick={() => void openTerminal()}>
-        {provider.id === 'zai-coding-plan' ? 'Use a Z.AI API key in the OMP terminal' : 'Sign in in the OMP terminal'}
-      </Button>}
-      <CollapsibleContent className="space-y-2 pt-3">
-          {busy && !accounts && <p className="text-xs text-muted-foreground" role="status">Loading accounts…</p>}
-          {accounts?.length === 0 && (
-            <p className="text-xs text-muted-foreground">
-              No stored accounts. Environment credentials are managed outside
-              OMP.
-            </p>
-          )}
-          {accounts?.map((account) => (
-            <div
-              key={account.credentialId}
-              className="flex flex-wrap items-center gap-3 rounded-lg border p-3 text-xs"
-            >
-              <div className="min-w-0 flex-1">
-                <p>
-                  {account.label}
-                  {account.active ? " · active for this session" : ""}
-                </p>
-                <p className="mt-1 text-muted-foreground">
-                  {account.detail} · {account.type}
-                </p>
-              </div>
-              {selected === account.credentialId ? (
-                <>
-                  <span>Sign out of this account?</span>
-                  <Button
-                    size="xs"
-                    variant="destructive"
-                    disabled={busy}
-                    onClick={async () => {
-                      setBusy(true);
-                      try {
-                        const response = await cmd({
-                          type: "logout",
-                          providerId,
-                          credentialId: account.credentialId,
-                        });
-                        if (!response.ok) throw Error(response.error);
-                        setSelected(null);
-                        onCredentialsChanged();
-                        await refresh();
-                      } catch (error: any) {
-                        setError(error.message);
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                  >
-                    Sign out
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    onClick={() => setSelected(null)}
-                  >
-                    Cancel
-                  </Button>
-                </>
-              ) : (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() => setSelected(account.credentialId)}
-                >
-                  Sign out
-                </Button>
-              )}
-            </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            type="password"
+            value={key}
+            onChange={e => setKey(e.target.value)}
+            placeholder={provider.authenticated ? "Replace stored key…" : "API key, $ENV name or !command"}
+            aria-label={`API key for ${provider.name}`}
+            autoComplete="off"
+            className="h-8 min-w-52 flex-1 font-mono text-[12.5px]"
+            onKeyDown={e => { if (e.key === "Enter") void save(); }}
+          />
+          <Button size="sm" disabled={busy || !key.trim()} onClick={() => void save()}>{busy ? "Saving…" : "Save key"}</Button>
+          {provider.authenticated && provider.source === "stored" && (confirmRemove ? (
+            <>
+              <span className="text-xs">Remove the stored key?</span>
+              <Button size="xs" variant="destructive" disabled={busy} onClick={() => void remove()}>Remove</Button>
+              <Button size="xs" variant="ghost" onClick={() => setConfirmRemove(false)}>Cancel</Button>
+            </>
+          ) : (
+            <Button size="xs" variant="outline" disabled={busy} onClick={() => setConfirmRemove(true)}>Remove key</Button>
           ))}
-          {provider.available && provider.authenticated && <Button size="xs" variant="ghost" onClick={() => void signIn()} disabled={loginBusy || signingIn || busy}>
-            Add another account
-          </Button>}
+        </div>
       </CollapsibleContent>
     </Collapsible>
   );

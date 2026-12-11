@@ -36,7 +36,7 @@ export function McpDiscoveryPanel({
 
   function unavailable(server: DiscoveredMcpServer) {
     if (server.configured) return "Already configured";
-    if (nativeNames.has(server.name)) return "Discovered by OMP";
+    if (nativeNames.has(server.name)) return "Discovered by Pi";
     if (server.blocked) return server.blocked;
     if (scope === "project" && !data?.projectAvailable) return "Open a registered project first";
     if (server.scope !== scope) return `Switch to ${server.scope} scope to import`;

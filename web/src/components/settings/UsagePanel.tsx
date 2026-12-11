@@ -87,7 +87,7 @@ function UsagePricingCard({ timeZone, unpricedRequests }: { timeZone: string; un
       <div className="min-w-0 flex-[1_1_20rem]">
         <h2 className="settings-heading-title">About usage estimates</h2>
         <p className="settings-heading-description">
-          API-equivalent estimates from OMP’s price catalog, rather than your subscription bill. Tokens include cache reads and writes. Streaks use {timeZone}.
+          API-equivalent estimates from public price catalogs (models.dev, OpenRouter), rather than your subscription bill. Tokens include cache reads and writes. Streaks use {timeZone}.
           {unpricedRequests ? ` ${unpricedRequests} requests have no catalog pricing.` : ""}
         </p>
       </div>
@@ -104,7 +104,7 @@ function UsagePricingCard({ timeZone, unpricedRequests }: { timeZone: string; un
         </p>
         {data.rows.length ? <div className="mt-2 max-h-64 overflow-auto">
           <table className="w-full text-left text-xs">
-            <thead className="text-muted-foreground"><tr><th scope="col" className="py-2">Model</th><th scope="col" className="px-3 py-2 text-right">OMP estimate</th><th scope="col" className="py-2 text-right">Public reference</th></tr></thead>
+            <thead className="text-muted-foreground"><tr><th scope="col" className="py-2">Model</th><th scope="col" className="px-3 py-2 text-right">Catalog estimate</th><th scope="col" className="py-2 text-right">Public reference</th></tr></thead>
             <tbody>{data.rows.map(row => <tr key={modelKey(row)} className="border-t border-border">
               <th scope="row" className="break-all py-2 font-medium">{row.model}<span className="block font-normal text-muted-foreground">{row.provider}</span></th>
               <td className="whitespace-nowrap px-3 text-right tabular-nums">{row.recorded === null ? "—" : money(row.recorded)}</td>
@@ -140,7 +140,7 @@ export default function UsagePanel({ title, description }: { title: string; desc
  return <>
   <SettingsHeading level="h1" title={title} description={description} action={<Button variant="outline" size="sm" onClick={refresh} disabled={loading}>Refresh</Button>} />
   <div className="usage-dashboard settings-stack">
-  <Notice error={error}/><SkeletonReveal loading={loading&&!data} skeleton={<PanelSkeleton panel="usage"/>} label="Loading OMP usage history">
+  <Notice error={error}/><SkeletonReveal loading={loading&&!data} skeleton={<PanelSkeleton panel="usage"/>} label="Loading Pi usage history">
    {total&&<div className="settings-stack">
     <div className="usage-summary settings-card settings-card-flush">{stats.map(s=><div className="usage-summary-cell" key={s.label}><p className="text-xs text-muted-foreground">{s.label}</p><div className="my-3 text-[26px] font-semibold tracking-tight tabular-nums">{s.value}</div><p className="text-[11px] text-muted-foreground">{s.hint}</p></div>)}</div>
     <div className="usage-chart-grid">

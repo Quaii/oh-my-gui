@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Activity, ArrowUpRight, FolderOpen, FolderPlus, ListTodo, MessageSquare, Plus, RefreshCw } from "lucide-react";
+import { Activity, ArrowUpRight, FolderOpen, FolderPlus, MessageSquare, Plus, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -25,7 +25,6 @@ type Props = {
 };
 
 const titleOf = (session: SessionSummary) => session.name || session.preview || "Untitled chat";
-const taskCount = (count: number) => `${count} unfinished ${count === 1 ? "task" : "tasks"}`;
 
 export function HomeOverview({ projects, sessions, runningPaths, activePath, running, onProject, onProjectChat, onSession, onCreate, onNewChat }: Props) {
   const { data, loading, error, refresh } = useRemote<{ work: Work[] }>("/api/overview");
@@ -46,7 +45,7 @@ export function HomeOverview({ projects, sessions, runningPaths, activePath, run
     if (!isRunning) continue;
     const item = work.get(session.path);
     work.set(session.path, item ? { ...item, running: true } : {
-      session, title: "", pendingTasks: 0, running: true, hasGoal: false, nextTasks: [],
+      session, title: "", running: true,
     });
   }
   const priority = [...work.values()].sort((a, b) => Number(b.running) - Number(a.running)
@@ -86,30 +85,21 @@ export function HomeOverview({ projects, sessions, runningPaths, activePath, run
         <div className="home-work-list">
           {priority.map(item => {
             const { session } = item;
-            const nextTasks = item.nextTasks;
             return <button key={session.path} type="button" className="home-work-card" onClick={() => onSession(session)}>
               <span className="home-work-heading">
-                {item.running ? <Activity className="size-4 shrink-0 text-primary" /> : <ListTodo className="size-4 shrink-0 text-muted-foreground" />}
+                <Activity className="size-4 shrink-0 text-primary" />
                 <span className="min-w-0 flex-1 truncate font-semibold">{titleOf(session)}</span>
                 <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" />
               </span>
               <span className="home-work-meta">
                 <span>{projectOf(session)?.name ?? "Workspace"}</span>
-                {item.running && <span className="text-primary">Running</span>}
-                {item.pendingTasks > 0 && <span>{taskCount(item.pendingTasks)}</span>}
+                <span className="text-primary">Running</span>
               </span>
-              {(item.hasGoal || nextTasks.length > 0) && <span className="home-work-details">
-                {item.hasGoal && <span className="line-clamp-2 font-medium">{item.title}</span>}
-                {nextTasks.map((task, index) => <span className="home-work-task" key={index}>
-                  <span className="home-task-marker" data-in-progress={task.status === "in_progress"} />
-                  <span className="line-clamp-2 min-w-0">{task.content}</span>
-                </span>)}
-              </span>}
             </button>;
           })}
           {loading && !priority.length && <div className="home-work-card" aria-busy="true"><Skeleton className="h-4 w-2/3" /><Skeleton className="h-7 w-full" /></div>}
-          {!loading && error && <p className="home-empty-card" role="alert">Couldn’t load unfinished work. Use Refresh overview to try again.</p>}
-          {!loading && !error && !priority.length && <p className="home-empty-card">Running chats, unfinished tasks, and active goals appear here.</p>}
+          {!loading && error && <p className="home-empty-card" role="alert">Couldn’t load the work overview. Use Refresh overview to try again.</p>}
+          {!loading && !error && !priority.length && <p className="home-empty-card">Running chats appear here.</p>}
         </div>
       </section>
       <div className="home-side">

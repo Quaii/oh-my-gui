@@ -76,7 +76,7 @@ export default function ExtensionsPanel({ cwd, projectPath, onRestart }: { cwd: 
       }
       setPending(null);
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : "OMP could not complete the action.");
+      setFailure(error instanceof Error ? error.message : "Pi could not complete the action.");
     } finally {
       setBusy(false);
     }
@@ -180,7 +180,7 @@ export default function ExtensionsPanel({ cwd, projectPath, onRestart }: { cwd: 
       <DialogContent>
         <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription className="break-all">{pending?.target}</DialogDescription></DialogHeader>
         <Notice error={failure} />
-        {isInstall && <p className="text-xs text-muted-foreground">Plugin code runs with OMP’s access to this device.</p>}
+        {isInstall && <p className="text-xs text-muted-foreground">Package code runs with Pi’s access to this device.</p>}
         {pending?.action === "install-from-marketplace" && projectPath && <fieldset className="space-y-2 text-sm">
           <legend className="mb-2 text-xs text-muted-foreground">Install scope</legend>
           <label className="flex items-center gap-2"><input type="radio" name="plugin-scope" checked={scope === "project"} onChange={() => setScope("project")} />This project</label>

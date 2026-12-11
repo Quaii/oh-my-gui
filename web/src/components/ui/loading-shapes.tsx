@@ -40,7 +40,6 @@ export function PanelSkeleton({panel}:{panel:string}) {
  if(panel==="capabilities")return <RecordSkeleton rows={10}/>;
  if(panel==="extensions")return <div className="space-y-5"><div className="flex flex-wrap gap-2">{[0,1,2].map(i=><Skeleton key={i} className="h-8 w-36 rounded-lg"/>)}</div><div className="space-y-4 rounded-xl border bg-card/40 p-5"><Skeleton className="h-4 w-40"/><Skeleton className="h-3 w-4/5"/><Skeleton className="h-9 w-full rounded-lg"/><Skeleton className="h-3 w-28"/></div><Skeleton className="h-9 w-80 max-w-full rounded-lg"/><CustomProvidersSkeleton/></div>;
  if(panel==="mcp")return <div className="space-y-4">{[0,1].map(i=><div key={i} className="space-y-4 rounded-xl border p-5"><Skeleton className="h-4 w-32"/><RecordSkeleton rows={3}/></div>)}</div>;
- if(panel==="personas")return <div className="space-y-6"><div className="flex justify-between gap-5"><Skeleton className="h-3 w-3/5"/><Skeleton className="h-8 w-28 rounded-lg"/></div><div className="grid gap-3 sm:grid-cols-2">{[0,1].map(i=><div className="space-y-3 rounded-xl border p-4" key={i}><Skeleton className="size-5 rounded"/><Skeleton className="h-4 w-32"/><Skeleton className="h-3 w-full"/><Skeleton className="h-3 w-4/5"/></div>)}</div></div>;
  if(panel==="session"||panel==="flags")return <RecordSkeleton rows={6}/>;
  return <NativeSettingsSkeleton panel={panel}/>;
 }

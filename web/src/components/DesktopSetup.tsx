@@ -43,7 +43,7 @@ export function DesktopSetup({ children }: { children: ReactNode }) {
   }, [setupLoaded, ready]);
 
   async function install() {
-    setBusy(true); setError(''); setInstallDetail('Starting the OMP installer…');
+    setBusy(true); setError(''); setInstallDetail('Starting the Pi installer…');
     try {
       const progress = await post<InstallStatus>('/api/desktop/setup/install', {});
       setInstallDetail(progress.detail ?? '');
@@ -105,21 +105,21 @@ export function DesktopSetup({ children }: { children: ReactNode }) {
     finally { setBusy(false); }
   }
 
-  return <><div hidden={!ready} className="h-full min-h-0">{activated && children}</div>{!ready && <DesktopSetupFrame steps={['Welcome', 'OMP runtime', 'Appearance']} current={step} busy={busy} onCancel={() => void closeSetup()}>
+  return <><div hidden={!ready} className="h-full min-h-0">{activated && children}</div>{!ready && <DesktopSetupFrame steps={['Welcome', 'Pi runtime', 'Appearance']} current={step} busy={busy} onCancel={() => void closeSetup()}>
       <div key={step} className="desktop-setup-content">
       {step === 0 && <section>
         <h1 id="setup-title">Set up Oh My GUI</h1>
         <p>Connect your agent and choose your appearance.</p>
-        <div className="desktop-setup-inset"><h2>Bring your work with you</h2><p>Existing OMP chats, providers and settings stay where they are. You can add a project from Home when you’re ready.</p></div>
+        <div className="desktop-setup-inset"><h2>Bring your work with you</h2><p>Existing Pi chats, providers and settings stay where they are. You can add a project from Home when you’re ready.</p></div>
       </section>}
       {step === 1 && <section>
         <h1 id="setup-title">Connect your agent.</h1>
-        <p>OMP runs locally and powers your conversations and tools.</p>
+        <p>Pi runs locally and powers your conversations and tools.</p>
         <div className="desktop-setup-inset">
-          <div className="flex items-center gap-3">{status?.available ? <Check className="size-5 shrink-0 text-primary" /> : <Download className="size-5 shrink-0 text-muted-foreground" />}<h2>{status?.available ? 'OMP is ready' : 'Install or connect OMP'}</h2></div>
-          {status?.available ? <><p>{status.version}</p><code className="block break-all text-xs text-muted-foreground">{status.executable}</code></> : <p>Download and verify the official OMP binary for this device.</p>}
+          <div className="flex items-center gap-3">{status?.available ? <Check className="size-5 shrink-0 text-primary" /> : <Download className="size-5 shrink-0 text-muted-foreground" />}<h2>{status?.available ? 'Pi is ready' : 'Install or connect Pi'}</h2></div>
+          {status?.available ? <><p>{status.version}</p><code className="block break-all text-xs text-muted-foreground">{status.executable}</code></> : <p>Download and verify the official Pi runtime for this device.</p>}
           <div className="desktop-setup-runtime-actions flex flex-wrap gap-2">
-            {!status?.available && <Button onClick={install} disabled={busy || !status?.installSupported}><Download className="size-4" />{busy ? 'Working…' : 'Install OMP'}</Button>}
+            {!status?.available && <Button onClick={install} disabled={busy || !status?.installSupported}><Download className="size-4" />{busy ? 'Working…' : 'Install Pi'}</Button>}
             <Button variant="outline" onClick={() => void refresh()} disabled={busy}><RefreshCw className="size-4" />Check again</Button>
             <Button variant="ghost" asChild><a href="https://github.com/can1357/oh-my-pi#install" target="_blank" rel="noreferrer">Installation guide</a></Button>
           </div>

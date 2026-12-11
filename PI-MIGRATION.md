@@ -5,7 +5,7 @@ Branch `tauri-pi` retargets this frontend from Oh My Pi (OMP) to Pi
 changes runtime, and controls adjust to what Pi actually supports. `tauri` remains the OMP
 branch; `web-baseline` refs stay untouched.
 
-Status: **SDK bridge landed; Phase 2 (config/data layer) landed.** Decisions resolved.
+Status: **SDK bridge landed; Phase 2 (config/data layer) landed; Phase 3 (control surface) landed.** Decisions resolved.
 Everything below was verified against the locally installed runtimes and live sources on
 2026-12-11, not assumed.
 
@@ -84,7 +84,7 @@ deltas are noted.
 | `goal`, `set_todos`, `todo_update` events | Session workflows, task plan | Remove native goal/todo controls; agent task lists remain whatever the transcript shows. |
 | `set_interrupt_mode`, `set_cache_warming`, `get_session_lease` | Session workflows → execution | Remove RPC controls; `cacheWarming` is a Pi *setting*, not an RPC command. |
 | `open_session` | Session workflows | Use `switch_session`. |
-| `branch`, `navigate_tree`, `set_label`, `abort_branch_summary`, `get_branch_messages` | Session workflows → branches/checkpoints | Pi RPC exposes tree reads + `fork`/`clone` only. Reduce panel to reads, fork, clone, compaction. |
+| `branch`, `navigate_tree`, `set_label`, `abort_branch_summary`, `get_branch_messages` | Session workflows → branches/checkpoints | Pi RPC exposes tree reads + `fork`/`clone`; the SDK also has `navigateTree`/`appendLabelChange`, so the bridge implements `navigate_tree`/`set_label` on top (used by regenerate/edit/restore). No branch-summary abort command. |
 | `get_messages_page` | snapshot paging | Use `get_messages` / `get_entries?since`. |
 | `abort_and_prompt`, `abort_and_restore_queue`, `remove_queued_message`, `promote_queued_message` | Composer queue | Compose from `clear_queue` + `abort` + `prompt`/`steer`. |
 | `get_login_providers`, `login`, `get_logout_accounts`, `logout` | Settings → Provider accounts | In-GUI API-key entry writing `auth.json`; `pi auth check/logout` CLI for verification/removal. No OAuth/Radius flows. |
@@ -199,13 +199,24 @@ against the installed Pi with disposable test sessions (adapt `scripts/check-cha
    tool-selection surface (`/api/permissions`, rewritten PermissionControl/ToolsPanel);
    built-in tools enumerated from SDK definitions; context files retargeted (AGENTS.md/
    CLAUDE.md/AGENTS.override.md, `.pi/prompts`). Verified: typecheck, 150 tests, live
-   settings/config API against the real `~/.pi/agent`. Remaining: usage aggregation
-   (`plan-usage.ts` still calls the OMP usage CLI) and the Phase 3 control surface.
-3. **Control surface** — capability-gate the UI: hide/remove OMP-only panels (subagents,
-   voice, ghost text, btw, fast/slow, goals/todos, personas, host integration, transport),
-   reduce Session workflows to Pi's tree/fork/clone/compact, adapt composer queue to
-   `clear_queue`/`abort`/`prompt`, Provider accounts via in-GUI API-key entry only.
-   Design unchanged; verify dark/light, narrow panes, drafts survive, open/close cycles.
+   settings/config API against the real `~/.pi/agent`.
+3. **Control surface** — done: OMP-only surfaces removed (subagents, voice/dictation,
+   ghost text, btw side questions, fast/slow mode, goals/todos, personas, host
+   integration, transport controls); store/reducer pruned to real Pi events plus
+   `queue_update`; Session workflows reduced to Pi tree/fork/clone/label/compact/bash
+   with SDK-backed `navigate_tree`/`set_label` added to the bridge; composer queue uses
+   `abort`+`prompt` (no `abort_and_prompt`); Provider accounts rewritten as in-GUI
+   API-key entry (`auth.json`, literal/$ENV/!command) with authoritative status from the
+   live session registry (`get_providers`, includes extension-registered providers);
+   usage aggregated from Pi session transcripts (no stats.db), plan usage honestly
+   unavailable; overview shows running chats only; native maintenance parses real
+   `pi --help` (space-separated flag values, no profiles); RPC catalog regenerated from
+   the installed SDK (`scripts/gen-rpc-catalog.mjs`, 33 commands); settings copy/nav
+   retargeted (network panel added; tasks/memory/files panels removed); user-facing
+   OMP copy replaced with Pi. Verified: typecheck, 145 tests, build, docs:check, live
+   `/api/providers` (45 providers incl. extension provider), usage (416 real requests),
+   native catalog, capabilities, and disposable-session `set_label`/`navigate_tree`.
+   Remaining: rendered dark/light/narrow-pane visual pass (with Phase 6 docs).
 4. **Packages/marketplace** — `pi install/remove/list/update` backend, npm-search catalog
    (option B), reuse the existing marketplace panel layout for browse/search/sort/install;
    extension settings handling (settings.json extension keys, package config files in the

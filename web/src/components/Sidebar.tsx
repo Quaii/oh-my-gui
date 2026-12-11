@@ -532,7 +532,7 @@ export function Sidebar(props: SidebarProps) {
           <DialogHeader className="border-b border-border px-4 py-3">
             <DialogTitle className="text-[13px]">Rename session</DialogTitle>
             <DialogDescription className="text-[11.5px]">
-              The name is written into the session file by omp itself.
+              The name is written into the session file by pi itself.
             </DialogDescription>
           </DialogHeader>
           <div className="p-4">

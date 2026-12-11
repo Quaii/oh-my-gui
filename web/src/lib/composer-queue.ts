@@ -39,19 +39,24 @@ export async function deliverComposerDraft({
   call: (command: Record<string, unknown>) => Promise<{
     ok: boolean;
     error?: string;
-    data?: { sessionId?: string; sessionFile?: string; isStreaming?: boolean; isCompacting?: boolean; queuedMessageCount?: number };
+    data?: { sessionId?: string; sessionFile?: string; isStreaming?: boolean; isCompacting?: boolean; pendingMessageCount?: number };
   }>;
 }): Promise<"sent" | "wait"> {
   if (!canSend()) return "wait";
   const status = await call({ type: "get_state" });
-  if (!status.ok || !status.data) throw Error(status.error || "Could not check whether OMP is ready.");
+  if (!status.ok || !status.data) throw Error(status.error || "Could not check whether Pi is ready.");
   if (!canSend()) return "wait";
   const state = status.data;
   if (queueOwner(bridge, state) !== owner) throw Error("The queued message belongs to a different chat.");
-  if (!interrupt && (state.isStreaming || state.isCompacting || (state.queuedMessageCount ?? 0) > 0)) return "wait";
-  const type = interrupt ? "abort_and_prompt" : "prompt";
+  if (!interrupt && (state.isStreaming || state.isCompacting || (state.pendingMessageCount ?? 0) > 0)) return "wait";
   const images = draft.images.map(({ data, mimeType }) => ({ type: "image", data, mimeType }));
-  const response = await call({ type, message: draft.text, ...(images.length ? { images } : {}) });
-  if (!response.ok) throw Error(response.error || "OMP did not accept the queued message.");
+  if (interrupt) {
+    // Pi has no abort_and_prompt: stop the run, wait for idle, then send the draft.
+    const stopped = await call({ type: "abort" });
+    if (!stopped.ok) throw Error(stopped.error || "Pi did not stop the current turn.");
+    if (!canSend()) return "wait";
+  }
+  const response = await call({ type: "prompt", message: draft.text, ...(images.length ? { images } : {}) });
+  if (!response.ok) throw Error(response.error || "Pi did not accept the queued message.");
   return "sent";
 }

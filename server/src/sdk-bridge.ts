@@ -436,6 +436,9 @@ export class SdkBridge extends EventEmitter {
       autoCompactionEnabled: session.autoCompactionEnabled,
       messageCount: session.messages.length,
       pendingMessageCount: session.pendingMessageCount,
+      // SDK extras the GUI displays (not part of the RPC state shape).
+      systemPrompt: session.systemPrompt,
+      activeToolNames: session.getActiveToolNames(),
     };
   }
 
@@ -593,6 +596,36 @@ export class SdkBridge extends EventEmitter {
       }
       case "get_messages":
         return { messages: session.messages };
+      case "get_providers": {
+        // Live session registry: includes extension-registered providers.
+        const modelRuntime = session.modelRuntime;
+        const providers = modelRuntime.getProviders().map(provider => {
+          const status = modelRuntime.getProviderAuthStatus(provider.id);
+          return { id: provider.id, name: provider.name ?? provider.id, authenticated: !!status?.configured, source: status?.source, label: status?.label };
+        }).sort((a, b) => a.id.localeCompare(b.id));
+        return { providers };
+      }
+      case "refresh_models": {
+        await session.modelRuntime.refresh({ signal: AbortSignal.timeout(15_000) });
+        return {};
+      }
+      case "navigate_tree": {
+        // SDK tree navigation (same capability the pi TUI /tree uses); stays in this session file.
+        const entryId = String(cmd.entryId ?? "");
+        if (!entryId) throw new Error("navigate_tree requires entryId");
+        return await session.navigateTree(entryId, {
+          summarize: !!cmd.summarize,
+          customInstructions: typeof cmd.customInstructions === "string" && cmd.customInstructions ? cmd.customInstructions : undefined,
+          label: typeof cmd.label === "string" && cmd.label ? cmd.label : undefined,
+        });
+      }
+      case "set_label": {
+        const entryId = String(cmd.entryId ?? "");
+        if (!entryId) throw new Error("set_label requires entryId");
+        const label = typeof cmd.label === "string" && cmd.label.trim() ? cmd.label.trim() : undefined;
+        session.sessionManager.appendLabelChange(entryId, label);
+        return {};
+      }
       case "get_commands": {
         const commands: any[] = [];
         for (const command of session.extensionRunner.getRegisteredCommands()) {

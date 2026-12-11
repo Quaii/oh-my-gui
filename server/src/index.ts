@@ -17,6 +17,7 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { PI_BINARY, piArgs, piDisplay } from "./pi.ts";
 import { SdkBridge } from "./sdk-bridge.ts";
+import { listProviders, setProviderKey, removeProviderKey, type ProviderStatus } from "./providers.ts";
 import { VERSION as PI_SDK_VERSION, ProjectTrustStore, hasTrustRequiringProjectResources } from "@earendil-works/pi-coding-agent";
 import { listSessions, deleteSession, AGENT_DIR, SESSIONS_DIR } from "./sessions.ts";
 import { readConfig, writeConfig } from "./config.ts";
@@ -33,7 +34,7 @@ import { usagePricing } from "./usage-pricing.ts";
 import { providerFavicon } from "./provider-favicon.ts";
 import { isProviderWebsiteHost, providerWebsiteHost } from "../../shared/provider-website.ts";
 import { runtimeInfo, runtimeUsage, rpcCatalog } from "./runtime.ts";
-import { includeConnectedPlanAccounts, invalidatePlanUsage, listConnectedPlanAccounts, planUsage } from "./plan-usage.ts";
+import { includeConnectedPlanAccounts, listConnectedPlanAccounts, planUsage } from "./plan-usage.ts";
 import { classifyRequest } from "./classifier.ts";
 import { marketplaceCatalog, pluginAction, contextFiles, contextFile, projectActivity } from "./workspace-features.ts";
 import { createProject } from "./projects.ts";
@@ -297,7 +298,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       const transcript=snapshot.messages.filter((m:any)=>['user','assistant'].includes(m.role)&&messageText(m).trim()).slice(-4);
       if(!files.length&&!transcript.some((m:any)=>m.role==='assistant')){json(res,200,{eligible:false,suggestions:[]});return true;}
       const contexts=await Promise.all(files.map(async f=>f.name+':\n'+(await contextFile(slot.cwd,f.id)).text.slice(0,1600)));
-      const context=[...contexts,...transcript.map((m:any)=>m.role+': '+messageText(m).slice(-700)),snapshot.state?.todoPhases?'Task plan: '+JSON.stringify(snapshot.state.todoPhases).slice(0,1800):''].join('\n\n').slice(-6000);
+      const context=[...contexts,...transcript.map((m:any)=>m.role+': '+messageText(m).slice(-700))].join('\n\n').slice(-6000);
       const mode=['build','explore','review','next'].includes(body.mode)?body.mode:'next';
       // Pi has no native model roles; suggestions need an explicit provider/modelId
       // from the stored smol role assignment (provider/modelId[:thinking]).
@@ -369,14 +370,13 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     }
     if (p === "/api/runtime") {
       const selected = slots.get(url.searchParams.get("key") || "");
-      const [runtime, providers, subagents, stats, state] = await Promise.all([
+      const [runtime, providers, stats, state] = await Promise.all([
         runtimeInfo([...slots].map(([key, s]) => ({ key, cwd: s.cwd, alive: s.bridge.alive, startedAt: s.startedAt }))),
-        selected?.bridge.send({ type: "get_login_providers" }).catch(() => null),
-        selected?.bridge.send({ type: "get_subagents" }).catch(() => null),
+        listProviders().catch(() => []),
         selected?.bridge.send({ type: "get_session_stats" }).catch(() => null),
         selected?.bridge.send({ type: "get_state" }).catch(() => null),
       ]);
-      json(res, 200, { ...runtime, providers: providers?.providers ?? [], subagents, stats, state: state && { model: state.model, isStreaming: state.isStreaming, isSettled: state.isSettled, messageCount: state.messageCount, queuedMessageCount: state.queuedMessageCount, contextUsage: state.contextUsage, goal: state.goal }, lastRouting: selected?.lastRouting });
+      json(res, 200, { ...runtime, providers, stats, state: state && { model: state.model, isStreaming: state.isStreaming, isSettled: state.isSettled, messageCount: state.messageCount, pendingMessageCount: state.pendingMessageCount, contextUsage: state.contextUsage }, lastRouting: selected?.lastRouting });
       return true;
     }
     if (p === "/api/usage") {
@@ -390,10 +390,9 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       return true;
     }
     if (p === "/api/plan-usage" && req.method === "GET") {
-      const bridge = slots.get(url.searchParams.get("key") || "")?.bridge;
       const [snapshot, inventory] = await Promise.all([
         planUsage(),
-        bridge ? listConnectedPlanAccounts(bridge) : [],
+        listConnectedPlanAccounts(),
       ]);
       res.setHeader("cache-control", "no-store");
       json(res, 200, includeConnectedPlanAccounts(snapshot, inventory));
@@ -410,12 +409,12 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     if (p === "/api/capabilities") {
       const catalog = (await rpcCatalog()).filter((entry: any) => !entry.section.includes("frame categories"));
       const selected = slots.get(url.searchParams.get("key") || "");
-      const probes = new Set(["get_state", "get_available_models", "get_available_commands", "get_available_thinking_levels", "get_session_stats", "get_login_providers", "get_subagents", "get_tree", "get_branch_messages", "get_last_assistant_text", "get_btw_history"]);
+      const probes = new Set(["get_state", "get_available_models", "get_commands", "get_available_thinking_levels", "get_session_stats", "get_tree", "get_entries", "get_messages", "get_fork_messages", "get_last_assistant_text"]);
       const results = selected ? await Promise.all(catalog.filter((entry: any) => probes.has(entry.type)).map(async (entry: any) => {
         try { await selected.bridge.send({ type: entry.type }, 10_000); return { type: entry.type, status: "verified" }; }
         catch (error: any) { return { type: entry.type, status: "unavailable", error: error.message }; }
       })) : [];
-      json(res, 200, { commands: catalog.map((entry: any) => ({ ...entry, verification: results.find((result: any) => result.type === entry.type)?.status ?? "not-executed", error: results.find((result: any) => result.type === entry.type)?.error })), source: "https://github.com/can1357/oh-my-pi/blob/main/docs/rpc.md", note: "Read-only methods are probed against the running binary. Mutating methods are documented and accessible through Advanced controls, but are not executed during an audit." });
+      json(res, 200, { commands: catalog.map((entry: any) => ({ ...entry, verification: results.find((result: any) => result.type === entry.type)?.status ?? "not-executed", error: results.find((result: any) => result.type === entry.type)?.error })), source: "https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/rpc-commands.md", note: "Read-only methods are probed against the in-process Pi SDK session. Mutating methods are documented and accessible through Advanced controls, but are not executed during an audit." });
       return true;
     }
 
@@ -576,19 +575,17 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
           }
         }
         const data = await slot.bridge.send(body.cmd, body.timeoutMs ?? 120_000);
-        if (body.cmd?.type === "logout") invalidatePlanUsage();
         if (body.cmd?.type === 'export_html' && data.path) {
           const id = crypto.randomUUID();
           (slot.exports ??= new Map()).set(id, data.path);
           data.downloadUrl = `/api/session-export?key=${encodeURIComponent(String(body.key))}&id=${id}`;
         }
-        if (['new_session', 'open_session', 'switch_session', 'branch', 'fork', 'navigate_tree', 'handoff'].includes(body.cmd?.type) && !data.cancelled && !data.aborted) {
+        if (['new_session', 'switch_session', 'fork', 'clone', 'navigate_tree'].includes(body.cmd?.type) && !data.cancelled && !data.aborted) {
           const snapshot = await readChatSnapshot(slot.bridge);
           slot.state = snapshot.state;
           broadcast(slot, { type: 'snapshot', ...snapshot });
           if (typeof (data.editorText ?? data.text) === 'string') broadcast(slot, slot.replay.accept({ type: 'extension_ui_request', method: 'set_editor_text', text: data.editorText ?? data.text }));
         }
-        if (body.cmd?.type === 'set_todos') broadcast(slot, { type: 'todo_update', phases: data.todoPhases });
         if (body.cmd?.type === "get_state") slot.state = data;
         json(res, 200, { ok: true, data });
       } catch (err: any) {
@@ -714,6 +711,30 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     }
 
     /* ---------------- built-in tools + plugins ---------------- */
+
+    if (p === "/api/providers") {
+      if (req.method === "GET") {
+        const selected = slots.get(url.searchParams.get("key") || "");
+        let providers: ProviderStatus[] | null = null;
+        if (selected) providers = await selected.bridge.send({ type: "get_providers" }, 15_000).then((data: any) => data.providers).catch(() => null);
+        json(res, 200, { providers: providers ?? await listProviders() });
+        return true;
+      }
+      if (req.method === "POST") {
+        const body = await readBody(req, 8192);
+        const result = await setProviderKey(String(body.provider || ""), String(body.key || ""));
+        await Promise.all([...slots.values()].map(slot => slot.bridge.send({ type: "refresh_models" }, 20_000).catch(() => {})));
+        json(res, 200, result);
+        return true;
+      }
+      if (req.method === "DELETE") {
+        const result = await removeProviderKey(String(url.searchParams.get("provider") || ""));
+        await Promise.all([...slots.values()].map(slot => slot.bridge.send({ type: "refresh_models" }, 20_000).catch(() => {})));
+        json(res, 200, result);
+        return true;
+      }
+      json(res, 405, { error: "Method not allowed" }); return true;
+    }
 
     if (p === "/api/permissions") {
       const key = url.searchParams.get("key");

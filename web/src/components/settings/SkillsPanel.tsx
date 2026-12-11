@@ -234,7 +234,7 @@ export function SkillsPanel({
               <DialogDescription>{dialog.kind === "install"
                 ? "Install a Skillshare package for your user account."
                 : dialog.skill.removal === "local" ? "The skill folder and its files will move to removed-skills beside the skills folder."
-                : "OMP will uninstall this package from the scope where it was discovered."}</DialogDescription>
+                : "Pi will uninstall this package from the scope where it was discovered."}</DialogDescription>
             </DialogHeader>
             {dialog.kind === "install" && <>
               <label className="grid gap-2 text-sm font-medium">

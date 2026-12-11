@@ -8,7 +8,6 @@ import {replyVersions} from "./lib/message-versions";
 import {MessageVersions} from "./components/MessageVersions";
 import {PromptSuggestions} from "./components/PromptSuggestions";
 import {projectForSession} from "../../shared/workspace";
-import type { Persona, WebControlConfig } from "../../shared/control";
 import {conversationSections,groupedTranscript} from "./lib/transcript";
 import { SettingsPage } from "./pages/SettingsPage";
 import { ChatSkeleton, HomeSkeleton, PanelSkeleton } from "@/components/ui/loading-shapes";
@@ -45,7 +44,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
-import { ArrowDown, ArrowUpRight, Code2, ScanSearch, GitPullRequest, Sparkles } from "lucide-react";
+import { ArrowDown, ArrowUpRight, Code2, ScanSearch, GitPullRequest } from "lucide-react";
 
 const FileWorkspace=lazy(()=>import("./components/FileWorkspace"));
 const LS_CWD = "ompfe.cwd";
@@ -101,7 +100,6 @@ export default function App() {
   });
 
   const keyRef = useRef<string | null>(null);
-  const personaLaunch = useRef<{ key: string; persona: Persona } | null>(null);
   const attachVersion = useRef(0);
   const unsubRef = useRef<(() => void) | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -109,7 +107,6 @@ export default function App() {
   const stickRef = useRef(true);
 
   const cwd = boot?.cwd ?? localStorage.getItem(LS_CWD) ?? "";
-  const personas: Persona[] = boot?.control?.personas ?? [];
   const changedFilesCwd = (boot?.allSessions ?? boot?.sessions ?? []).find((session:any) => session.path === activePath)?.cwd || cwd;
   const changedFilesRoot = projectForSession({cwd:changedFilesCwd},boot?.control?.projects || [])?.path || changedFilesCwd;
   const fileRequest=chat.key?fileWorkspaces[chat.key]?.request:null;
@@ -192,9 +189,7 @@ export default function App() {
       dispatch({ ...initialChat, key, loaded: false });
       setActivePath(sessionPath ?? null);
       try {
-        const personaId = !sessionPath && personaLaunch.current?.key === key
-          ? personaLaunch.current.persona.id : null;
-        await post("/api/bridge", { key, cwd:sessionCwd||cwd, sessionPath, args: flags, personaId });
+        await post("/api/bridge", { key, cwd:sessionCwd||cwd, sessionPath, args: flags });
         if (version !== attachVersion.current) return;
         unsubRef.current = subscribeEvents(
           key,
@@ -207,7 +202,7 @@ export default function App() {
         );
         const [m, cmds, st] = await Promise.all([
           post("/api/cmd", { key, cmd: { type: "get_available_models" } }).catch(() => null),
-          post("/api/cmd", { key, cmd: { type: "get_available_commands" } }).catch(() => null),
+          post("/api/cmd", { key, cmd: { type: "get_commands" } }).catch(() => null),
           post("/api/cmd", { key, cmd: { type: "get_session_stats" } }).catch(() => null),
         ]);
         if (version !== attachVersion.current) return;
@@ -233,15 +228,13 @@ export default function App() {
   const refreshState = useCallback(async () => {
     const key = keyRef.current;
     if (!key) return;
-    const [st, s, cmds,agents] = await Promise.all([
+    const [st, s, cmds] = await Promise.all([
       post("/api/cmd", { key, cmd: { type: "get_state" } }).catch(() => null),
       post("/api/cmd", { key, cmd: { type: "get_session_stats" } }).catch(() => null),
-      post("/api/cmd", { key, cmd: { type: "get_available_commands" } }).catch(() => null),
-      post("/api/cmd", { key, cmd: { type: "get_subagents" } }).catch(() => null),
+      post("/api/cmd", { key, cmd: { type: "get_commands" } }).catch(() => null),
     ]);
     if (key !== keyRef.current) return;
-    if (st?.ok) dispatch((x) => ({ ...x, state: st.data,todos:st.data?.todoPhases??x.todos }));
-    if(agents?.ok)dispatch(x=>chatReducer(x,{type:'subagents_snapshot',subagents:agents.data?.subagents??(Array.isArray(agents.data)?agents.data:[])}));
+    if (st?.ok) dispatch((x) => ({ ...x, state: st.data }));
     if (s?.ok) setStats(s.data);
     if (cmds?.ok) dispatch((x) => ({ ...x, commands: cmds.data?.commands ?? [] }));
   }, []);
@@ -443,16 +436,6 @@ export default function App() {
   /* ---------- actions ---------- */
   const leaveProject=async()=>{const b=await get("/api/bootstrap");localStorage.setItem(LS_CWD,b.cwd);setBoot(b);navigate("/");setHome(false);await attach(`new:${Date.now()}`,undefined,b.cwd);};
   const newSession = () => {void leaveProject();};
-  const startPersonaChat = (persona: Persona) => {
-    const key = `new:${crypto.randomUUID()}`;
-    personaLaunch.current = { key, persona };
-    navigate("/");
-    setHome(false);
-    void attach(key, undefined, cwd);
-  };
-  const updatePersonaLibrary = (control: WebControlConfig) => {
-    setBoot((current: any) => current ? { ...current, control } : current);
-  };
   const newProjectChat=(path:string)=>{localStorage.setItem(LS_CWD,path);setBoot((b:any)=>({...b,cwd:path}));navigate("/");setHome(false);attach(`new:${Date.now()}`,undefined,path);};
   const openSession = (s: any) => {
     navigate("/");
@@ -602,8 +585,6 @@ export default function App() {
           info={{ ...boot, cwd, projectPath: projectForSession({ cwd }, boot?.control?.projects || [])?.path }}
           onRefreshState={refreshState}
           onRefreshModels={refreshModels}
-          onPersonaLibrarySaved={updatePersonaLibrary}
-          onStartPersona={startPersonaChat}
           chatModels={models}
           hiddenChatModels={hiddenChatModels}
           onChatModelsVisibilityChange={updateModelVisibility}
@@ -703,7 +684,7 @@ export default function App() {
           onOpenFiles={!home?()=>openFiles():undefined}
           filesOpen={!!fileRequest}
           showWorkspaceCards={!home&&!fileRequest}
-          inspector={home||fileRequest?null:<RightRail enabled={!home} manual={railOpen} chat={chat} stats={stats} cwd={cwd} onCancelSubagent={id=>sendCmd({type:"cancel_subagent",subagentId:id})} onRequestPlan={()=>{setHome(false);setRailOpen(false);setSeed({text:"Help me create a step-by-step plan for ",n:Date.now()});}} />}
+          inspector={home||fileRequest?null:<RightRail enabled={!home} manual={railOpen} chat={chat} stats={stats} cwd={cwd} />}
           railOpen={railOpen}
           onOpenSidebar={() => setMobileNav(true)}
           onToggleRail={() => transitionUpdate(()=>setRailOpen((v) => !v))}
@@ -796,31 +777,6 @@ export default function App() {
         {!home && <div ref={composerRef} className="composer-region relative z-10 shrink-0 pt-3 pb-5">
           <div className="composer-frame relative mx-auto w-full max-w-[752px]"><div className="composer-blur-gradient" aria-hidden="true"/>
             <ExtensionWidgets widgets={chat.widgets} placement="aboveEditor" />
-            {empty && !running && personas.length > 0 && (
-              <div className="pointer-events-auto mb-2 flex">
-                {personaLaunch.current?.key === chat.key ? (
-                  <span className="floating-toolbar-button inline-flex min-w-0 items-center gap-2 rounded-lg px-3 py-1.5 text-xs text-muted-foreground">
-                    <Sparkles className="size-3.5 shrink-0" />
-                    <span className="truncate">Persona: {personaLaunch.current.persona.name}</span>
-                  </span>
-                ) : (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="sm" className="floating-toolbar-button">
-                        <Sparkles className="size-3.5" /> New chat with persona
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start" className="max-h-64 overflow-y-auto">
-                      {personas.map(persona => (
-                        <DropdownMenuItem key={persona.id} onSelect={() => startPersonaChat(persona)}>
-                          {persona.name}
-                        </DropdownMenuItem>
-                      ))}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                )}
-              </div>
-            )}
             {projectForSession({cwd},boot?.control?.projects||[])&&chat.loaded&&<ProjectSuggestions chatKey={chat.key} projectPath={cwd} revision={chat.messages.length} running={running} empty={empty} onSelect={text=>void onSend(text,[])}/>}
             <Composer
               launchFlags={flags}
@@ -836,7 +792,6 @@ export default function App() {
               queue={composerQueue}
               onModelChange={(provider, id) => sendCmd({ type: "set_model", provider, modelId: id })}
               onThinkingChange={(level) => sendCmd({ type: "set_thinking_level", level })}
-              onToggleFast={() => sendCmd({ type: "set_fast_mode", enabled: !chat.state?.fastModeEnabled })}
               onSlash={() => {}}
               seed={seed}
               onSeedConsumed={() => setSeed(null)}
@@ -853,7 +808,7 @@ export default function App() {
       {Object.entries(fileWorkspaces).map(([key,pane])=><Suspense key={key} fallback={null}><FileWorkspace chatKey={key} focused={focusedEditor===key} onToggleFocus={()=>transitionUpdate(()=>setFocusedEditor(current=>current===key?null:key))} cwd={pane.cwd} request={pane.request} hidden={home||inSettings||key!==chat.key} onClose={()=>{setFocusedEditor(current=>current===key?null:current);setFileWorkspaces(previous=>{const next={...previous};delete next[key];return next;});}}/></Suspense>)}
       <ProjectDialog open={projectDialog} onOpenChange={setProjectDialog} cwd={cwd} onCreated={changeCwd}/>
 
-      {(chat.error || offline) && <div className="pointer-events-none fixed inset-0 z-40 grid place-items-center p-6"><div role="alert" className="pointer-events-auto w-full max-w-md rounded-2xl border bg-popover p-6 shadow-2xl"><h2 className="text-base font-semibold">OMP is unavailable</h2><p className="mt-3 break-words text-sm leading-relaxed text-muted-foreground">{chat.error || "The connection to the runtime was interrupted."}</p><p className="mt-3 text-xs leading-relaxed text-muted-foreground">Make sure the local server and OMP runtime are running, then reconnect. Runtime details are available in Settings → Installation.</p><button className="mt-5 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground" onClick={async()=>{reconnects.current=0;setOffline(false);if(!boot){try{const b=await get("/api/bootstrap");setBoot(b);dispatch(s=>({...s,error:null}));}catch(e:any){setChat({type:"snapshot_error",message:e.message});}}else await attach(keyRef.current || `new:${Date.now()}`,activePath || chat.state?.sessionFile || undefined);}}>Reconnect</button></div></div>}
+      {(chat.error || offline) && <div className="pointer-events-none fixed inset-0 z-40 grid place-items-center p-6"><div role="alert" className="pointer-events-auto w-full max-w-md rounded-2xl border bg-popover p-6 shadow-2xl"><h2 className="text-base font-semibold">Pi is unavailable</h2><p className="mt-3 break-words text-sm leading-relaxed text-muted-foreground">{chat.error || "The connection to the runtime was interrupted."}</p><p className="mt-3 text-xs leading-relaxed text-muted-foreground">Make sure the local server and Pi runtime are running, then reconnect. Runtime details are available in Settings → Installation.</p><button className="mt-5 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground" onClick={async()=>{reconnects.current=0;setOffline(false);if(!boot){try{const b=await get("/api/bootstrap");setBoot(b);dispatch(s=>({...s,error:null}));}catch(e:any){setChat({type:"snapshot_error",message:e.message});}}else await attach(keyRef.current || `new:${Date.now()}`,activePath || chat.state?.sessionFile || undefined);}}>Reconnect</button></div></div>}
       <DialogHost dialogs={chat.dialogs} authLinks={chat.authLinks} onRespond={onRespond} />
       <Toasts chat={chat} onDismiss={(id) => dispatch((s) => dismissToast(s, id))} />
       <Toaster position="bottom-right" theme="dark" />

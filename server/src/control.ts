@@ -1,17 +1,16 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { AGENT_DIR } from "./sessions.ts";
-import { DEFAULT_CONTROL_CONFIG, type WebControlConfig, type Persona } from "../../shared/control.ts";
+import { DEFAULT_CONTROL_CONFIG, type WebControlConfig } from "../../shared/control.ts";
 
 export const CONTROL_PATH = process.env.OMP_WEB_CONTROL_PATH || path.join(AGENT_DIR, "web-control.json");
-export const PERSONA_EXTENSION = fileURLToPath(new URL("./persona-extension.mjs", import.meta.url));
 export async function readControl(): Promise<WebControlConfig> {
   try { return validateControl(JSON.parse(await fs.readFile(CONTROL_PATH, "utf8"))); }
   catch (error: any) { if (error.code === "ENOENT") return structuredClone(DEFAULT_CONTROL_CONFIG); throw error; }
 }
 export function validateControl(value: any): WebControlConfig {
-  if (!value || !value.routing || !Array.isArray(value.personas)) throw new Error("Invalid web control configuration");
+  // Legacy OMP-era configs may still carry personas/defaultPersona; ignore them.
+  if (!value || !value.routing) throw new Error("Invalid web control configuration");
   const r = value.routing;
   if (typeof r.enabled !== "boolean" || typeof r.name !== "string" || !r.classifier || typeof r.classifier.prompt !== "string" || r.classifier.prompt.length > 30_000) throw new Error("Invalid routing configuration");
   if (!Array.isArray(r.branches) || !Array.isArray(r.targets) || r.branches.length < 1 || r.branches.length > 12 || r.targets.length > 12) throw new Error("Use between 1 and 12 routing conditions and targets");
@@ -27,16 +26,9 @@ export function validateControl(value: any): WebControlConfig {
   for (const t of r.targets) if (t.thinking && !["inherit", "off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(t.thinking)) throw new Error("Choose a supported thinking level");
   if (r.positions && Object.values<any>(r.positions).some(p => !Number.isFinite(p?.x) || !Number.isFinite(p?.y))) throw new Error("Invalid routing node position");
   if (r.enabled && (!r.classifier.provider || !r.classifier.modelId)) throw new Error("Choose a classifier model before enabling routing");
-  if (value.personas.length > 50) throw new Error("The persona library supports up to 50 personas");
-  const personaIds = new Set<string>();
-  for (const p of value.personas) {
-    if (typeof p.id !== "string" || personaIds.has(p.id) || !p.name?.trim() || typeof p.prompt !== "string" || p.prompt.length > 60_000 || !["first", "append"].includes(p.placement) || typeof p.stripIdentity !== "boolean") throw new Error("Invalid persona");
-    personaIds.add(p.id);
-  }
-  if (value.defaultPersona !== null && !personaIds.has(value.defaultPersona)) throw new Error("The selected launch persona does not exist");
   const projects = value.projects ?? [];
   if (!Array.isArray(projects) || projects.some((p: any) => typeof p.id !== "string" || typeof p.name !== "string" || typeof p.path !== "string")) throw new Error("Invalid project list");
-  return { routing: r, personas: value.personas, defaultPersona: value.defaultPersona, projects };
+  return { routing: r, projects };
 }
 export async function writeControl(value: unknown) {
   const config = validateControl(value);
@@ -45,7 +37,4 @@ export async function writeControl(value: unknown) {
   await fs.writeFile(CONTROL_PATH + ".tmp", JSON.stringify(config, null, 2), "utf8");
   await fs.rename(CONTROL_PATH + ".tmp", CONTROL_PATH);
   return config;
-}
-export function selectedPersona(config: WebControlConfig, requested?: string | null): Persona | null {
-  return config.personas.find(p => p.id === requested) ?? null;
 }

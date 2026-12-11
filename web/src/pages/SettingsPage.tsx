@@ -6,7 +6,6 @@ import { SessionWorkflows } from '../components/settings/SessionWorkflows';
 import { RuntimeOutput } from '../components/RuntimeOutput';
 import { ProviderAccounts, type LoginProvider } from '../components/settings/ProviderAccounts';
 import { parseLaunchArgs, formatLaunchArgs, validateGuiLaunchArgs } from '../../../shared/launch-args';
-import {supportsFastMode} from "../lib/model-capabilities";
 import { SettingsMobileNavigation, SettingsNavigation, savedSettingsPanel, SETTINGS_ITEMS as ALL_ITEMS, type SettingsPanelId as PanelId } from "../components/settings/SettingsNavigation";
 import { ProviderIcon } from "../components/ProviderIcon";
 import { PanelSkeleton, ListSkeleton, ProviderSkeleton } from "@/components/ui/loading-shapes";
@@ -21,7 +20,6 @@ import { AppVersion } from '../components/settings/UpdatesPanel';
 import { CustomProvidersPanel, ModelRolesPanel } from "../components/settings/ModelsPanel";
 import { ChatModelVisibility } from "../components/settings/ChatModelVisibility";
 import type { ChatPickerModel } from "../lib/model-visibility";
-import type { Persona, WebControlConfig } from "../../../shared/control";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SkeletonReveal, SettingsSkeleton } from "@/components/ui/skeleton-reveal";
 import { api, get, post, put } from "../lib/api";
@@ -49,34 +47,31 @@ import { ArrowLeft, RotateCcw, Search } from "lucide-react";
 const RoutingPanel = lazy(() => import("../components/settings/RoutingPanel"));
 const UpdatesPanel = lazy(() => import('../components/settings/UpdatesPanel'));
 const UsagePanel = lazy(() => import("../components/settings/UsagePanel"));
-const PersonaPanel = lazy(() => import("../components/settings/PersonaPanel"));
 const ExtensionsPanel = lazy(() => import("../components/settings/ExtensionsPanel"));
 const ContextFilesPanel = lazy(() => import("../components/settings/ContextFilesPanel"));
 const CapabilitiesPanel = lazy(() => import("../components/settings/CapabilitiesPanel"));
 const NativeManager = lazy(() => import('../components/settings/NativeManager'));
 
 const PAGE_DESCRIPTIONS: Partial<Record<PanelId, string>> = {
-  "usage": "Token, model, and activity history for this OMP installation.",
+  "usage": "Token, model, and activity history for this Pi installation.",
   "appearance": "Choose how your workspace looks and feels.",
   "models": "Choose the models available in chat and set defaults by role.",
   "providers": "Manage provider accounts and custom API endpoints.",
-  "skills": "Manage the skills available to OMP.",
+  "skills": "Manage the skills available to Pi.",
   "mcp": "Connect tools and services to your agent.",
-  "tools": "Manage tools and approvals.",
+  "tools": "Manage the built-in tools available to new sessions.",
   "session": "Controls for the current conversation.",
-  "memory": "Configure what OMP learns and remembers across conversations.",
-  "all": "Launch overrides take priority. Startup settings take effect after restarting OMP."
+  "network": "Proxy, transport and timeout settings for provider requests.",
+  "all": "Launch overrides take priority. Startup settings take effect after restarting the session."
 };
 
 const TAB_PANELS: Partial<Record<PanelId, string>> = {
   models: "model",
   providers: "providers",
   interaction: "interaction",
-  tasks: "tasks",
   context: "context",
-  memory: "memory",
-  files: "files",
   shell: "shell",
+  network: "network",
   appearance: "appearance",
 };
 
@@ -100,8 +95,6 @@ export interface SettingsPageProps {
   chatModels: ChatPickerModel[];
   hiddenChatModels: string[];
   onChatModelsVisibilityChange: (hidden: string[]) => void;
-  onPersonaLibrarySaved: (control: WebControlConfig) => void;
-  onStartPersona: (persona: Persona) => void;
 }
 
 const noRuntimeAction = () => {};
@@ -111,7 +104,6 @@ const appearancePreviewProps: SettingsPageProps = {
   onConfigSaved: noRuntimeAction, onSend: noRuntimeAction, flags: [], setFlags: noRuntimeAction,
   onRestart: noRuntimeAction, info: null, onRefreshState: noRuntimeAction, onRefreshModels: noRuntimeAction,
   chatModels: [], hiddenChatModels: [], onChatModelsVisibilityChange: noRuntimeAction,
-  onPersonaLibrarySaved: noRuntimeAction, onStartPersona: noRuntimeAction,
 };
 
 export function SettingsPage(input: SettingsPageProps | { appearancePreview: true }) {
@@ -138,12 +130,10 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
   const [providersLoading,setProvidersLoading]=useState(true);
   const [providersError,setProvidersError]=useState("");
   const [providers, setProviders] = useState<LoginProvider[]>([]);
-  const [loginBusy, setLoginBusy] = useState(false);
-  const pendingLogin = useRef(false);
   const providerRequest = useRef<AbortController | null>(null);
   const lastProviderStatus = useRef<string | undefined>(undefined);
-  const providerView = useRef({ panel, key: chat.key });
-  providerView.current = { panel, key: chat.key };
+  const providerView = useRef({ panel, key: chat.key, loaded: chat.loaded });
+  providerView.current = { panel, key: chat.key, loaded: chat.loaded };
   const [nameDraft, setNameDraft] = useState("");
   const [flagDraft, setFlagDraft] = useState(formatLaunchArgs(flags));
   const [cfg, setCfg] = useState<any>(config);
@@ -165,19 +155,16 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
   }, [preview]);
 
   const refreshProviders = useCallback(async () => {
-    if (!chat.key || !chat.loaded || providerView.current.panel !== "providers" || providerView.current.key !== chat.key) return;
+    if (providerView.current.panel !== "providers") return;
     providerRequest.current?.abort();
     const controller = new AbortController();
     providerRequest.current = controller;
     try {
-      const response = await api<{ ok: boolean; data?: { providers: LoginProvider[] }; error?: string }>("/api/cmd", {
-        method: "POST",
-        body: JSON.stringify({ key: chat.key, cmd: { type: "get_login_providers" } }),
-        signal: controller.signal,
-      });
+      const view = providerView.current;
+      const query = view.key && view.loaded ? `?key=${encodeURIComponent(view.key)}` : "";
+      const response = await api<{ providers: LoginProvider[] }>(`/api/providers${query}`, { signal: controller.signal });
       if (controller.signal.aborted) return;
-      if (!response.ok) throw Error(response.error || "Could not load providers.");
-      const next = response.data?.providers ?? [];
+      const next = response.providers ?? [];
       const signature = JSON.stringify(next.map(provider => [provider.id, provider.authenticated]));
       if (lastProviderStatus.current !== undefined && lastProviderStatus.current !== signature) onRefreshModels();
       lastProviderStatus.current = signature;
@@ -188,14 +175,14 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
     } finally {
       if (!controller.signal.aborted) setProvidersLoading(false);
     }
-  }, [chat.key, chat.loaded, onRefreshModels]);
+  }, [onRefreshModels]);
   useEffect(() => {
-    if (panel !== "providers" || !chat.loaded) return;
+    if (panel !== "providers") return;
     setProvidersLoading(true);
     lastProviderStatus.current = undefined;
     void refreshProviders();
     const onReturn = () => {
-      if (document.visibilityState === "visible" && !pendingLogin.current) void refreshProviders();
+      if (document.visibilityState === "visible") void refreshProviders();
     };
     window.addEventListener("focus", onReturn);
     document.addEventListener("visibilitychange", onReturn);
@@ -204,7 +191,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
       window.removeEventListener("focus", onReturn);
       document.removeEventListener("visibilitychange", onReturn);
     };
-  }, [panel, chat.loaded, refreshProviders]);
+  }, [panel, refreshProviders]);
 
   const cmd = useCallback(
     async (c: any) => {
@@ -217,21 +204,6 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
     },
     [chat.key, onRefreshState]
   );
-
-  async function signIn(providerId: string) {
-    if (pendingLogin.current) return false;
-    pendingLogin.current = true;
-    setLoginBusy(true);
-    try {
-      const response = await post("/api/cmd", { key: chat.key, cmd: { type: "login", providerId } });
-      if (!response.ok) throw Error(response.error || "Sign-in failed.");
-      return true;
-    } finally {
-      pendingLogin.current = false;
-      setLoginBusy(false);
-      void refreshProviders();
-    }
-  }
 
   const save = useCallback(async (key: string, value: unknown) => {
     setErr(null);
@@ -346,7 +318,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
             </div>
             {!usagePage && pageHeading}
 
-            <SkeletonReveal loading={loading && !payload && (searching || ["all", "interaction", "tasks", "memory", "files", "shell", "context"].includes(panel))} skeleton={<PanelSkeleton panel={searching?"all":panel}/>} label="Loading settings">
+            <SkeletonReveal loading={loading && !payload && (searching || ["all", "interaction", "network", "shell", "context"].includes(panel))} skeleton={<PanelSkeleton panel={searching?"all":panel}/>} label="Loading settings">
             <PageTransition id={searching?"search":panel} transition="fade" duration={160}>
             <ErrorBoundary key={panel}><Suspense fallback={<>{usagePage && pageHeading}<PanelSkeleton panel={panel}/></>}>
             {searching ? (
@@ -356,9 +328,8 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
             ) : panel === "native" ? (<NativeManager cwd={info?.cwd || ''}/>
             ) : panel === "usage" ? (<UsagePanel title={current} description={pageDescription} />
             ) : panel === "routing" ? (<RoutingPanel chatKey={chat.loaded ? chat.key : null} />
-            ) : panel === "personas" ? (<PersonaPanel onSaved={props.onPersonaLibrarySaved} onStart={props.onStartPersona} />
             ) : panel === "extensions" ? (<ExtensionsPanel cwd={info?.cwd || ""} projectPath={info?.projectPath} onRestart={onRestart} />
-            ) : panel === "context-files" ? (<ContextFilesPanel cwd={info?.cwd || ""} onRestart={onRestart} onManagePersonas={() => setPanel("personas")} />
+            ) : panel === "context-files" ? (<ContextFilesPanel cwd={info?.cwd || ""} onRestart={onRestart} />
             ) : panel === "capabilities" ? (<CapabilitiesPanel chatKey={chat.loaded ? chat.key : null} />
             ) : panel === "models" ? (<div className="settings-stack"><ChatModelVisibility models={props.chatModels} hidden={props.hiddenChatModels} onChange={props.onChatModelsVisibilityChange}/><ModelRolesPanel settingsLoading={loading && !payload} chatKey={chat.loaded ? chat.key : null} settings={settings} onSave={save} /><ConfigList settings={tabSettings.filter(s=>s.key!=="modelRoles")} onSave={save} onReset={reset} /></div>
             ) : panel === "session" ? (
@@ -378,13 +349,9 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
               <div className="settings-stack"><RuntimeOutput outputs={[]} links={chat.authLinks} /><CustomProvidersPanel onRestart={onRestart} /><ProvidersPanel
                 key={chat.key}
               providers={providers}
-              cwd={info?.cwd || ""}
-              loginBusy={loginBusy || chat.running || !!chat.state?.isStreaming}
-              onSignIn={signIn}
               onCredentialsChanged={() => { void refreshProviders(); onRefreshModels(); }}
                 loading={providersLoading}
                 error={providersError}
-                cmd={cmd}
                 settings={settings.filter((s) => s.ui?.tab === "providers")}
                 onSave={save}
                 onReset={reset}
@@ -495,16 +462,6 @@ function SessionPanel({
             </SelectContent>
           </Select>
         </Field>
-        {supportsFastMode(st?.model)&&<Field label="Fast mode">
-          <Pill label="Fast mode" on={!!st?.fastModeEnabled} onClick={() => cmd({ type: "set_fast_mode", enabled: !st?.fastModeEnabled })}>
-            {st?.fastModeEnabled ? "on" : "off"}
-          </Pill>
-        </Field>}
-        {st?.slowModeSupported && <Field label={`Slow mode${st?.slowModeScope === 'global' ? ' (global)' : ''}`}>
-          <Pill label="Slow mode" on={!!st?.slowModeEnabled} onClick={() => cmd({ type: "set_slow_mode", enabled: !st?.slowModeEnabled })}>
-            {st?.slowModeEnabled ? "on" : "off"}
-          </Pill>
-        </Field>}
       </Group>
 
       <Group title="Interaction">
@@ -549,7 +506,7 @@ function SessionPanel({
         </Field>
       </Group>
 
-      <details><summary className="cursor-pointer py-3 text-sm text-muted-foreground">Agent setup and project instructions</summary><Agent><AgentHeader name="OMP" model={st?.model?.id}/><AgentContent><AgentInstructions>{(Array.isArray(st?.systemPrompt)?st.systemPrompt:[st?.systemPrompt]).filter((x:any)=>typeof x==="string").join("\n\n") || "The runtime has not reported a system prompt."}</AgentInstructions>{st?.dumpTools?.length>0&&<AgentTools>{st.dumpTools.map((t:any,i:number)=><AgentTool key={i} value={String(i)} tool={typeof t==="string"?{description:t}:{description:t.description||t.name,jsonSchema:t.parameters||t.inputSchema}}/>)}</AgentTools>}</AgentContent></Agent></details>
+      <details><summary className="cursor-pointer py-3 text-sm text-muted-foreground">Agent setup and project instructions</summary><Agent><AgentHeader name="Pi" model={st?.model?.id}/><AgentContent><AgentInstructions>{typeof st?.systemPrompt==="string"&&st.systemPrompt?st.systemPrompt:"The runtime has not reported a system prompt."}</AgentInstructions>{st?.activeToolNames?.length>0&&<AgentTools>{st.activeToolNames.map((name:string,i:number)=><AgentTool key={i} value={String(i)} tool={{description:name}}/>)}</AgentTools>}</AgentContent></Agent></details>
       <Group title="Session">
         <Field label="Name">
           <div className="flex gap-2">
@@ -566,7 +523,12 @@ function SessionPanel({
           <div className="flex flex-wrap gap-1.5">
             <Btn onClick={() => cmd({ type: "compact" })}>compact now</Btn>
             <Btn onClick={() => cmd({ type: "new_session" })}>new session</Btn>
-            <Btn onClick={() => cmd({ type: "fork" })}>fork</Btn>
+            <Btn onClick={async () => {
+              const messages = await cmd({ type: "get_fork_messages" });
+              const last = messages?.data?.messages?.at(-1);
+              if (!last?.entryId) { return; }
+              await cmd({ type: "fork", entryId: last.entryId });
+            }}>fork</Btn>
             <Btn onClick={() => cmd({ type: "export_html" })}>export html</Btn>
             <Btn tone="danger" onClick={() => cmd({ type: "abort" })}>
               abort run
@@ -599,8 +561,8 @@ function FlagsPanel({
   return (
     <div className="settings-card-stack">
       <p className="max-w-[70ch] text-[12.5px] leading-relaxed text-muted-foreground">
-        Extra CLI flags passed to <span className="font-mono text-fog-200">omp --mode rpc-ui</span> when a session starts. Quote paths or values containing spaces.
-        Changing them restarts the current session process (the transcript stays on disk).
+        Extra launch arguments passed to the Pi SDK session when it starts. Quote paths or values containing spaces.
+        Changing them restarts the current session (the transcript stays on disk).
       </p>
       <Textarea
         value={flagDraft}
@@ -635,25 +597,17 @@ function FlagsPanel({
 
 function ProvidersPanel({
   providers,
-  cwd,
-  loginBusy,
-  onSignIn,
   onCredentialsChanged,
   loading,
   error,
-  cmd,
   settings,
   onSave,
   onReset,
 }: {
   providers: LoginProvider[];
-  cwd: string;
-  loginBusy: boolean;
-  onSignIn: (providerId: string) => Promise<boolean>;
   onCredentialsChanged: () => void;
   loading:boolean;
   error:string;
-  cmd: (c: any) => Promise<any>;
   settings: Setting[];
   onSave: (key: string, value: unknown) => void;
   onReset: (key: string) => void;
@@ -663,13 +617,12 @@ function ProvidersPanel({
     <div className="settings-card-stack"><SettingsHeading title="Provider accounts" action={<Input value={filter} onChange={e=>setFilter(e.target.value)} aria-label="Filter providers" placeholder="Find a provider…" className="h-9 max-w-64 rounded-xl"/>} />
       <SkeletonReveal loading={loading} skeleton={<ProviderSkeleton/>} label="Loading provider accounts"><div className="settings-card-stack">
         {providers.filter(p=>`${p.name} ${p.id}`.toLowerCase().includes(filter.toLowerCase())).map((p) => (
-          <ProviderAccounts key={p.id} provider={p} cwd={cwd} cmd={cmd} loginBusy={loginBusy} onSignIn={onSignIn} onCredentialsChanged={onCredentialsChanged} />
+          <ProviderAccounts key={p.id} provider={p} onCredentialsChanged={onCredentialsChanged} />
         ))}
         {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}{!loading&&!error&&providers.length===0&&<Empty>No providers available.</Empty>}
       </div></SkeletonReveal>
       <p className="text-[11px] text-muted-foreground">
-        Provider auth lives in the <span className="font-mono">~/.omp/agent</span> credential store. Use{" "}
-        <span className="font-mono">omp auth export</span> to back it up.
+        Provider auth lives in <span className="font-mono">~/.pi/agent/auth.json</span>. Keep it private; environment credentials are managed outside the GUI.
       </p>
       <ConfigList settings={settings} onSave={onSave} onReset={onReset} hideAdvanced />
     </div>
@@ -755,8 +708,7 @@ function RawConfigPanel({
         </>
       )}
       <p className="text-[11px] text-muted-foreground">
-        This is the raw <span className="font-mono">config.yml</span> file. Typed settings above write through{" "}
-        <span className="font-mono">omp config set</span>; both land in the same file.
+        This is the raw <span className="font-mono">settings.json</span> file. The typed settings above write to the same file.
       </p>
     </div>
   );
