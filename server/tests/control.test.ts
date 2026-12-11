@@ -24,6 +24,18 @@ test("legacy OMP-era persona keys are tolerated and dropped on save",()=>{
  assert.deepEqual(Object.keys(result).sort(),["projects","routing"]);
  assert.deepEqual(result.routing,DEFAULT_CONTROL_CONFIG.routing);
 });
+test("routing automation targets validate models and thinking levels",()=>{
+ const cfg=structuredClone(DEFAULT_CONTROL_CONFIG);
+ cfg.routing.fallback={id:"fallback",provider:"p",modelId:"m",thinking:"low"};
+ cfg.routing.afterEdit=null;cfg.routing.retryOn=null;cfg.routing.classifyEachMessage=false;
+ assert.doesNotThrow(()=>validateControl(cfg));
+ cfg.routing.fallback={id:"fallback",provider:"",modelId:"m"};
+ assert.throws(()=>validateControl(cfg),/Fallback target needs a provider/);
+ cfg.routing.fallback={id:"fallback",provider:"p",modelId:"m",thinking:"turbo"};
+ assert.throws(()=>validateControl(cfg),/supported thinking level/);
+ cfg.routing.fallback=null;cfg.routing.classifyEachMessage="yes" as any;
+ assert.throws(()=>validateControl(cfg),/classifyEachMessage must be a boolean/);
+});
 test("local providers permit keyless explicit models and reject discovery, embedded credentials and invalid limits",()=>{
  const p={id:"local",baseUrl:"http://127.0.0.1:1234/v1",api:"openai-completions",auth:"none",models:[{id:"local-model"}]};
  assert.doesNotThrow(()=>validateProvider(p));assert.throws(()=>validateProvider({...p,discovery:"openai-models-list"}),/not a Pi feature/);assert.throws(()=>validateProvider({...p,baseUrl:"https://secret:password@example.com/v1"}),/credentials/);assert.throws(()=>validateProvider({...p,models:[{id:"qwen",contextWindow:-1}]}),/positive/);assert.throws(()=>validateProvider({...p,models:[]}),/at least one/);

@@ -26,6 +26,15 @@ export function validateControl(value: any): WebControlConfig {
   for (const t of r.targets) if (t.thinking && !["inherit", "off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(t.thinking)) throw new Error("Choose a supported thinking level");
   if (r.positions && Object.values<any>(r.positions).some(p => !Number.isFinite(p?.x) || !Number.isFinite(p?.y))) throw new Error("Invalid routing node position");
   if (r.enabled && (!r.classifier.provider || !r.classifier.modelId)) throw new Error("Choose a classifier model before enabling routing");
+  if (r.classifyEachMessage !== undefined && typeof r.classifyEachMessage !== "boolean") throw new Error("classifyEachMessage must be a boolean");
+  for (const [field, label] of [["fallback", "Fallback"], ["afterEdit", "After-edit"], ["retryOn", "Retry"]] as const) {
+    const value = r[field];
+    if (value === undefined || value === null) continue;
+    if (typeof value.provider !== "string" || typeof value.modelId !== "string" || !value.provider || !value.modelId)
+      throw new Error(`${label} target needs a provider and model, or clear it`);
+    if (value.thinking && !["inherit", "off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(value.thinking))
+      throw new Error(`Choose a supported thinking level for the ${label.toLowerCase()} target`);
+  }
   const projects = value.projects ?? [];
   if (!Array.isArray(projects) || projects.some((p: any) => typeof p.id !== "string" || typeof p.name !== "string" || typeof p.path !== "string")) throw new Error("Invalid project list");
   return { routing: r, projects };

@@ -51,7 +51,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIST = path.resolve(__dirname, "../../web/dist");
 const PORT = Number(process.env.PORT || 4317);
 const HOST = process.env.HOST || "127.0.0.1";
-if (!['localhost', '127.0.0.1', '::1'].includes(HOST)) throw Error('OMP API must bind to a loopback address.');
+if (!['localhost', '127.0.0.1', '::1'].includes(HOST)) throw Error('Pi API must bind to a loopback address.');
 
 interface Slot {
   bridge: SdkBridge;
@@ -113,17 +113,37 @@ function broadcast(slot: Slot, rec: any) {
   }
 }
 
-async function ensureBridge(key: string, cwd: string, sessionPath?: string, args?: string[], personaId?: string | null): Promise<Slot> {
+/** Apply a routing target through Pi's native model selection and report it. */
+async function routeToTarget(slot: Slot, target: { provider: string; modelId: string; thinking?: string }, condition: string, name: string, extra: Record<string, any> = {}) {
+  await slot.bridge.send({ type: "set_model", provider: target.provider, modelId: target.modelId });
+  if (target.thinking && target.thinking !== "inherit") await slot.bridge.send({ type: "set_thinking_level", level: target.thinking });
+  slot.lastRouting = { name, condition, provider: target.provider, modelId: target.modelId, at: Date.now(), ...extra };
+  broadcast(slot, { type: "routing_decision", ...slot.lastRouting });
+  broadcast(slot, { type: "extension_ui_request", method: "setStatus", statusKey: "routing", statusText: `${condition} → ${target.modelId}` });
+}
+
+/** Event-driven routing switches (afterEdit/retryOn); best effort, never blocks the run. */
+async function maybeAutoRoute(slot: Slot, field: "afterEdit" | "retryOn") {
+  if (slot.routingAbort) return;
+  try {
+    const config = await readControl();
+    const target = config.routing.enabled ? (config.routing as any)[field] : null;
+    if (!target?.provider || !target?.modelId) return;
+    await routeToTarget(slot, target, field === "afterEdit" ? "After edit" : "Retry", config.routing.name, { classifier: config.routing.classifier });
+  } catch { /* model switching must not break the running turn */ }
+}
+
+async function ensureBridge(key: string, cwd: string, sessionPath?: string, args?: string[]): Promise<Slot> {
   const pending = startingBridges.get(key);
   if (pending) return pending;
-  const starting = startBridge(key, cwd, sessionPath, args, personaId).finally(() => {
+  const starting = startBridge(key, cwd, sessionPath, args).finally(() => {
     if (startingBridges.get(key) === starting) startingBridges.delete(key);
   });
   startingBridges.set(key, starting);
   return starting;
 }
 
-async function startBridge(key: string, cwd: string, sessionPath?: string, args?: string[], personaId?: string | null): Promise<Slot> {
+async function startBridge(key: string, cwd: string, sessionPath?: string, args?: string[]): Promise<Slot> {
   const existing = slots.get(key);
   if (existing && existing.bridge.alive) return existing;
   if (sessionPath && args?.includes('--no-session')) throw Error('Saved chats require session persistence. Remove --no-session from Launch flags before opening a saved chat.');
@@ -150,9 +170,10 @@ async function startBridge(key: string, cwd: string, sessionPath?: string, args?
 
   bridge.on("event", (rec: any) => {
     if (['host_tool_call', 'host_tool_cancel', 'host_uri_request', 'host_uri_cancel'].includes(rec.type)) { void slot.host!.accept(rec); return; }
-    if (rec.type === "available_commands_update") slot.state = slot.state;
     if(rec.type === "agent_start") slot.state={...slot.state,isStreaming:true};
-    if(["agent_end","agent_settled","session_settled"].includes(rec.type)) slot.state={...slot.state,isStreaming:false};
+    if(["agent_end","agent_settled"].includes(rec.type)) slot.state={...slot.state,isStreaming:false};
+    if (rec.type === "tool_execution_end" && !rec.isError && ["edit", "write"].includes(rec.toolName)) void maybeAutoRoute(slot, "afterEdit");
+    if (rec.type === "auto_retry_start") void maybeAutoRoute(slot, "retryOn");
     const notification = slot.notificationEvents?.accept(rec);
     if (notification) sendAgentNotification(notification, slot.subscribers.size === 0);
     broadcast(slot, slot.replay.accept(rec));
@@ -500,7 +521,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       const key = String(body.key || "");
       if (!key) return json(res, 400, { error: "key required" }), true;
       const cwd = String(body.cwd || process.cwd());
-      const slot = await ensureBridge(key, cwd, body.sessionPath, body.args, body.personaId);
+      const slot = await ensureBridge(key, cwd, body.sessionPath, body.args);
       json(res, 200, { key, cwd, state: slot.state, ready: slot.bridge.ready, stderr: slot.bridge.stderrTail.slice(-2000) });
       return true;
     }
@@ -571,17 +592,22 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
           if (config.routing.enabled) {
             if (slot.routingAbort) throw new Error("A routing decision is already in progress");
             const state = await slot.bridge.send({ type: "get_state" });
-            if (!state.isStreaming) {
+            const classifyEach = config.routing.classifyEachMessage !== false;
+            if (!state.isStreaming && (classifyEach || (state.messageCount ?? 0) === 0)) {
               const controller = new AbortController(); slot.routingAbort = controller;
               broadcast(slot, { type: "extension_ui_request", method: "setStatus", statusKey: "routing", statusText: "Classifying request…" });
               try {
                 const decision = await classifyRequest(config.routing, String(body.cmd.message), slot.cwd, controller.signal);
-                await slot.bridge.send({ type: "set_model", provider: decision.target.provider, modelId: decision.target.modelId });
-                if (decision.target.thinking && decision.target.thinking !== "inherit") await slot.bridge.send({ type: "set_thinking_level", level: decision.target.thinking });
-                slot.lastRouting = { name: config.routing.name, condition: decision.branch.label, provider: decision.target.provider, modelId: decision.target.modelId, classifier: config.routing.classifier, durationMs: decision.durationMs, usage: decision.usage, at: Date.now() };
-                broadcast(slot, { type: "routing_decision", ...slot.lastRouting });
-                broadcast(slot, { type: "extension_ui_request", method: "setStatus", statusKey: "routing", statusText: `${decision.branch.label} → ${decision.target.modelId}` });
-              } catch(error) { broadcast(slot, {type:"extension_ui_request",method:"setStatus",statusKey:"routing",statusText:""}); throw error; } finally { slot.routingAbort = undefined; }
+                await routeToTarget(slot, decision.target, decision.branch.label, config.routing.name, { classifier: config.routing.classifier, durationMs: decision.durationMs, usage: decision.usage });
+              } catch(error) {
+                const fallback = config.routing.fallback;
+                if (fallback?.provider && fallback?.modelId) {
+                  await routeToTarget(slot, fallback, "Fallback", config.routing.name, { classifier: config.routing.classifier, classifierError: String((error as any)?.message ?? error) });
+                } else {
+                  broadcast(slot, {type:"extension_ui_request",method:"setStatus",statusKey:"routing",statusText:""});
+                  throw error;
+                }
+              } finally { slot.routingAbort = undefined; }
             } else {
               broadcast(slot, { type: "extension_ui_request", method: "setStatus", statusKey: "routing", statusText: "Queued messages keep the current turn's model" });
             }

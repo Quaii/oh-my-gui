@@ -13,6 +13,7 @@
  */
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import {
   createAgentSessionRuntime,
   createAgentSessionServices,
@@ -638,6 +639,18 @@ export class SdkBridge extends EventEmitter {
           commands.push({ name: `skill:${skill.name}`, description: skill.description, source: "skill", sourceInfo: skill.sourceInfo });
         }
         return { commands };
+      }
+      case "get_context_catalog": {
+        // Authoritative loaded context from the live session's resource loader.
+        const loader = session.resourceLoader;
+        const prompts = loader.getPrompts();
+        return {
+          agentsFiles: loader.getAgentsFiles().agentsFiles.map(file => ({ path: file.path, name: path.basename(file.path), bytes: Buffer.byteLength(file.content) })),
+          systemPromptSource: loader.getSystemPromptSource()?.path ?? null,
+          appendSystemPromptSources: loader.getAppendSystemPromptSources().map(source => source.path),
+          promptTemplates: prompts.prompts.map(template => ({ name: template.name, description: template.description, argumentHint: template.argumentHint, filePath: template.filePath, scope: template.sourceInfo.scope, origin: template.sourceInfo.origin, source: template.sourceInfo.source })),
+          diagnostics: prompts.diagnostics,
+        };
       }
       default:
         throw Object.assign(new Error(`Unknown command: ${cmd.type}`), { code: "unknown_command" });

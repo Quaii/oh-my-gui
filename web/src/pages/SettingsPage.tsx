@@ -329,7 +329,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
             ) : panel === "usage" ? (<UsagePanel title={current} description={pageDescription} />
             ) : panel === "routing" ? (<RoutingPanel chatKey={chat.loaded ? chat.key : null} />
             ) : panel === "extensions" ? (<ExtensionsPanel cwd={info?.cwd || ""} projectPath={info?.projectPath} onRestart={onRestart} />
-            ) : panel === "context-files" ? (<ContextFilesPanel cwd={info?.cwd || ""} onRestart={onRestart} />
+            ) : panel === "context-files" ? (<ContextFilesPanel cwd={info?.cwd || ""} onRestart={onRestart} chatKey={chat.loaded ? chat.key : null} />
             ) : panel === "capabilities" ? (<CapabilitiesPanel chatKey={chat.loaded ? chat.key : null} />
             ) : panel === "models" ? (<div className="settings-stack"><ChatModelVisibility models={props.chatModels} hidden={props.hiddenChatModels} onChange={props.onChatModelsVisibilityChange}/><ModelRolesPanel settingsLoading={loading && !payload} chatKey={chat.loaded ? chat.key : null} settings={settings} onSave={save} /><ConfigList settings={tabSettings.filter(s=>s.key!=="modelRoles")} onSave={save} onReset={reset} /></div>
             ) : panel === "session" ? (

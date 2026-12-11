@@ -233,6 +233,21 @@ against the installed Pi with disposable test sessions (adapt `scripts/check-cha
    site copy. Deliberate design-affecting decisions get `DESIGN.md` updates in the same
    change.
 
+## Adapted web-host workflows (routing extras + context catalog)
+
+- Routing (`shared/control.ts`, `server/src/control.ts`, `index.ts`, RoutingPanel) gained
+  pi-app-style extras on top of Pi's native `set_model`: `classifyEachMessage` (default
+  true; off classifies only the first prompt), `fallback` target used when classification
+  fails, `afterEdit` (switch model after a successful edit/write tool) and `retryOn`
+  (switch model on `auto_retry_start`). Event-driven switches are best effort and never
+  block a running turn; every decision broadcasts `routing_decision` + a status line.
+- Context catalog: bridge command `get_context_catalog` reads the live session's SDK
+  resource loader (`getAgentsFiles`, `getSystemPromptSource`, `getAppendSystemPromptSources`,
+  `getPrompts`) — the authoritative ancestor chain and prompt templates, including
+  package-injected ones, with scope/origin and "in system context" flags. ContextFilesPanel
+  shows it read-only below the guarded editor. Verified live: repo AGENTS.md + ancestor
+  AGENTS.md + a project prompt template all reported correctly.
+
 ## Resolved decisions (owner, 2026-12-11)
 
 1. **Marketplace**: option B now (npm registry live search); stars/curation (option C,

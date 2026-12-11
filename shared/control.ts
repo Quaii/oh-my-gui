@@ -4,6 +4,14 @@ export type RoutingConfig = {
   enabled: boolean; name: string; classifier: { provider: string; modelId: string; prompt: string };
   branches: RouteBranch[]; targets: ModelTarget[];
   positions?: Record<string, { x: number; y: number }>;
+  /** Classify every idle prompt (true) or only the first prompt of a session (false). */
+  classifyEachMessage?: boolean;
+  /** Target used when classification fails; null keeps the current model and fails the prompt. */
+  fallback?: ModelTarget | null;
+  /** Switch to this target after a successful edit/write tool call. */
+  afterEdit?: ModelTarget | null;
+  /** Switch to this target when an automatic provider retry starts. */
+  retryOn?: ModelTarget | null;
 };
 export type Project = { id: string; name: string; path: string; createdAt: string };
 export type WebControlConfig = { routing: RoutingConfig; projects: Project[] };
