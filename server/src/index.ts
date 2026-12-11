@@ -17,7 +17,7 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { PI_BINARY, piArgs, piDisplay } from "./pi.ts";
 import { SdkBridge } from "./sdk-bridge.ts";
-import { VERSION as PI_SDK_VERSION } from "@earendil-works/pi-coding-agent";
+import { VERSION as PI_SDK_VERSION, ProjectTrustStore, hasTrustRequiringProjectResources } from "@earendil-works/pi-coding-agent";
 import { listSessions, deleteSession, AGENT_DIR, SESSIONS_DIR } from "./sessions.ts";
 import { readConfig, writeConfig } from "./config.ts";
 import { readSettings, setSetting, resetSetting } from "./settings.ts";
@@ -715,10 +715,31 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
 
     /* ---------------- built-in tools + plugins ---------------- */
 
+    if (p === "/api/permissions") {
+      const key = url.searchParams.get("key");
+      const slot = key ? slots.get(key) : undefined;
+      const cwd = slot?.cwd || url.searchParams.get("cwd") || process.cwd();
+      const settings = await readSettings();
+      const byKey = new Map(settings.settings.map(s => [s.key, s.value]));
+      const trustStore = new ProjectTrustStore(AGENT_DIR);
+      json(res, 200, {
+        trust: {
+          stored: trustStore.get(cwd),
+          default: byKey.get("defaultProjectTrust") ?? "ask",
+          requiresDecision: hasTrustRequiringProjectResources(cwd),
+        },
+        tools: {
+          selection: byKey.get("defaultTools") ?? null,
+          active: slot?.bridge.session?.getActiveToolNames() ?? null,
+        },
+      });
+      return true;
+    }
+
     if (p === "/api/tools") {
       const key = url.searchParams.get("key");
       const slot = key ? slots.get(key) : undefined;
-      const live = slot?.state?.dumpTools?.map((t: any) => t.name) ?? null;
+      const live = slot?.bridge.session?.getActiveToolNames() ?? null;
       json(res, 200, { tools: await listBuiltinTools(), live });
       return true;
     }

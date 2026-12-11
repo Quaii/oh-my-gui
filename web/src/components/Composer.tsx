@@ -400,7 +400,7 @@ export function Composer(props: ComposerProps) {
             </Tooltip>
             )}
 
-            <PermissionControl launchFlags={props.launchFlags} onPendingChange={setPermissionsPending}/>
+            <PermissionControl launchFlags={props.launchFlags} chatKey={props.chat.key} onPendingChange={setPermissionsPending}/>
 
           </>
         }
