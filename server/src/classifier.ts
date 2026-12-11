@@ -1,4 +1,4 @@
-import { PiBridge } from "./pi.ts";
+import { SdkBridge } from "./sdk-bridge.ts";
 import type { RoutingConfig } from "../../shared/control.ts";
 
 export function parseRoute(text: string, config: RoutingConfig) {
@@ -13,7 +13,7 @@ export function parseRoute(text: string, config: RoutingConfig) {
 
 export async function classifyRequest(config: RoutingConfig, message: string, cwd: string, signal?: AbortSignal) {
   if (!config.classifier.provider || !config.classifier.modelId) throw new Error("Choose a classifier model");
-  const bridge = new PiBridge(`classifier:${Date.now()}`, cwd);
+  const bridge = new SdkBridge(`classifier:${Date.now()}`, cwd);
   let output = "";
   let usage: any = null;
   const started = Date.now();
@@ -25,7 +25,7 @@ export async function classifyRequest(config: RoutingConfig, message: string, cw
       const timeout = setTimeout(() => reject(new Error("Classifier startup timed out")), 30_000);
       bridge.once("ready", () => { clearTimeout(timeout); resolve(); });
       bridge.once("exit", () => { clearTimeout(timeout); reject(new Error("Classifier exited during startup")); });
-      bridge.start({ cwd, args: ["--no-session", "--no-approve", "--no-tools", "--no-extensions", "--no-skills", "--no-context-files", "--model", `${config.classifier.provider}/${config.classifier.modelId}`, "--thinking", "off", "--system-prompt", "Classify requests. Return only JSON matching {\"route\":\"condition-id\"}. Do not answer or execute the request."] });
+      bridge.start({ cwd, args: ["--no-session", "--no-approve", "--offline", "--no-tools", "--no-extensions", "--no-skills", "--no-context-files", "--model", `${config.classifier.provider}/${config.classifier.modelId}`, "--thinking", "off", "--system-prompt", "Classify requests. Return only JSON matching {\"route\":\"condition-id\"}. Do not answer or execute the request."] });
     });
     const finished = new Promise<void>((resolve, reject) => {
       rejectTurn = reject;
