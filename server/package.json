@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.9.1",
     "smol-toml": "1.9.1"
   }
 }

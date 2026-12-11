@@ -5,9 +5,9 @@ Branch `tauri-pi` retargets this frontend from Oh My Pi (OMP) to Pi
 changes runtime, and controls adjust to what Pi actually supports. `tauri` remains the OMP
 branch; `web-baseline` refs stay untouched.
 
-Status: **Phase 1 core landed** (bridge, startup, runtime discovery, launch args, agent dir);
-decisions resolved. Everything below was verified against the locally installed runtimes and
-live sources on 2026-12-11, not assumed.
+Status: **SDK bridge landed** (owner switched the architecture from RPC subprocess to the
+Pi SDK in-process); decisions resolved. Everything below was verified against the locally
+installed runtimes and live sources on 2026-12-11, not assumed.
 
 ## Verified runtime facts
 
@@ -220,7 +220,57 @@ against the installed Pi with disposable test sessions (adapt `scripts/check-cha
 6. **Extension settings are a first-class feature**: installing a package must expose its
    configuration properly in the GUI (see below).
 
+## SDK switch (owner decision, supersedes the RPC-only plan)
+
+The server now embeds `@earendil-works/pi-coding-agent` 1.9.1 (MIT) in-process:
+`server/src/sdk-bridge.ts` adapts Pi's RPC-mode command handlers, extension UI context and
+dialog machinery (attributed in ASSET-CREDITS.md) and builds the runtime like pi's own
+`main.js` RPC path: `SessionManager` + `SettingsManager` + `createAgentSessionRuntime`,
+project trust resolved through a GUI confirm dialog and persisted in `ProjectTrustStore`,
+CLI built-in extensions (codemode, tool-search, MCP) supplied as extension factories.
+The external contract (`start/send/write/stop`, record/event/ui_request/ready/exit) is
+unchanged, so `index.ts` and the web interface keep working. `server/src/pi.ts` remains
+for CLI operations (`pi install/list/auth/--version`) and the auxiliary classifier,
+suggestion and slash subprocesses, which migrate to the SDK next.
+
+Verified: typecheck, 144 tests (new SDK launch-flag parser tests), in-process smoke
+(ready/state/models/commands/stats/new_session/unknown-command/dispose) and a full server
+boot: POST /api/bridge → real model state, SSE snapshot, DELETE → clean exit.
+Not yet verified: a live streaming turn (model request), trust dialog round-trip in the
+rendered GUI, saved-chat switching under the SDK.
+
+Notes:
+- The `llama.cpp` built-in extension is not exported from the SDK root; SDK sessions load
+  codemode/tool-search/MCP only. Local llama.cpp support returns if upstream exports it.
+- Launch flags are parsed by `parseSdkLaunchArgs`; unsupported flags fail explicitly
+  instead of being silently ignored.
+- Per-session `env` overrides no longer exist (one process); persona env was already removed.
+
+### Orchestration: package first
+
+`pi-subagents` (nicobailon) covers in-session delegation and scripted multi-agent
+workflows (subagent tool, spawn budgets, `config.json`). vastsa's Session Orchestrator is
+a different, app-level thing: parallel full worker sessions. Our server already runs
+multiple independent bridges/slots, so cross-session orchestration can coordinate existing
+sessions later without a custom plugin platform. Decision: use the official package for
+subagents; keep app-built orchestration as a later, optional feature.
+
+### Overview image recipe (pi-app, worth copying for our site/README)
+
+pi-app's clean "at a glance" overview is **not a screenshot collage by hand**: their
+`scripts/readme-capture` pipeline seeds an isolated HOME with a demo git repo and sessions
+written through the SDK `SessionManager`, runs scripted turns against a local
+OpenAI-compatible mock endpoint, captures real app screenshots with Playwright
+(1440×900 @2x), then composes `renders/overview.html` (+ `base.css`) from screenshot crops
+and copy injected as `window.__DATA__`, rendered offscreen to PNG. GIFs come from
+timestamped frames + ffmpeg. We can replicate this with our existing site demo and a
+headless capture step in the docs/site phase.
+
 ## Bridge readiness without a handshake
+
+> Historical: this contract governed the RPC subprocess bridge. The SDK bridge emits
+> `ready` once the in-process runtime is created and extensions are bound; trust dialogs
+> can still gate initialization and are answered through the same GUI channel.
 
 Pi emits no `ready` record. Its own maintained `RpcClient.start()`
 (`dist/modes/rpc/rpc-client.js`) spawns, attaches the JSONL reader, sleeps 100 ms and checks

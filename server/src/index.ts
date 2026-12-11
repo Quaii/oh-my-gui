@@ -15,7 +15,9 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { PiBridge, PI_BINARY, piArgs, piDisplay } from "./pi.ts";
+import { PI_BINARY, piArgs, piDisplay } from "./pi.ts";
+import { SdkBridge } from "./sdk-bridge.ts";
+import { VERSION as PI_SDK_VERSION } from "@earendil-works/pi-coding-agent";
 import { listSessions, deleteSession, AGENT_DIR, SESSIONS_DIR } from "./sessions.ts";
 import { readConfig, writeConfig } from "./config.ts";
 import { readSettings, setSetting, resetSetting } from "./settings.ts";
@@ -50,7 +52,7 @@ const HOST = process.env.HOST || "127.0.0.1";
 if (!['localhost', '127.0.0.1', '::1'].includes(HOST)) throw Error('OMP API must bind to a loopback address.');
 
 interface Slot {
-  bridge: PiBridge;
+  bridge: SdkBridge;
   cwd: string;
   subscribers: Set<http.ServerResponse>;
   state: any;
@@ -124,7 +126,7 @@ async function startBridge(key: string, cwd: string, sessionPath?: string, args?
   if (existing && existing.bridge.alive) return existing;
   if (sessionPath && args?.includes('--no-session')) throw Error('Saved chats require session persistence. Remove --no-session from Launch flags before opening a saved chat.');
 
-  const bridge = new PiBridge(key, cwd);
+  const bridge = new SdkBridge(key, cwd);
   const slot: Slot = { bridge, cwd, subscribers: new Set(), state: null, startedAt: Date.now(), replay: new UiReplay() };
   if (process.env.OMP_DESKTOP_TOKEN && !process.env.OMP_INSTALLER_PAYLOAD) {
     slot.notificationEvents = new AgentNotificationEvents();
@@ -178,9 +180,10 @@ async function startBridge(key: string, cwd: string, sessionPath?: string, args?
 
   const flags = [...validateGuiLaunchArgs(args ?? [])];
   bridge.start({ cwd, args: flags });
-  // Pi has no ready handshake. Give the process a short grace period to catch
-  // immediate spawn failures; full readiness is the get_state probe inside
-  // initializing, which can wait on startup dialogs the GUI must answer.
+  // The SDK session initializes asynchronously in this process. Give it a short
+  // grace period to catch immediate startup failures; full readiness is the
+  // protocolReady probe inside initializing, which can wait on startup dialogs
+  // (project trust) the GUI must answer.
   await new Promise<void>((resolve, reject) => {
     const t = setTimeout(() => {
       if (bridge.alive) resolve();
@@ -272,7 +275,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       catch(error:any){json(res,400,{error:error.message});}return true;
     }
     if (p === "/api/health") {
-      json(res, 200, { ok: true, pi: piDisplay(), agentDir: AGENT_DIR, sessionsDir: SESSIONS_DIR, bridges: [...slots.keys()] });
+      json(res, 200, { ok: true, pi: `pi SDK ${PI_SDK_VERSION} (in-process)`, cli: piDisplay(), agentDir: AGENT_DIR, sessionsDir: SESSIONS_DIR, bridges: [...slots.keys()] });
       return true;
     }
 
@@ -422,7 +425,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       const sessions=allSessions.filter(s=>workspacePath(s.cwd)===workspacePath(cwd));
       json(res, 200, {
         cwd,
-        pi: piDisplay(),
+        pi: `pi SDK ${PI_SDK_VERSION} (in-process)`,
         agentDir: AGENT_DIR,
         config,
         sessions,
@@ -865,7 +868,7 @@ const server = http.createServer((req, res) => {
 server.listen(PORT, HOST, () => {
   log(`listening http://${HOST}:${PORT}`);
   if(process.env.OMP_DESKTOP_TOKEN)process.stdout.write("OMP_DESKTOP_READY "+JSON.stringify({port:(server.address() as import("node:net").AddressInfo).port})+"\n");
-  log(`pi runtime: ${piDisplay()}`);
+  log(`pi runtime: SDK ${PI_SDK_VERSION} in-process; CLI ${piDisplay()}`);
   log(`agent dir:  ${AGENT_DIR}`);
 });
 

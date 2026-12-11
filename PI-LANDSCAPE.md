@@ -37,11 +37,13 @@ trade-offs:
   dialogs we already render. Same for subagents (`pi-subagents`). This matches the
   owner's decision: capabilities come from packages the user chooses.
 
-**Verdict: stay on RPC.** It is the loosest coupling, matches our existing bridge and
-the OMP heritage, and the missing SDK-only powers are either out of scope (native
-approval modes — pi deliberately has none) or supplied by packages. Revisit only if we
-later want deep tree navigation or app-owned permission hooks; those would need the SDK
-or a companion extension, not a rewrite of the UI.
+**Verdict (superseded by owner decision, 2026-12-11): switch to the Pi SDK in-process.**
+The trade-offs below remain the honest record: RPC is the loosest coupling, but the owner
+chose SDK parity with the reference apps — deeper control (tree navigation, extension
+hooks, future orchestration) and one shared codebase with the pi ecosystem. The SDK runs
+inside our existing Node server (`server/src/sdk-bridge.ts`), keeping the command-shaped
+contract so the web interface is unchanged. Auxiliary classifier/suggestion/slash calls
+still use the RPC subprocess (`server/src/pi.ts`) and migrate next.
 
 ## Feature-by-feature findings
 
@@ -137,7 +139,8 @@ in releases rather than patching components in place.
 
 ## Recommendations folded into the migration
 
-1. Keep the RPC subprocess bridge (Phase 1, landed). No SDK rewrite.
+1. ~~Keep the RPC subprocess bridge~~ → **SDK in-process bridge landed** (owner decision);
+   command contract preserved, auxiliary calls migrate next.
 2. Marketplace: npm `keywords:pi-package` search (validated by pi-app), defensive
    parsing + timeout; install via `pi install`. Stars/curation later.
 3. Extension settings: declarative adapter-style handling (config-file forms via the

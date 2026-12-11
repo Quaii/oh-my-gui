@@ -38,3 +38,5 @@
 - smol-toml (BSD-3-Clause): https://github.com/squirrelchat/smol-toml . The server uses it to read Codex configuration. Desktop bundles include its license.
 
 - The macOS disk image artwork renders the Oh My GUI website's gradient and dot pattern. dmgbuild (MIT) configures the Finder layout in the Mac preview workflow. https://github.com/dmgbuild/dmgbuild
+
+- Pi SDK (`@earendil-works/pi-coding-agent`, MIT): https://github.com/earendil-works/pi . The server embeds the SDK in-process (`server/src/sdk-bridge.ts`). Its command handlers, extension UI context and dialog machinery are adapted from Pi's RPC mode (`packages/coding-agent/src/modes/rpc/rpc-mode.ts`), and runtime construction follows Pi's `main.js` RPC path; the upstream license ships with the npm package. The former subprocess bridge (`server/src/pi.ts`) remains for CLI operations and auxiliary model calls.
