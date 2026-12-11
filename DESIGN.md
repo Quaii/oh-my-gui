@@ -175,10 +175,10 @@ without changing the runtime's working folder. Pinned chats stay above Projects 
 The expanded chat list scrolls to the window edge behind the three footer buttons. The buttons
 have individual surfaces and enough scroll clearance to reach the last chat above them.
 Home uses its own navigation selection and toolbar without the active chat's project or plan usage.
-Continue work surfaces running chats first, then saved unfinished tasks and goals. The secondary
-column offers project chat shortcuts and recent conversations with previews. Narrow layouts stack
+Continue work surfaces running chats first, then recent conversations with previews. The secondary
+column offers project chat shortcuts and recent conversations. Narrow layouts stack
 these sections and keep the page scrollable.
-Skills installs user-wide Skillshare packages through OMP. Remove offers a confirmation for
+Skills installs user-wide Pi packages. Remove offers a confirmation for
 registry packages and standalone local skills. Local skill folders move out of discovery intact.
 
 Settings section headers show their names without numeric item-count labels. Space adjacent
@@ -200,9 +200,8 @@ an entry is unavailable before the user tries to import it.
 
 ## Conversation and composer
 
-The composer's trailing controls run left to right: context usage, microphone, then Send/Stop.
-They share a 36px control height. Context usage fits its icon and percentage, and the microphone
-uses a square button. Fast mode uses a filled bolt and a tinted surface when enabled.
+The composer's trailing controls run left to right: context usage, then Send/Stop.
+They share a 36px control height. Context usage fits its icon and percentage.
 The chat model picker has an inline visibility mode with individual switches and bulk controls.
 It shares its saved visibility preferences with Models settings and preserves the selected model.
 The Stop square is centered and fills over half of the icon's canvas.
@@ -249,14 +248,10 @@ Each card is independent, relevant to the current chat, and individually dismiss
 no material behind it. Dismiss controls reveal at their interaction area/focus and remain usable on
 touch. Session statistics are available on demand rather than occupying every screen.
 
-- **Task plan:** opens when actual plan data appears; progress stays above the list. Active and pending
-  work come first; completed tasks sit behind Show completed with a chevron and count. Preserve full
-  usable width, stable scrollbar space and accent-colored completion. No redundant update footer.
 - **GitHub:** repository link aligns right in the header without a branch suffix. Branch is a separate
   row. Owner and actual contributors share a draggable horizontal strip, separated when both groups
   exist; do not duplicate the owner in the contributors. No signed-in-user or authentication status
   sentence. Do not substitute the account's personal activity for repository activity.
-- **Agents:** show real subagent work and status; no fabricated presence or empty default card.
 
 ## The file workspace is a peer panel
 
@@ -349,15 +344,14 @@ its native title bar for compositor-managed window movement and resizing.
 Workspace toolbar slots animate width, spacing and opacity during the Files handoff.
 Standalone chats show only the session title. Project chats show their folder breadcrumb and a
 Leave project action.
-Plan usage sits beside the project breadcrumb or session title. The toolbar shows the five-hour
-allowance when the selected provider has one connected account and reports that window. The popover
-lists connected accounts across providers, with five-hour windows first and other reported windows
-below. Accounts without limits show an explicit empty state. Keep subscription limits independent
-of the Settings usage history and label an unavailable refresh.
+Plan usage sits beside the project breadcrumb or session title. Pi reports no subscription quotas,
+so this surface shows an explicit unavailable state rather than inventing allowance windows; the
+configured provider inventory is listed for reference. Token counts and estimated costs live in
+Settings → Usage, aggregated from Pi session history. Label an unavailable refresh honestly.
 Settings → Models controls which models the chat picker lists. Visibility is saved on the device
 and leaves the active model, native availability and role assignments intact.
 Custom provider editing can remove individual manual model registrations. Removing a provider
-requires confirmation and also removes its registrations from the OMP catalog.
+requires confirmation and also removes its registrations from the Pi model catalog.
 
 Free header space supports native dragging and double-click maximize/restore; buttons, fields,
 menus and workspace cards keep their normal interaction. Maximize state follows native resize events.
@@ -413,7 +407,7 @@ in the footer. Escape or focus loss dismisses the panel, and Quit opens the main
 The panel has no header and never mounts a second workspace or agent bridge. Linux retains its native
 indicator menu because its tray protocol does not deliver the click events needed for a custom popup.
 
-Settings → Updates & changelog shows the application version separately from the OMP runtime,
+Settings → Updates & changelog shows the application version separately from the Pi runtime,
 with bundled release notes and explicit loading/error states. About also shows the app version.
 Available signed releases use a small floating notice with View update and Remind me tomorrow;
 postponement lasts 24 hours for that version and survives restart. Update details use a frosted dialog,
@@ -422,8 +416,8 @@ signature verification. Unsaved/saving editor documents and active work block in
 unconfigured release channel is visibly unavailable, never presented as “up to date.”
 
 The custom Windows installer marks single-line steps on a dot rail. System checks, Verify package,
-OMP runtime, Windows checks, Install files and Final checks lead to Open setup on a fresh install
-or Open omp. when replacing an existing copy. The installer labels updates and reinstalls separately.
+Pi runtime, Windows checks, Install files and Final checks lead to Open setup on a fresh install
+or Open Oh My GUI. when replacing an existing copy. The installer labels updates and reinstalls separately.
 For equal version strings, the installed build fingerprint distinguishes an update from a reinstall.
 Its overall bar counts completed stages;
 package-check progress uses bytes actually read. Native dependency and copy operations remain active
@@ -470,14 +464,9 @@ checkbox round-trips, structured free-text answers, protected inputs and deadlin
 removes the matching dialog. Composer text supplied by an extension has an Undo backup; widgets retain
 their above/below-editor placement. A native terminal handoff stays visibly distinct from a GUI operation.
 
-Voice is a compact icon control in the existing composer row. Dictation updates only its originating
-draft and never sends a prompt automatically. Native completion appears as a muted suffix, accepted with
-Tab; it does not animate the surrounding input. While a turn is active, the composer keeps the draft
-editable and offers Stop. Sending resumes when the turn ends. Goal/task status and subagent activity
-always come from native results/events.
-Personas are opt-in at new-chat launch. Import Markdown into the persona library, then choose a
-saved persona for one conversation. OMP stores its prompt snapshot with that conversation and
-continues to discover user and project rules independently.
+While a turn is active, the composer keeps the draft
+editable and offers Stop. Sending resumes when the turn ends. Steering and queued follow-ups come
+from real Pi state and events; the GUI does not invent task, goal or subagent activity.
 Web search results use the site's favicon when available and keep the letter badge when a site
 has no usable icon.
 In Usage, multi-day trends group activity by local calendar day. Trend lines share the donut's
@@ -487,12 +476,13 @@ breakdown show up to four rows before scrolling, using the same scrollbar as Set
 Chart headings and tabs start at the card inset. Cards in a two-column row share a height.
 The donut omits zero-usage models and rounds both ends of each slice. Corner radius and spacing shrink
 with narrow slices so they retain their proportions.
-The usage note has its own card. Published-price checks compare OMP's estimate with current
+The usage note has its own card. Published-price checks compare Pi's estimate with current
 public token rates and identify models without a comparable rate.
 
-Extensions show suggested marketplaces, configured sources, browsable plugins and installed
-extensions. Adding a catalog and installing a plugin are explicit actions. Show install scope
-when the native marketplace install can target a registered project.
+Extensions show the Pi package gallery (live npm search), installed packages with metadata, and
+per-package update/remove. Installing a package and choosing its scope are explicit actions; show
+install scope when a package can target a registered project. Extension-owned settings and guarded
+package config files are edited in place.
 
 Desktop workspace cards enter with a 220ms fade and 6px rise and exit in 140ms. Reduced motion removes travel and duration. Streaming updates do not replay this entrance; browser cards retain transition-kit.
 

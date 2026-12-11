@@ -1,9 +1,35 @@
 # OMP GUI coverage audit
 
 > **Pi branch note (tauri-pi):** this document is the historical OMP-era audit. The
-> runtime bridge is now [server/src/pi.ts](server/src/pi.ts); OMP-only commands listed
-> below are being removed per [PI-MIGRATION.md](PI-MIGRATION.md). A Pi re-audit is
-> Phase 6 of that plan; until then, treat reachability rows as OMP history.
+> runtime bridge is now the in-process Pi SDK ([server/src/sdk-bridge.ts](server/src/sdk-bridge.ts));
+> [server/src/pi.ts](server/src/pi.ts) is retained only for optional Pi CLI operations.
+> Phases 2–5 of [PI-MIGRATION.md](PI-MIGRATION.md) (config/data, control surface,
+> packages/marketplace, desktop) have landed; OMP-only commands listed below were removed.
+> Treat the reachability rows below as OMP history, not the current Pi surface.
+
+## Current Pi surface (tauri-pi)
+
+The GUI now runs `@earendil-works/pi-coding-agent` 1.9.1 in-process. The authoritative command
+catalog is regenerated from the installed SDK into [server/data/rpc-commands.json](server/data/rpc-commands.json)
+(**33 commands**, sections from `docs/rpc-commands.md`, schemas from `rpc-types.d.ts`) via
+`scripts/gen-rpc-catalog.mjs`. Settings controls are generated from the SDK schema into
+[server/data/settings-ui.json](server/data/settings-ui.json) (**90 controls**) via
+`scripts/gen-settings-ui.mjs`.
+
+- **Present and verified live:** prompt/steer/follow-up streaming, abort, model/thinking cycling,
+  session tree (`get_tree`/`get_entries`/`navigate_tree`/`fork`/`clone`/`compact`/`set_label`),
+  bash execution, provider list/auth status, context catalog, trust + tool-selection permissions,
+  skills/MCP discovery, package install/list/update/remove + guarded config, usage aggregated from
+  Pi session JSONL. Routing extras (classify-each-message, fallback, after-edit, retry-on) and the
+  read-only context catalog are app-built on top of real SDK state.
+- **Removed as OMP-only (no Pi equivalent):** personas, voice/dictation, word completion, fast mode,
+  goals/task plans, native subagent orchestration, side questions, branch-label UI, subscription
+  quota windows. Missing capabilities (subagents, permission rules) come from user-installed Pi
+  packages surfaced through the marketplace and extension settings, not invented native controls.
+- **Still unverified:** a full live model turn inside the native desktop WebView, native
+  installer/upgrade acceptance, and rendered dark/light/narrow-pane visual acceptance (Phase 6).
+
+The historical OMP audit follows.
 
 Checked 2026-11-16T16:50:01.733Z against **omp/18.20.0**. Native inventory revision: b5fa72d; local evidence below is regenerated from the current working tree. **Every audited canonical RPC has a traced route; manual task mutation is intentionally restricted to expert diagnostics. Native CLI operations use guided forms or explicit terminal handoffs. This is reachability, not blanket acceptance testing.**
 

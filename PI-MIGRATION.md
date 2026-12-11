@@ -5,7 +5,7 @@ Branch `tauri-pi` retargets this frontend from Oh My Pi (OMP) to Pi
 changes runtime, and controls adjust to what Pi actually supports. `tauri` remains the OMP
 branch; `web-baseline` refs stay untouched.
 
-Status: **SDK bridge landed; Phases 2 (config/data), 3 (control surface), 4 (packages/marketplace) and 5 (desktop) landed.** Phase 6 (docs + rendered visual pass) remains. Decisions resolved.
+Status: **All phases landed (1–6): SDK bridge, config/data, control surface, packages/marketplace, desktop, docs + overview-image pipeline.** Decisions resolved.
 Everything below was verified against the locally installed runtimes and live sources on
 2026-12-11, not assumed.
 
@@ -246,9 +246,23 @@ against the installed Pi with disposable test sessions (adapt `scripts/check-cha
    `desktop:prepare` + `desktop:check` (prepared bundle boots the Pi SDK: readiness, private
    session, health, UI assets, clean shutdown). A full live model session inside the native
    WebView and native installer/upgrade acceptance remain unverified per DESKTOP.md limits.
-6. **Docs** — README/DESIGN runtime references, CAPABILITIES re-audit against Pi, DESKTOP,
-   site copy. Deliberate design-affecting decisions get `DESIGN.md` updates in the same
-   change.
+6. **Docs + overview image** — landed. README/DESIGN/AGENTS/DESKTOP/CAPABILITIES runtime
+   references retargeted to Pi (removed personas/voice/fast-mode/goals/subagents/subscription-quota
+   design paragraphs; composer controls, context cards, plan-usage, installer step and skills
+   updated). `omp-runtime` skill (canonical + Claude adapter) retargeted to the SDK bridge.
+   `site/index.html` copy retargeted to Pi. CAPABILITIES gained a current-Pi-surface summary
+   (33 commands / 90 controls) above the historical OMP audit. New overview-image pipeline
+   `scripts/overview-capture/` (seed → gather → render) adapted from pi-app's readme-capture
+   overview step: isolated demo git repo + real Pi sessions via SDK `SessionManager` with genuine
+   read/edit/bash tool results, real repository facts, `renders/overview.html` + Carbon `base.css`
+   reading `window.__DATA__`, offscreen render through system Edge (`playwright-core`) + ImageMagick
+   → `site/assets/overview.webp`; `npm run overview:capture`; credited in ASSET-CREDITS. Verified:
+   typecheck, 144 tests, build, site:build (overview asset included), docs:check, the pipeline
+   end-to-end (rendered image inspected), and a rendered visual pass on the real built app served
+   by the Pi SDK server — Providers (real Pi provider list), Appearance light (Paper) and dark
+   (Carbon), 700px narrow collapse, and Home with honest empty states + real recent chats.
+   Still unverified: a live model turn inside the native desktop WebView and native
+   installer/upgrade acceptance (DESKTOP.md limits).
 
 ## Adapted web-host workflows (routing extras + context catalog)
 

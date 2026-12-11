@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="base.css">
+</head>
+<body>
+<header>
+  <div class="mark">π</div>
+  <div class="titles">
+    <h1 id="name"></h1>
+    <div class="tagline" id="tagline"></div>
+  </div>
+  <div class="badges" id="badges"></div>
+</header>
+<div class="grid">
+  <div class="col">
+    <section class="card">
+      <h2>Repository</h2>
+      <div class="stats" id="repo-stats"></div>
+      <div class="langbar" id="langbar"></div>
+      <div class="legend" id="legend"></div>
+    </section>
+    <section class="card">
+      <h2>Where the code lives</h2>
+      <div class="rows" id="areas"></div>
+    </section>
+  </div>
+  <div class="col">
+    <section class="card">
+      <h2>Pi runtime</h2>
+      <div class="kv" id="runtime"></div>
+    </section>
+    <section class="card">
+      <h2>Recent activity <span style="text-transform:none;letter-spacing:0;color:var(--muted);font-weight:400">· seeded demo sessions</span></h2>
+      <div class="stats" id="activity-stats"></div>
+      <div class="tools" id="tools"></div>
+    </section>
+  </div>
+</div>
+<section class="card">
+  <h2>What you can do</h2>
+  <div class="features" id="features"></div>
+</section>
+<footer>
+  <span id="foot-left"></span>
+  <span id="foot-right"></span>
+</footer>
+<script src="data.js"></script>
+<script>
+const D = window.__DATA__;
+const PALETTE = ['#bfcbd4', '#9cbe9c', '#a8b5ff', '#d7b18e', '#d1a8cd', '#9bbbd0', '#aaaeb2'];
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+const fmt = n => n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'k' : String(n);
+
+document.getElementById('name').textContent = D.repo.name;
+document.getElementById('tagline').textContent = D.repo.description;
+const badges = document.getElementById('badges');
+badges.append(el('span', 'badge', 'v' + D.repo.version), el('span', 'badge', D.repo.branch), el('span', 'badge', 'Pi ' + D.runtime.sdkVersion));
+
+const repoStats = document.getElementById('repo-stats');
+for (const [value, label] of [[fmt(D.repo.commits), 'commits'], [D.repo.contributors.length, 'contributors'], [fmt(D.sourceFileCount), 'source files']]) {
+  const s = el('div', 'stat'); s.append(el('div', 'value', value), el('div', 'label', label)); repoStats.append(s);
+}
+const total = D.languages.reduce((a, l) => a + l.files, 0) || 1;
+const langbar = document.getElementById('langbar'), legend = document.getElementById('legend');
+D.languages.forEach((l, i) => {
+  const color = PALETTE[i % PALETTE.length];
+  const seg = el('span'); seg.style.width = (l.files / total * 100) + '%'; seg.style.background = color; langbar.append(seg);
+  const item = el('div', 'item'); const dot = el('span', 'dot'); dot.style.background = color;
+  item.append(dot, el('span', null, l.name + ' · ' + l.files)); legend.append(item);
+});
+
+const areas = document.getElementById('areas');
+for (const a of D.areas) {
+  const r = el('div', 'row'); r.append(el('span', 'name', a.label), el('span', 'meta', a.dir + ' · ' + a.files)); areas.append(r);
+}
+
+const runtime = document.getElementById('runtime');
+for (const [k, v] of [['SDK', D.runtime.sdk], ['Execution', D.runtime.mode], ['Bridge commands', D.runtime.commands], ['Settings controls', D.runtime.settingsControls]]) {
+  const r = el('div', 'row'); r.append(el('span', 'name', k), el('span', 'meta', v)); runtime.append(r);
+}
+
+const act = D.activity;
+const actStats = document.getElementById('activity-stats');
+for (const [value, label] of [[act.sessions, 'sessions'], [act.messages, 'messages'], [act.toolCalls, 'tool calls']]) {
+  const s = el('div', 'stat'); s.append(el('div', 'value', value), el('div', 'label', label)); actStats.append(s);
+}
+const tools = document.getElementById('tools');
+for (const [name, count] of Object.entries(act.tools)) {
+  const t = el('span', 'tool'); t.append(document.createTextNode(name + ' '), el('b', null, '×' + count)); tools.append(t);
+}
+const tokenRow = el('div', 'row'); tokenRow.style.marginTop = '14px';
+tokenRow.append(el('span', 'name', fmt(act.totalTokens) + ' tokens · $' + act.cost.toFixed(4) + ' est.'), el('span', 'meta', act.models.join(', ')));
+tools.after(tokenRow);
+
+const features = document.getElementById('features');
+for (const f of D.features) {
+  const card = el('div', 'feature'); card.append(el('div', 'name', f.name), el('div', 'detail', f.detail)); features.append(card);
+}
+
+document.getElementById('foot-left').textContent = D.repo.remote || D.repo.package;
+document.getElementById('foot-right').textContent = 'generated ' + D.generatedAt.slice(0, 10);
+</script>
+</body>
+</html>

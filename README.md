@@ -6,7 +6,7 @@
 
 <p align="center"><a href="https://quaii.github.io/oh-my-gui/">Website</a> · <a href="https://github.com/Quaii/oh-my-gui/releases">Releases</a> · <a href="#showcase">Showcase</a> · <a href="#get-started">Get started</a></p>
 
-Oh My GUI is an independent desktop app for [Oh My Pi](https://github.com/can1357/oh-my-pi), with project chats, live agent activity, and your files in one window. It connects to your local Oh My Pi runtime and uses the providers, models, and tools you already have configured. The same interface runs in your browser.
+Oh My GUI is an independent desktop app for [Pi](https://github.com/badlogic/pi-mono), the coding agent, with project chats, live agent activity, and your files in one window. It runs the official Pi SDK in-process and uses the providers, models, and tools you already have configured. The same interface runs in your browser.
 
 ## Showcase
 
@@ -25,6 +25,12 @@ Start from a project folder.
 
 [![Diagonal workspace previews labeled Carbon, Ash, Steel, Forest, Midnight, Plum, and Paper](site/assets/theme-study.webp)](site/assets/theme-study.webp)
 
+### Repository at a glance
+
+[![Overview card with repository statistics, the in-process Pi runtime, recent session activity and the feature surface](site/assets/overview.webp)](site/assets/overview.webp)
+
+Regenerate it from real repository and session data with `npm run overview:capture`.
+
 ### The way you want it
 
 Make a theme your own with a custom background, accent colors, fonts, icons, scaling, corner radius, and glass effects. The [interactive Appearance demo](#project-website) uses the app’s actual settings page.
@@ -36,18 +42,18 @@ Make a theme your own with a custom background, accent colors, fonts, icons, sca
 - **Organize ongoing work.** Group chats by project, pin the ones you revisit, and pick up unfinished tasks from Home.
 - **Stay in the conversation.** Inspect tool activity, queue follow-ups, steer a running turn, and revisit earlier messages.
 - **Work beside your files.** Inspect changes and edit files next to the chat. The editor checks for external changes before saving.
-- **Configure Oh My Pi.** Manage providers and models, assign models to roles, and work with skills, MCP servers, personas, prompts, and extensions.
-- **Track usage.** Review token counts and estimated API costs, and check remaining limits for supported subscriptions.
+- **Configure Pi.** Manage providers and models, assign models to roles, and work with skills, MCP servers, prompts, and extensions.
+- **Track usage.** Review token counts and estimated API costs aggregated from your Pi session history.
 
 ## Get started
 
 ### Desktop
 
-Check [GitHub Releases](https://github.com/Quaii/oh-my-gui/releases) for packaged builds or build your own from the [desktop guide](DESKTOP.md). The Windows installer can install or update the Oh My Pi runtime during setup.
+Check [GitHub Releases](https://github.com/Quaii/oh-my-gui/releases) for packaged builds or build your own from the [desktop guide](DESKTOP.md). The Pi SDK is bundled in-process; no separate runtime install is needed.
 
 ### Browser or source development
 
-Install Node.js 24 or newer and the [Oh My Pi runtime](https://github.com/can1357/oh-my-pi#install), then run:
+Install Node.js 24 or newer, then run:
 
 ```sh
 git clone https://github.com/Quaii/oh-my-gui.git
@@ -58,11 +64,11 @@ npm run dev
 
 Open [localhost:5317](http://localhost:5317). The API runs on port 4317. For a production browser build, run `npm run build` and `npm start`, then open [localhost:4317](http://localhost:4317).
 
-`OMP_BIN` selects a specific OMP executable. `PI_CODING_AGENT_DIR` selects the OMP agent directory, which defaults to `~/.omp/agent`. `OMP_API_TARGET` points Vite to a separate local API. `PORT` and `HOST` configure the server’s loopback address.
+`PI_BIN` selects a specific Pi CLI executable (optional; used for native maintenance operations). `PI_CODING_AGENT_DIR` selects the Pi agent directory, which defaults to `~/.pi/agent`. `PI_MODELS_PATH` overrides the `models.json` location. `OMP_API_TARGET` points Vite to a separate local API. `PORT` and `HOST` configure the server’s loopback address.
 
 ## How it fits together
 
-The React interface runs in a browser or the Tauri desktop shell. A local Node server bridges HTTP and server-sent events to OMP’s JSONL RPC. The app uses the local OMP installation for sessions, configuration, and native agent actions. Model requests still go through the providers you configure. See the [GUI coverage audit](CAPABILITIES.md) for native, host-managed, and terminal-only capabilities and their verification status.
+The React interface runs in a browser or the Tauri desktop shell. A local Node server runs the Pi SDK in-process and bridges HTTP and server-sent events to the GUI. Sessions, configuration, and usage come from Pi’s agent directory; native maintenance actions use the optional Pi CLI. Model requests still go through the providers you configure. See the [GUI coverage audit](CAPABILITIES.md) for capability and verification status.
 
 ## Development
 
@@ -84,6 +90,6 @@ The live chat and routing checks in [scripts](scripts) use a configured model an
 
 ## Project website
 
-Run `npm run site:build` and `npm run site:preview` to see the [project website](site/index.html) and its interactive Appearance demo at [localhost:57102](http://localhost:57102). The demo renders the web app’s Settings page with navigation locked to Appearance. It runs without an OMP runtime or credentials.
+Run `npm run site:build` and `npm run site:preview` to see the [project website](site/index.html) and its interactive Appearance demo at [localhost:57102](http://localhost:57102). The demo renders the web app’s Settings page with navigation locked to Appearance. It runs without a Pi runtime or credentials.
 
 The [Pages workflow](.github/workflows/site-pages.yml) is manual. Once GitHub Pages is configured to use GitHub Actions, an owner can run **Publish project website** from the Actions tab. Review the site’s visibility before running it. The workflow builds and deploys `dist/site/`. [GitHub Pages configuration guide](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)

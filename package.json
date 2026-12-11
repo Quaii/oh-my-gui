@@ -14,6 +14,7 @@
     "build": "vite build --config web/vite.config.ts",
     "site:build": "node scripts/build-site.mjs",
     "site:preview": "vite preview --host 127.0.0.1 --port 57102 --strictPort --outDir dist/site",
+    "overview:capture": "node scripts/overview-capture.mjs",
     "start": "node server/src/index.ts",
     "serve": "npm run build && npm start",
     "test": "node --test server/tests/*.test.ts",
@@ -37,6 +38,7 @@
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.2",
     "esbuild": "^0.28.2",
+    "playwright-core": "^1.66.0",
     "tailwindcss": "^4.0.6",
     "typescript": "^5.7.3",
     "vite": "^6.1.0"

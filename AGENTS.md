@@ -1,7 +1,7 @@
 # omp.
 
-A React interface for the local OMP agent runtime. Vite serves the UI; a Node TypeScript server
-bridges OMP's JSONL RPC to HTTP and SSE. Read [README.md](README.md) for setup and
+A React interface for the local Pi coding agent. Vite serves the UI; a Node TypeScript server
+runs the Pi SDK in-process and bridges it to HTTP and SSE. Read [README.md](README.md) for setup and
 [DESIGN.md](DESIGN.md) before changing the interface. The current design is intentional: this is
 primarily a polish and correctness phase, not an invitation to redesign it.
 
@@ -26,7 +26,7 @@ until the owner explicitly chooses publication.
 | [web/src/components/transitions](web/src/components/transitions) | Shared transition-kit integration |
 | [web/src/lib](web/src/lib) | UI state, appearance, transcript transforms, file drafts and pure helpers |
 | [web/src/index.css](web/src/index.css) | Semantic tokens and product styling; later overrides matter |
-| [server/src](server/src) | Local API, OMP process/RPC, persistence, filesystem access and integrations |
+| [server/src](server/src) | Local API, in-process Pi SDK bridge, persistence, filesystem access and integrations |
 | [shared](shared) | Shared configuration and workspace identity helpers |
 | [server/tests](server/tests) | Node test suite, including imported pure frontend helpers |
 | [scripts](scripts) | Explicit integration checks and maintenance tools |
@@ -35,7 +35,7 @@ Rules:
 
 - React does not access the host filesystem or credentials directly. Keep those operations behind the
   local API. Shared/pure helpers must not acquire UI or process side effects just to serve one caller.
-- OMP remains the agent runtime. Use actual RPC capabilities, events and saved history; do not invent
+- Pi remains the agent runtime. Use actual SDK capabilities, events and saved history; do not invent
   tool results, progress, token totals, task completion, or permissions to make the UI look finished.
 - Resolve project membership with the shared workspace helpers. A working directory or Git ancestor
   alone is not proof that a chat belongs to a registered project.
@@ -56,7 +56,7 @@ npm run docs:check
 ```
 
 `npm start` serves the built UI and API on 4317. Set `OMP_API_TARGET` when Vite needs a separate API;
-`PORT`, `HOST` and `OMP_BIN` configure the local server/runtime. Use a Node version that supports the
+`PORT` and `HOST` configure the local server and `PI_BIN` the optional Pi CLI. Use a Node version that supports the
 direct TypeScript execution used by the scripts. Match [package-lock.json](package-lock.json).
 
 - Use TypeScript, ESM and function components. Keep new code readable, normally with two-space
@@ -72,8 +72,7 @@ direct TypeScript execution used by the scripts. Match [package-lock.json](packa
 - Keep API binding on loopback. Do not commit credentials, private transcripts, local configuration,
   screenshots of personal data, build output or `.tmp/` artifacts. Integration credentials stay on the
   server and are sent only to their intended service.
-- Permissions display the authoritative native policy. Loading a screen does not change permissions.
-  Fast mode is visible only when both the model and its provider route support it.
+- Permissions display Pi's authoritative trust and tool-selection policy. Loading a screen does not change permissions.
 
 ## Check the behavior, not just the build
 
