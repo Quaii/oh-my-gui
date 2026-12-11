@@ -31,6 +31,9 @@ live sources on 2026-12-11, not assumed.
 Pi RPC reference: installed `docs/rpc.md`, `docs/rpc-commands.md`, `docs/json.md`,
 `docs/settings.md`, `docs/packages.md`, `docs/security.md`, and
 `https://pi.dev/schemas/settings.schema.json` (cached copy in `.tmp/pi-audit/`).
+A comparative study of three existing Pi GUIs (connection patterns, marketplace,
+extension adapters, routing) is in [PI-LANDSCAPE.md](PI-LANDSCAPE.md); it validates the
+RPC-subprocess approach and the npm-search marketplace choice.
 
 ## RPC command mapping
 
