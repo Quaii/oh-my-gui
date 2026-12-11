@@ -5,8 +5,8 @@ Branch `tauri-pi` retargets this frontend from Oh My Pi (OMP) to Pi
 changes runtime, and controls adjust to what Pi actually supports. `tauri` remains the OMP
 branch; `web-baseline` refs stay untouched.
 
-Status: **audit complete, implementation not started.** Everything below was verified against
-the locally installed runtimes and live sources on 2026-12-11, not assumed.
+Status: **audit complete, decisions resolved, Phase 1 in progress.** Everything below was
+verified against the locally installed runtimes and live sources on 2026-12-11, not assumed.
 
 ## Verified runtime facts
 
@@ -83,7 +83,7 @@ deltas are noted.
 | `branch`, `navigate_tree`, `set_label`, `abort_branch_summary`, `get_branch_messages` | Session workflows → branches/checkpoints | Pi RPC exposes tree reads + `fork`/`clone` only. Reduce panel to reads, fork, clone, compaction. |
 | `get_messages_page` | snapshot paging | Use `get_messages` / `get_entries?since`. |
 | `abort_and_prompt`, `abort_and_restore_queue`, `remove_queued_message`, `promote_queued_message` | Composer queue | Compose from `clear_queue` + `abort` + `prompt`/`steer`. |
-| `get_login_providers`, `login`, `get_logout_accounts`, `logout` | Settings → Provider accounts | `pi auth check/logout` CLI; login via terminal handoff (needs TTY) or API-key entry writing `auth.json`. |
+| `get_login_providers`, `login`, `get_logout_accounts`, `logout` | Settings → Provider accounts | In-GUI API-key entry writing `auth.json`; `pi auth check/logout` CLI for verification/removal. No OAuth/Radius flows. |
 | `routing_decision`, `session_info_changed`, subagent events | transcript/runtime reducers | Ignore unknown events gracefully; verify Pi event set against `docs/json.md`. |
 
 ## CLI mapping (server shell-outs)
@@ -156,8 +156,8 @@ Options for the in-app marketplace catalog:
 | C. Own registry repo (owner's suggestion) | scheduled GitHub Action builds `packages.json` from npm (+ optional gallery/GitHub enrichment), app fetches raw JSON | Fast, stable, can add stars/types/rankings; app stays simple | New repo + Action to own; freshness depends on schedule |
 
 Recommendation: **B first** (works immediately, honest data), with **C as the enrichment
-path** if stars/curated types are wanted — the Action can merge npm search, gallery
-metadata, and GitHub stars into one cached `packages.json`. Decide before Phase 4.
+path** later for stars/curated types — the Action can merge npm search, gallery
+metadata, and GitHub stars into one cached `packages.json`. Owner chose B now, C later.
 "Recently published" = npm `date`/gallery `recent`; "filter by stars" only exists via C
 (or live GitHub API for a visible page of results).
 
@@ -186,24 +186,74 @@ against the installed Pi with disposable test sessions (adapt `scripts/check-cha
 3. **Control surface** — capability-gate the UI: hide/remove OMP-only panels (subagents,
    voice, ghost text, btw, fast/slow, goals/todos, personas, host integration, transport),
    reduce Session workflows to Pi's tree/fork/clone/compact, adapt composer queue to
-   `clear_queue`/`abort`/`prompt`, Provider accounts via `pi auth` + terminal handoff.
+   `clear_queue`/`abort`/`prompt`, Provider accounts via in-GUI API-key entry only.
    Design unchanged; verify dark/light, narrow panes, drafts survive, open/close cycles.
-4. **Packages/marketplace** — `pi install/remove/list/update` backend, catalog per chosen
-   option, reuse the existing marketplace panel layout for browse/search/sort/install.
+4. **Packages/marketplace** — `pi install/remove/list/update` backend, npm-search catalog
+   (option B), reuse the existing marketplace panel layout for browse/search/sort/install;
+   extension settings handling (settings.json extension keys, package config files in the
+   guarded editor, resource filters, `get_commands`).
 5. **Desktop** — installer/setup/release checks retargeted; package and verify per
    `DESKTOP.md` limits.
 6. **Docs** — README/DESIGN runtime references, CAPABILITIES re-audit against Pi, DESKTOP,
    site copy. Deliberate design-affecting decisions get `DESIGN.md` updates in the same
    change.
 
-## Open decisions for the owner
+## Resolved decisions (owner, 2026-12-11)
 
-1. Marketplace catalog source: A (gallery mirror), B (npm live), or C (own registry repo
-   with stars)? Recommendation: B now, C later.
-2. Hard switch on this branch (assumed) vs. runtime toggle keeping OMP support?
-3. Branding: keep the "Oh My GUI" name and site, or rebrand copy/links for Pi?
-4. Provider OAuth login: accept the terminal-handoff workflow (Pi requires a TTY), plus
-   in-GUI API-key entry?
-5. OMP-only features: hide via capability flags (recommended, keeps components intact) or
-   delete code on this branch?
-6. Pi version policy: pin to installed 1.9.1 for tests; installer ships latest npm release?
+1. **Marketplace**: option B now (npm registry live search); stars/curation (option C,
+   own registry repo) later.
+2. **Hard switch**: this branch is Pi-only. No OMP runtime toggle.
+3. **Branding**: keep "Oh My GUI", site and copy as they are.
+4. **Auth**: in-GUI API-key entry only. No Radius, no OAuth terminal-handoff flows.
+5. **OMP-only features**: remove the native controls. Missing capabilities (subagents,
+   permissions, …) are supplied by third-party Pi packages the user installs from the
+   marketplace — no auto-install toggles in the installer. The user decides what to run.
+6. **Extension settings are a first-class feature**: installing a package must expose its
+   configuration properly in the GUI (see below).
+
+## Bridge readiness without a handshake
+
+Pi emits no `ready` record. Its own maintained `RpcClient.start()`
+(`dist/modes/rpc/rpc-client.js`) spawns, attaches the JSONL reader, sleeps 100 ms and checks
+the process has not exited — there is no handshake to wait for. Commands written to stdin
+before Pi finishes startup are buffered by the pipe and processed once its command loop
+attaches (`rpc-mode.js` binds the stdin reader at the end of startup).
+
+Our readiness contract (stronger than the upstream sleep):
+
+1. Spawn `pi --mode rpc` with the workspace as the process `cwd` (no `--cwd` flag).
+2. Attach the stdout JSONL reader, then immediately send `get_state` with a generous
+   timeout. The first successful response proves the runtime initialized: session bound,
+   extensions loaded, model resolved. Resolve the bridge's `ready` promise from it.
+3. Failure paths: process `exit`/`error` before the response rejects readiness with the
+   stderr tail; a timeout surfaces a startup error instead of a silent hang.
+4. Project trust: with `defaultProjectTrust: "ask"`, an unresolved trusted-resource prompt
+   can arrive as an `extension_ui_request` during startup. The existing GUI dialog handling
+   answers it; `get_state` completes after the decision. Launch flags `--approve` /
+   `--no-approve` remain available for explicit user choice.
+5. Keep the frame-size guards, stderr tail, id correlation and orderly shutdown
+   (stdin EOF → grace → kill). Drop `negotiate_protocol`/v2 chunk reassembly; Pi frames
+   are plain JSONL.
+
+## Extension and package settings handling
+
+Pi has no unified extension-settings RPC. Verified mechanisms:
+
+- Extensions read the merged `settings.json` via `pi.getSettings()`; many add their own
+  keys there. The regenerated settings UI must preserve and display unknown/extension
+  keys, grouped by package where identifiable, never silently dropping them on write.
+- Some extensions keep their own config file (e.g. `pi-subagents` documents a `config.json`
+  with every key). The GUI should detect an installed package's config file and open it in
+  the existing file editor with the usual real-path scope checks, guarded saves and
+  conflict detection — reuse, not a second editor.
+- Package lifecycle: `pi install/remove/list/update`, plus `settings.json` `packages`
+  entries with per-resource filters (`extensions`/`skills`/`prompts`/`themes` with
+  `!`/`+`/`-` patterns) for enable/disable without uninstalling.
+- Extension commands surface through `get_commands`; extension dialogs through
+  `extension_ui_request` (`confirm`/`select`/`input`/`editor`/`notify`), which the GUI
+  already renders.
+
+Reference packages for the capabilities we remove natively (user-installed, never bundled):
+`pi-subagents` (nicobailon, delegation/workflows), `pi-permissions` variants
+(NicoAvanzDev allow/deny rules, @rhedbull approval modes, @thurstonsand hooks). The
+marketplace should make these discoverable; the GUI must not assume they are present.
