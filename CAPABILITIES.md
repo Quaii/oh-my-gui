@@ -1,5 +1,10 @@
 # OMP GUI coverage audit
 
+> **Pi branch note (tauri-pi):** this document is the historical OMP-era audit. The
+> runtime bridge is now [server/src/pi.ts](server/src/pi.ts); OMP-only commands listed
+> below are being removed per [PI-MIGRATION.md](PI-MIGRATION.md). A Pi re-audit is
+> Phase 6 of that plan; until then, treat reachability rows as OMP history.
+
 Checked 2026-11-16T16:50:01.733Z against **omp/18.20.0**. Native inventory revision: b5fa72d; local evidence below is regenerated from the current working tree. **Every audited canonical RPC has a traced route; manual task mutation is intentionally restricted to expert diagnostics. Native CLI operations use guided forms or explicit terminal handoffs. This is reachability, not blanket acceptance testing.**
 
 ## Scope and evidence
@@ -57,7 +62,7 @@ Primary sources: matching [v18.20.0 RPC types](https://github.com/can1357/oh-my-
 
 | RPC | Reachability | GUI route / limits | Read probe | Local source |
 | --- | --- | --- | --- | --- |
-| `negotiate_protocol` | Integrated route | Bridge startup. Negotiates v2, strictly reassembles UTF-8 chunks and surfaces malformed/oversized frames. Native large-frame fixture passed. | not executed | [server/src/omp.ts:157](server/src/omp.ts#L157) |
+| `negotiate_protocol` | Integrated route | Bridge startup. Negotiates v2, strictly reassembles UTF-8 chunks and surfaces malformed/oversized frames. Native large-frame fixture passed. (OMP-only; removed from the Pi bridge.) | not executed | [server/src/pi.ts](server/src/pi.ts) |
 | `prompt` | Direct control | Composer → send and stop. Text/images follow native prompt admission; tool execution and model capability remain OMP-owned. | not executed | [web/src/App.tsx:249](web/src/App.tsx#L249) |
 | `steer` | JSON console only | Advanced runtime diagnostics. These commands manage OMP's native queues. The composer holds editable drafts until delivery. | not executed | [web/src/components/settings/CapabilitiesPanel.tsx:10](web/src/components/settings/CapabilitiesPanel.tsx#L10) |
 | `follow_up` | JSON console only | Advanced runtime diagnostics. These commands manage OMP's native queues. The composer holds editable drafts until delivery. | not executed | [web/src/components/settings/CapabilitiesPanel.tsx:10](web/src/components/settings/CapabilitiesPanel.tsx#L10) |
