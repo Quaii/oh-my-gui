@@ -2,7 +2,7 @@ import { spawn, execFile, type ChildProcess } from "node:child_process";
 import { promisify } from "node:util";
 import { promises as fs, existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { OMP_BINARY } from "./omp.ts";
+import { PI_BINARY, piArgs, piDisplay } from "./pi.ts";
 import {
   parseNativeHelp,
   nativeArguments,
@@ -35,11 +35,11 @@ const jobs = new Map<
   }
 >();
 async function help(path: string[]) {
-  const key = OMP_BINARY + ":" + path.join(" ");
+  const key = piDisplay() + ":" + path.join(" ");
   if (!helpCache.has(key))
     helpCache.set(
       key,
-      execute(OMP_BINARY, [...path, "--help"], {
+      execute(PI_BINARY, piArgs([...path, "--help"]), {
         windowsHide: true,
         timeout: 15000,
         maxBuffer: 2 * 1024 * 1024,
@@ -166,7 +166,7 @@ export async function runNativeOperation(input: Parameters<typeof prepare>[0]) {
     outputStart: 0,
     truncated: false,
   };
-  const child = spawn(OMP_BINARY, argv, {
+  const child = spawn(PI_BINARY, piArgs(argv), {
     cwd,
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
@@ -232,8 +232,8 @@ export async function nativeTerminal(
   const { argv, cwd } = await prepare(input, true);
   const display =
     process.platform === "win32"
-      ? "& " + [OMP_BINARY, ...argv].map(powershellLiteral).join(" ")
-      : [OMP_BINARY, ...argv].map(posixLiteral).join(" ");
+      ? "& " + [PI_BINARY, ...piArgs(argv)].map(powershellLiteral).join(" ")
+      : [PI_BINARY, ...piArgs(argv)].map(posixLiteral).join(" ");
   if (!launch) return { command: display, cwd };
   let child: ChildProcess;
   if (process.platform === "win32") {
@@ -267,16 +267,16 @@ export async function nativeTerminal(
     if (existsSync(gnome))
       child = spawn(
         gnome,
-        ["--working-directory=" + cwd, "--", OMP_BINARY, ...argv],
+        ["--working-directory=" + cwd, "--", PI_BINARY, ...piArgs(argv)],
         { detached: true, stdio: "ignore" },
       );
     else if (existsSync(konsole))
-      child = spawn(konsole, ["--workdir", cwd, "-e", OMP_BINARY, ...argv], {
+      child = spawn(konsole, ["--workdir", cwd, "-e", PI_BINARY, ...piArgs(argv)], {
         detached: true,
         stdio: "ignore",
       });
     else if (existsSync(xterm))
-      child = spawn(xterm, ["-e", OMP_BINARY, ...argv], {
+      child = spawn(xterm, ["-e", PI_BINARY, ...piArgs(argv)], {
         cwd,
         detached: true,
         stdio: "ignore",

@@ -1,23 +1,24 @@
 import { spawn } from "node:child_process";
 
-import { OMP_BINARY as OMP_BIN } from "./omp.ts";
+import { PI_BINARY, piArgs } from "./pi.ts";
 
 /**
- * Run one slash command (e.g. "/mcp list") in a throwaway RPC session and
- * collect its `command_output` text. Slash commands handled by the runtime
- * never reach the model, so this is cheap and does not disturb live sessions.
+ * Run one slash command in a throwaway RPC session and collect its output.
+ * Pi has no ready handshake: stdin is buffered until startup finishes, so the
+ * prompt is written immediately. Extension commands answer through notify UI
+ * records or assistant messages; built-in TUI commands do not run over RPC.
  */
 export function runSlash(cwd: string, command: string, opts: { waitMs?: number; args?: string[] } = {}): Promise<{ lines: string[]; stderr: string; timedOut: boolean }> {
   const waitMs = Math.min(Math.max(opts.waitMs ?? 9000, 1500), 60000);
   return new Promise((resolve) => {
-    const child = spawn(OMP_BIN, ["--mode", "rpc", "--cwd", cwd, ...(opts.args ?? [])], {
+    const child = spawn(PI_BINARY, piArgs(["--mode", "rpc", "--no-approve", ...(opts.args ?? [])]), {
+      cwd,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
     const lines: string[] = [];
     let stderr = "";
     let buf = "";
-    let sent = false;
     let settled = false;
     let timedOut = false;
 
@@ -45,6 +46,10 @@ export function runSlash(cwd: string, command: string, opts: { waitMs?: number; 
     });
     child.on("exit", () => done());
 
+    child.stdin?.on("error", () => {});
+    child.stdin?.write(JSON.stringify({ id: "slash", type: "prompt", message: command }) + "\n");
+    setTimeout(done, waitMs);
+
     child.stdout?.on("data", (d) => {
       buf += d.toString();
       let nl: number;
@@ -58,13 +63,8 @@ export function runSlash(cwd: string, command: string, opts: { waitMs?: number; 
         } catch {
           continue;
         }
-        if (rec.type === "ready" && !sent) {
-          sent = true;
-          child.stdin?.write(JSON.stringify({ id: "slash", type: "prompt", message: command }) + "\n");
-          setTimeout(done, waitMs);
-          continue;
-        }
         if (rec.type === "command_output" && typeof rec.text === "string") lines.push(rec.text);
+        if (rec.type === "extension_ui_request" && rec.method === "notify" && typeof rec.message === "string") lines.push(rec.message);
         if (rec.type === "response" && rec.id === "slash" && rec.success === false) {
           lines.push("error: " + JSON.stringify(rec.error));
           done();
@@ -73,4 +73,3 @@ export function runSlash(cwd: string, command: string, opts: { waitMs?: number; 
     });
   });
 }
-

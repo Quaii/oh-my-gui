@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
-import { OmpBridge, OMP_BINARY } from '../server/src/omp.ts';
+import { PiBridge, PI_BINARY } from '../server/src/pi.ts';
 import { parseBuiltinTools } from '../server/src/tools.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -19,14 +19,14 @@ const allowedEnvironment = new Set([
 const environment = Object.fromEntries(Object.entries(process.env).filter(([key]) => allowedEnvironment.has(key.toUpperCase())));
 environment.PI_CODING_AGENT_DIR = directory;
 environment.PI_NO_TITLE = '1';
-// OmpBridge normally inherits its host environment. Exclude provider credentials,
+// PiBridge normally inherits its host environment. Exclude provider credentials,
 // profile overrides and extension configuration from the audit subprocess too.
 for (const key of Object.keys(process.env)) delete process.env[key];
 Object.assign(process.env, environment);
-const run = async args => (await execute(OMP_BINARY, args, {
+const run = async args => (await execute(PI_BINARY, args, {
   cwd: directory, env: environment, windowsHide: true, timeout: 30000, maxBuffer: 16 * 1024 * 1024,
 })).stdout;
-const bridge = new OmpBridge('gui-capability-audit', directory);
+const bridge = new PiBridge('gui-capability-audit', directory);
 const readCommands = [
   'get_state', 'get_available_commands', 'get_available_models', 'get_available_thinking_levels',
   'get_entries', 'get_tree', 'get_subagents', 'get_session_stats', 'get_messages',

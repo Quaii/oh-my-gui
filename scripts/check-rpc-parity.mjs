@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { OmpBridge, OMP_BINARY } from "../server/src/omp.ts";
+import { PiBridge, PI_BINARY } from "../server/src/pi.ts";
 import { UiReplay } from "../server/src/ui-replay.ts";
 import { readChatSnapshot, openSessionFile } from "../server/src/snapshot.ts";
 
@@ -34,7 +34,7 @@ Object.assign(environment, {
 });
 for (const key of Object.keys(process.env)) delete process.env[key];
 Object.assign(process.env, environment);
-const bridge = new OmpBridge("rpc-parity-fixture", directory),
+const bridge = new PiBridge("rpc-parity-fixture", directory),
   replay = new UiReplay();
 const questions = [],
   errors = [];
@@ -96,7 +96,7 @@ try {
   bridge.start({
     cwd: directory,
     mode: "rpc-ui",
-    ompBinary: OMP_BINARY,
+    ompBinary: PI_BINARY,
     args: [
       "--session-dir",
       directory,

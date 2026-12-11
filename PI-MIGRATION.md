@@ -5,8 +5,9 @@ Branch `tauri-pi` retargets this frontend from Oh My Pi (OMP) to Pi
 changes runtime, and controls adjust to what Pi actually supports. `tauri` remains the OMP
 branch; `web-baseline` refs stay untouched.
 
-Status: **audit complete, decisions resolved, Phase 1 in progress.** Everything below was
-verified against the locally installed runtimes and live sources on 2026-12-11, not assumed.
+Status: **Phase 1 core landed** (bridge, startup, runtime discovery, launch args, agent dir);
+decisions resolved. Everything below was verified against the locally installed runtimes and
+live sources on 2026-12-11, not assumed.
 
 ## Verified runtime facts
 
@@ -176,10 +177,15 @@ metadata, and GitHub stars into one cached `packages.json`. Owner chose B now, C
 Each phase: `npm run typecheck`, focused tests, `npm run build` for UI changes; live checks
 against the installed Pi with disposable test sessions (adapt `scripts/check-chat.mjs` etc.).
 
-1. **Bridge retarget** — `omp.ts` (spawn `pi --mode rpc`, no `--cwd`, no `ready` wait, no
-   negotiation), binary discovery, env vars, launch-arg validation, startup `get_state`,
-   snapshot via `get_messages`/`get_entries`, event-name verification against `docs/json.md`.
-   Tests: rpc-transport, streaming, snapshot, launch-args.
+1. **Bridge retarget** — done: `server/src/pi.ts` (spawn `pi --mode rpc`, process `cwd`,
+   no negotiation; readiness = first successful `get_state` probe, emitted as `ready`),
+   npm/binary runtime discovery (`PI_BIN`, managed desktop path, npm global CLI via node),
+   `piArgs()` for node-form installs, startup flow without OMP-only setup commands,
+   persona extension removed from startup, host integration and RPC login refused with
+   honest errors, `btw` history calls removed, agent dir `~/.pi/agent`, Pi launch-arg
+   validation. Verified: typecheck, 142 tests, live smoke (ready/state/commands/stats/
+   new_session/shutdown) and server boot against real Pi sessions. Remaining: streaming
+   event verification with a live chat (Phase 3), desktop runtime candidates (Phase 5).
 2. **Config/data layer** — agent dir `~/.pi/agent`, `settings.json` read/write + regenerated
    settings UI from the Pi schema, `models.json`, `mcp.json`, skills, sessions fixtures,
    trust-based permissions module. Tests: settings, editor-adjacent persistence, permissions.

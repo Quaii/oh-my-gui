@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 
-import { OMP_BINARY as OMP_BIN } from "./omp.ts";
+import { PI_BINARY as PI_BIN, piArgs } from "./pi.ts";
 
 export interface BuiltinTool {
   name: string;
@@ -12,7 +12,7 @@ let cache: { at: number; tools: BuiltinTool[] } | null = null;
 
 function helpText(): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(OMP_BIN, ["--help"], { timeout: 25000, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (err, stdout) => {
+    execFile(PI_BIN, piArgs(["--help"]), { timeout: 25000, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (err, stdout) => {
       if (err && !stdout) reject(err);
       else resolve(String(stdout ?? ""));
     });

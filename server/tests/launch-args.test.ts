@@ -8,6 +8,6 @@ test('quoted flags preserve Windows paths, spaces, empty values and escaped quot
   assert.throws(() => parseLaunchArgs('--config "unfinished'), /quoted/);
 });
 test('GUI launches cannot replace their transport or leak keys through local storage', () => {
-  for (const arg of ['--mode=text', '--cwd', '--print', '--goal=test', '--api-key=secret']) assert.throws(() => validateGuiLaunchArgs([arg]));
-  assert.deepEqual(validateGuiLaunchArgs(['--profile', 'work', '--no-lsp']), ['--profile', 'work', '--no-lsp']);
+  for (const arg of ['--mode=text', '--cwd', '--print', '--session=/tmp/other.jsonl', '--agent-dir=/tmp/other', '--api-key=secret']) assert.throws(() => validateGuiLaunchArgs([arg]));
+  assert.deepEqual(validateGuiLaunchArgs(['--no-approve', '--no-tools']), ['--no-approve', '--no-tools']);
 });

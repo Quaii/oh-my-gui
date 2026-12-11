@@ -1,4 +1,4 @@
-import { OmpBridge } from "./omp.ts";
+import { PiBridge } from "./pi.ts";
 import type { RoutingConfig } from "../../shared/control.ts";
 
 export function parseRoute(text: string, config: RoutingConfig) {
@@ -13,7 +13,7 @@ export function parseRoute(text: string, config: RoutingConfig) {
 
 export async function classifyRequest(config: RoutingConfig, message: string, cwd: string, signal?: AbortSignal) {
   if (!config.classifier.provider || !config.classifier.modelId) throw new Error("Choose a classifier model");
-  const bridge = new OmpBridge(`classifier:${Date.now()}`, cwd);
+  const bridge = new PiBridge(`classifier:${Date.now()}`, cwd);
   let output = "";
   let usage: any = null;
   const started = Date.now();
@@ -25,7 +25,7 @@ export async function classifyRequest(config: RoutingConfig, message: string, cw
       const timeout = setTimeout(() => reject(new Error("Classifier startup timed out")), 30_000);
       bridge.once("ready", () => { clearTimeout(timeout); resolve(); });
       bridge.once("exit", () => { clearTimeout(timeout); reject(new Error("Classifier exited during startup")); });
-      bridge.start({ cwd, args: ["--no-session", "--no-tools", "--no-extensions", "--no-skills", "--no-lsp", "--no-context-files", "--no-title", "--model", `${config.classifier.provider}/${config.classifier.modelId}`, "--thinking", "off", "--system-prompt", "Classify requests. Return only JSON matching {\"route\":\"condition-id\"}. Do not answer or execute the request."] });
+      bridge.start({ cwd, args: ["--no-session", "--no-approve", "--no-tools", "--no-extensions", "--no-skills", "--no-context-files", "--model", `${config.classifier.provider}/${config.classifier.modelId}`, "--thinking", "off", "--system-prompt", "Classify requests. Return only JSON matching {\"route\":\"condition-id\"}. Do not answer or execute the request."] });
     });
     const finished = new Promise<void>((resolve, reject) => {
       rejectTurn = reject;
@@ -36,7 +36,7 @@ export async function classifyRequest(config: RoutingConfig, message: string, cw
           output = record.message.content?.filter((b: any) => b.type === "text").map((b: any) => b.text).join("") ?? "";
           usage = record.message.usage;
         }
-        if (record.type === "session_settled") { clearTimeout(timeout); resolve(); }
+        if (record.type === "agent_settled") { clearTimeout(timeout); resolve(); }
       });
       bridge.once("exit", () => { clearTimeout(timeout); reject(new Error("Classifier exited before producing a decision")); });
     });

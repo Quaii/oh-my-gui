@@ -2,7 +2,7 @@ import {gitLoginActivity} from "./github-activity.ts";
 import { execFile } from "node:child_process";
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { OMP_BINARY } from "./omp.ts";
+import { PI_BINARY, piArgs } from "./pi.ts";
 import { AGENT_DIR } from "./sessions.ts";
 import { invalidateSkills } from "./skills.ts";
 import { invalidateSettings } from "./settings.ts";
@@ -12,10 +12,10 @@ export function runCommand(bin: string, args: string[], cwd?: string, timeout = 
   return new Promise((resolve, reject) => execFile(bin, args, { cwd, windowsHide: true, timeout, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => error ? reject(new Error(String(stderr || error.message))) : resolve(String(stdout))));
 }
 export async function marketplaceCatalog(name?: string) {
-  const sources = parseMarketplaceList(await runCommand(OMP_BINARY, ["plugin", "marketplace", "list"]));
+  const sources = parseMarketplaceList(await runCommand(PI_BINARY, piArgs(["plugin", "marketplace", "list"])));
   if (!name) return { sources, plugins: [] };
   if (!sources.some(source => source.name === name)) throw new Error("Choose a configured marketplace.");
-  const output = await runCommand(OMP_BINARY, ["plugin", "discover", name], undefined, 120_000);
+  const output = await runCommand(PI_BINARY, piArgs(["plugin", "discover", name]), undefined, 120_000);
   return { sources, plugins: parseMarketplacePlugins(output, name) };
 }
 
@@ -40,12 +40,12 @@ export async function pluginAction(body: any, cwd: string) {
   if (["install", "uninstall", "enable", "disable", "upgrade"].includes(command) &&
     (body.scope === "project" || body.scope === "user")) args.push("--scope", body.scope);
   if (installFromMarketplace) {
-    const preview = JSON.parse(await runCommand(OMP_BINARY, [...args, "--dry-run", "--json"], cwd, 120_000));
+    const preview = JSON.parse(await runCommand(PI_BINARY, piArgs([...args, "--dry-run", "--json"]), cwd, 120_000));
     if (preview.marketplace !== catalogName || `${preview.plugin}@${preview.marketplace}` !== target) {
       throw new Error("OMP could not resolve this plugin as a marketplace installation.");
     }
   }
-  const output = await runCommand(OMP_BINARY, args, cwd, 120_000);
+  const output = await runCommand(PI_BINARY, piArgs(args), cwd, 120_000);
   invalidateSkills(); invalidateSettings();
   let data: any = null;
   try { data = JSON.parse(output); } catch {}

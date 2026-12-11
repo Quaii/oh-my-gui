@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { OMP_BINARY as OMP_BIN } from "./omp.ts";
+import { PI_BINARY as PI_BIN, piArgs } from "./pi.ts";
 const UI_META_PATH = fileURLToPath(new URL("../data/settings-ui.json", import.meta.url));
 
 export interface SettingUi {
@@ -35,7 +35,7 @@ export interface SettingsPayload {
 
 function omp(args: string[], timeoutMs = 25000): Promise<{ ok: boolean; out: string; err: string }> {
   return new Promise((resolve) => {
-    execFile(OMP_BIN, args, { timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+    execFile(PI_BIN, piArgs(args), { timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
       resolve({ ok: !error, out: String(stdout ?? ""), err: String(stderr ?? "") || (error ? String(error.message) : "") });
     });
   });

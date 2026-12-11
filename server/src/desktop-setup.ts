@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import os from 'node:os';
 import { promisify } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
-import { OMP_BINARY, selectOmpBinary } from './omp.ts';
+import { PI_BINARY, selectPiBinary } from './pi.ts';
 
 const versionPattern = /\bv?(\d+\.\d+\.\d+(?:-[\w.-]+)?)(?:\+[\w.-]+)?\b/;
 
@@ -70,11 +70,11 @@ export function setupRuntimeCandidates(platform: NodeJS.Platform, home: string, 
 }
 
 async function findRuntime() {
-  const candidates = setupRuntimeCandidates(process.platform, os.homedir(), OMP_BINARY, process.env.OMP_BIN);
+  const candidates = setupRuntimeCandidates(process.platform, os.homedir(), PI_BINARY, process.env.PI_BIN);
   for (const executable of candidates) {
     const version = await probeExecutable(executable);
     if (version) {
-      selectOmpBinary(executable);
+      selectPiBinary(executable);
       return version;
     }
   }
@@ -92,7 +92,7 @@ export async function desktopSetupStatus() {
   try { completed = JSON.parse(await fs.readFile(path.join(dataDirectory(), 'setup.json'), 'utf8')).version === 1; }
   catch (error: any) { if (error.code !== 'ENOENT') throw error; }
   const version = await findRuntime();
-  return { completed, available: !!version, version, executable: OMP_BINARY, platform: process.platform,
+  return { completed, available: !!version, version, executable: PI_BINARY, platform: process.platform,
     installSupported: ['x64', 'arm64'].includes(process.arch) && ['win32', 'darwin', 'linux'].includes(process.platform) };
 }
 
@@ -145,9 +145,9 @@ async function install({ checkUpdates = false, report }: OmpInstallOptions) {
   const directory = path.join(dataDirectory(), 'runtime');
   const destination = path.join(directory, process.platform === 'win32' ? 'omp.exe' : 'omp');
   if (current && !checkUpdates) return desktopSetupStatus();
-  if (process.env.OMP_BIN && path.resolve(OMP_BINARY) !== destination) {
-    if (!current) throw new Error('The configured OMP_BIN cannot start. Correct it before installing another runtime.');
-    report?.(`Using the runtime selected by OMP_BIN (${current}).`);
+  if (process.env.PI_BIN && path.resolve(PI_BINARY) !== destination) {
+    if (!current) throw new Error('The configured PI_BIN cannot start. Correct it before installing another runtime.');
+    report?.(`Using the runtime selected by PI_BIN (${current}).`);
     return desktopSetupStatus();
   }
   report?.('Checking the latest stable OMP release…');
@@ -197,7 +197,7 @@ async function install({ checkUpdates = false, report }: OmpInstallOptions) {
     if (downloaded.match(versionPattern)?.[1] !== build.version)
       throw new Error(`The downloaded runtime for ${target} did not report the expected OMP version.`);
     await fs.rename(temporary, destination);
-    selectOmpBinary(destination);
+    selectPiBinary(destination);
     return desktopSetupStatus();
   } finally {
     await reader.cancel().catch(() => {});

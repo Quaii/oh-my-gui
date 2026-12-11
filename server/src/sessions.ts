@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 
-export const AGENT_DIR = process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".omp", "agent");
+export const AGENT_DIR = process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
 export const SESSIONS_DIR = path.join(AGENT_DIR, "sessions");
 export const CONFIG_PATH = path.join(AGENT_DIR, "config.yml");
 

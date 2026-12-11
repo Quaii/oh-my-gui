@@ -15,7 +15,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { OmpBridge, OMP_BINARY } from "./omp.ts";
+import { PiBridge, PI_BINARY, piArgs, piDisplay } from "./pi.ts";
 import { listSessions, deleteSession, AGENT_DIR, SESSIONS_DIR } from "./sessions.ts";
 import { readConfig, writeConfig } from "./config.ts";
 import { readSettings, setSetting, resetSetting } from "./settings.ts";
@@ -25,7 +25,7 @@ import { installSkill, listManageableSkills, openSkillFolder, removeSkill } from
 import { listBuiltinTools } from "./tools.ts";
 import { runSlash } from "./slash.ts";
 import { openSessionFile, readChatSnapshot } from "./snapshot.ts";
-import { CONTROL_PATH, readControl, writeControl, selectedPersona, PERSONA_EXTENSION, validateControl } from "./control.ts";
+import { readControl, writeControl, validateControl } from "./control.ts";
 import { readModelConfig, removeProvider, saveProvider } from "./model-config.ts";
 import { usagePricing } from "./usage-pricing.ts";
 import { providerFavicon } from "./provider-favicon.ts";
@@ -50,7 +50,7 @@ const HOST = process.env.HOST || "127.0.0.1";
 if (!['localhost', '127.0.0.1', '::1'].includes(HOST)) throw Error('OMP API must bind to a loopback address.');
 
 interface Slot {
-  bridge: OmpBridge;
+  bridge: PiBridge;
   cwd: string;
   subscribers: Set<http.ServerResponse>;
   state: any;
@@ -123,11 +123,8 @@ async function startBridge(key: string, cwd: string, sessionPath?: string, args?
   const existing = slots.get(key);
   if (existing && existing.bridge.alive) return existing;
   if (sessionPath && args?.includes('--no-session')) throw Error('Saved chats require session persistence. Remove --no-session from Launch flags before opening a saved chat.');
-  const control = await readControl();
-  const persona = sessionPath ? null : selectedPersona(control, personaId);
-  if (!sessionPath && personaId && !persona) throw Error("This persona is no longer in the library.");
 
-  const bridge = new OmpBridge(key, cwd);
+  const bridge = new PiBridge(key, cwd);
   const slot: Slot = { bridge, cwd, subscribers: new Set(), state: null, startedAt: Date.now(), replay: new UiReplay() };
   if (process.env.OMP_DESKTOP_TOKEN && !process.env.OMP_INSTALLER_PAYLOAD) {
     slot.notificationEvents = new AgentNotificationEvents();
@@ -180,31 +177,25 @@ async function startBridge(key: string, cwd: string, sessionPath?: string, args?
   });
 
   const flags = [...validateGuiLaunchArgs(args ?? [])];
-  // The extension also restores a persona snapshot stored in an existing session.
-  flags.push("-e", PERSONA_EXTENSION);
-  bridge.start({ cwd, mode: 'rpc-ui', args: flags, env: {
-    OMP_WEB_PERSONA: "",
-    OMP_WEB_PERSONA_ID: persona?.id ?? "",
-    OMP_WEB_PERSONA_LIBRARY: persona ? path.resolve(CONTROL_PATH) : "",
-  } });
+  bridge.start({ cwd, args: flags });
+  // Pi has no ready handshake. Give the process a short grace period to catch
+  // immediate spawn failures; full readiness is the get_state probe inside
+  // initializing, which can wait on startup dialogs the GUI must answer.
   await new Promise<void>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error("omp did not become ready in 60s")), 60_000);
-    bridge.once("ready", () => {
-      clearTimeout(t);
-      resolve();
-    });
+    const t = setTimeout(() => {
+      if (bridge.alive) resolve();
+      else reject(new Error("pi exited during startup: " + bridge.stderrTail.slice(-2000)));
+    }, 300);
     bridge.once("exit", () => {
       clearTimeout(t);
-      reject(new Error("omp exited during startup: " + bridge.stderrTail.slice(-2000)));
+      reject(new Error("pi exited during startup: " + bridge.stderrTail.slice(-2000)));
     });
   });
 
-  // Return after transport readiness so the client can answer extension startup
-  // questions before commands waiting on session_start can finish.
+  // Return before initialization completes so the client can answer extension
+  // startup questions (e.g. project trust) that gate the first get_state.
   slot.initializing = (async () => {
-    await bridge.send({ type: 'set_ask_dialog', enabled: true });
-    await bridge.send({ type: 'set_event_filter', events: null, messageUpdates: 'full' });
-    await bridge.send({ type: 'set_subagent_subscription', level: 'events' });
+    await bridge.protocolReady;
     if (sessionPath) await openSessionFile(bridge, sessionPath);
     slot.state = await bridge.send({ type: 'get_state' }, 60_000);
   })();
@@ -227,16 +218,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       if (!slot) return json(res, 404, { error: 'No such bridge' }), true;
       if (req.method === 'POST') {
         if (typeof body.enabled !== 'boolean') throw Error('Choose whether to enable GUI host integration');
-        await slot.initializing;
-        try {
-          await slot.bridge.send({ type: 'set_host_tools', tools: body.enabled ? GUI_HOST_TOOLS : [] });
-          await slot.bridge.send({ type: 'set_host_uri_schemes', schemes: body.enabled ? GUI_HOST_SCHEMES : [] });
-          slot.hostEnabled = body.enabled;
-        } catch (error) {
-          slot.hostEnabled = false;
-          await Promise.allSettled([slot.bridge.send({ type: 'set_host_tools', tools: [] }), slot.bridge.send({ type: 'set_host_uri_schemes', schemes: [] })]);
-          throw error;
-        }
+        if (body.enabled) throw Error('GUI host integration is not supported by the Pi runtime.');
+        slot.hostEnabled = false;
       }
       json(res, 200, { enabled: !!slot.hostEnabled, tools: GUI_HOST_TOOLS, schemes: GUI_HOST_SCHEMES }); return true;
     }
@@ -289,7 +272,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       catch(error:any){json(res,400,{error:error.message});}return true;
     }
     if (p === "/api/health") {
-      json(res, 200, { ok: true, omp: OMP_BINARY, agentDir: AGENT_DIR, sessionsDir: SESSIONS_DIR, bridges: [...slots.keys()] });
+      json(res, 200, { ok: true, pi: piDisplay(), agentDir: AGENT_DIR, sessionsDir: SESSIONS_DIR, bridges: [...slots.keys()] });
       return true;
     }
 
@@ -312,8 +295,15 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       if(!files.length&&!transcript.some((m:any)=>m.role==='assistant')){json(res,200,{eligible:false,suggestions:[]});return true;}
       const contexts=await Promise.all(files.map(async f=>f.name+':\n'+(await contextFile(slot.cwd,f.id)).text.slice(0,1600)));
       const context=[...contexts,...transcript.map((m:any)=>m.role+': '+messageText(m).slice(-700)),snapshot.state?.todoPhases?'Task plan: '+JSON.stringify(snapshot.state.todoPhases).slice(0,1800):''].join('\n\n').slice(-6000);
-      const mode=['build','explore','review','next'].includes(body.mode)?body.mode:'next',config=await readConfig();
-      json(res,200,await projectSuggestions(slot.cwd,context,mode,JSON.stringify(config.data?.modelRoles||{})));return true;
+      const mode=['build','explore','review','next'].includes(body.mode)?body.mode:'next';
+      // Pi has no native model roles; suggestions need an explicit provider/modelId
+      // from the stored smol role assignment (provider/modelId[:thinking]).
+      const config=await readConfig().catch(()=>null);
+      const role=String(config?.data?.modelRoles?.smol||'');
+      const match=role.match(/^([^/:]+)\/(.+?)(?::(off|minimal|low|medium|high|xhigh|max))?$/);
+      if(!match){json(res,200,{eligible:false,suggestions:[]});return true;}
+      const model={provider:match[1],modelId:match[2],thinking:match[3]};
+      json(res,200,await projectSuggestions(slot.cwd,context,mode,role,model));return true;
     }
     if (p === "/api/projects") {
       json(res, 200, req.method === "POST" ? await createProject(await readBody(req)) : { projects: (await readControl()).projects });
@@ -432,7 +422,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       const sessions=allSessions.filter(s=>workspacePath(s.cwd)===workspacePath(cwd));
       json(res, 200, {
         cwd,
-        omp: OMP_BINARY,
+        pi: piDisplay(),
         agentDir: AGENT_DIR,
         config,
         sessions,
@@ -537,8 +527,6 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
         const snapshot = await readChatSnapshot(slot.bridge);
         slot.state = snapshot.state;
         if (!res.destroyed) res.write(`data: ${JSON.stringify({ type: "snapshot", ...snapshot, ready: slot.bridge.ready })}\n\n`);
-        const history = await slot.bridge.send({ type: 'get_btw_history' });
-        if (!res.destroyed) res.write(`data: ${JSON.stringify({ type: 'btw_history', records: history.records })}\n\n`);
       } catch (err: any) {
         if (!res.destroyed) res.write(`data: ${JSON.stringify({ type: "snapshot_error", message: String(err?.message ?? err) })}\n\n`);
       }
@@ -560,22 +548,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       try {
         await slot.initializing;
         if (body.cmd?.type === 'login') {
-          const providerId = body.cmd.providerId;
-          if (typeof providerId !== 'string' || !providerId) throw Error('Choose a provider to sign in.');
-          if (slot.login) throw Error('A provider sign-in is already in progress.');
-          if (slot.state?.isStreaming) throw Error('Finish the current turn before signing in.');
-          slot.login = { providerId, hasAuthLink: false };
-          let connected = false;
-          try {
-            const data = await slot.bridge.send({ type: 'login', providerId }, 660_000);
-            invalidatePlanUsage();
-            connected = true;
-            json(res, 200, { ok: true, data });
-          } finally {
-            slot.login = undefined;
-            broadcast(slot, slot.replay.accept({ type: 'provider_login_finished', providerId, connected }));
-          }
-          return true;
+          throw Error('Provider sign-in with the Pi runtime uses API keys in Settings → Providers.');
         }
         if (body.cmd?.type === "abort") slot.routingAbort?.abort();
         if (body.cmd?.type === "prompt" && !String(body.cmd.message || "").startsWith("/")) {
@@ -611,8 +584,6 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
           slot.state = snapshot.state;
           broadcast(slot, { type: 'snapshot', ...snapshot });
           if (typeof (data.editorText ?? data.text) === 'string') broadcast(slot, slot.replay.accept({ type: 'extension_ui_request', method: 'set_editor_text', text: data.editorText ?? data.text }));
-          const history = await slot.bridge.send({ type: 'get_btw_history' });
-          broadcast(slot, { type: 'btw_history', records: history.records });
         }
         if (body.cmd?.type === 'set_todos') broadcast(slot, { type: 'todo_update', phases: data.todoPhases });
         if (body.cmd?.type === "get_state") slot.state = data;
@@ -752,7 +723,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     if (p === "/api/plugins") {
       const cwd = projectForSession({ cwd: url.searchParams.get("cwd") || "" }, (await readControl()).projects)?.path;
       const plugins = await new Promise<any>((resolve,reject) => {
-        execFile(OMP_BINARY, ["plugin", "list", "--json"], { cwd, timeout: 40000, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+        execFile(PI_BINARY, piArgs(["plugin", "list", "--json"]), { cwd, timeout: 40000, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
           if(error){reject(new Error(String(stderr || error.message)));return;}
           try {
             resolve(JSON.parse(String(stdout ?? "{}")));
@@ -894,7 +865,7 @@ const server = http.createServer((req, res) => {
 server.listen(PORT, HOST, () => {
   log(`listening http://${HOST}:${PORT}`);
   if(process.env.OMP_DESKTOP_TOKEN)process.stdout.write("OMP_DESKTOP_READY "+JSON.stringify({port:(server.address() as import("node:net").AddressInfo).port})+"\n");
-  log(`omp binary: ${OMP_BINARY}`);
+  log(`pi runtime: ${piDisplay()}`);
   log(`agent dir:  ${AGENT_DIR}`);
 });
 

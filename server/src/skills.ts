@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import os from "node:os";
 import path from "node:path";
 
-import { OMP_BINARY as OMP_BIN } from "./omp.ts";
+import { PI_BINARY as PI_BIN, piArgs } from "./pi.ts";
 import { AGENT_DIR } from "./sessions.ts";
 
 export interface SkillInfo {
@@ -64,7 +64,7 @@ export async function openSkillFolder(name: string, filePath: string, cwd?: stri
 
 async function runSkill(args: string[], cwd: string, timeout = 40_000) {
   try {
-    const { stdout } = await run(OMP_BIN, ["skill", ...args], {
+    const { stdout } = await run(PI_BIN, piArgs(["skill", ...args]), {
       cwd, timeout, windowsHide: true, maxBuffer: 16 * 1024 * 1024,
     });
     return stdout;
