@@ -1,98 +1,189 @@
 #!/usr/bin/env node
-// Regenerate server/data/settings-ui.json from the omp binary.
-// The binary is a Bun single-file bundle: the settings definitions are present
-// as plain JS source, so we parse id/type/default/ui{tab,group,label,description}
-// out of each `h({...})` block. Run after every omp update:
-//   node scripts/gen-settings-ui.mjs [path-to-omp]
+// Regenerate server/data/settings-ui.json from the Pi settings schema.
+// The schema ships with the installed SDK (schemas/settings.schema.json);
+// pass an explicit path to regenerate against another version:
+//   node scripts/gen-settings-ui.mjs [path-to-settings.schema.json]
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
-function findBinary() {
-  const arg = process.argv[2];
-  if (arg) return arg;
-  if (process.env.OMP_BIN) return process.env.OMP_BIN;
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const dest = path.join(root, "server", "data", "settings-ui.json");
+
+function loadSchema() {
+  if (process.argv[2]) return JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+  const entry = fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"));
+  const pkgRoot = path.dirname(path.dirname(entry));
+  return JSON.parse(fs.readFileSync(path.join(pkgRoot, "schemas", "settings.schema.json"), "utf8"));
+}
+
+const schema = loadSchema();
+const defs = schema.$defs ?? {};
+
+// The schema often omits prose; the installed settings reference documents every key.
+function docDescriptions() {
   try {
-    const out = execFileSync(process.platform === "win32" ? "where" : "which", ["omp"], { encoding: "utf8" });
-    return out.split(/\r?\n/).find(Boolean)?.trim();
-  } catch {
-    throw new Error("omp not found; pass the binary path explicitly");
-  }
-}
-
-const bin = findBinary();
-const src = fs.readFileSync(bin, "latin1");
-
-function blocks(text) {
-  const out = [];
-  const re = /h\(\{/g;
-  let m;
-  while ((m = re.exec(text))) {
-    // The binary embeds plenty of unrelated "h({" noise; a real settings block
-    // declares id and type within its first few hundred bytes. Skipping the rest
-    // without touching lastIndex keeps the scan linear.
-    const head = text.slice(m.index, m.index + 240);
-    if (!head.includes('id: "') || !head.includes("type:")) continue;
-    let i = m.index + m[0].length - 1;
-    let depth = 0;
-    let j = i;
-    for (; j < text.length; j++) {
-      const c = text[j];
-      if (c === "{") depth++;
-      else if (c === "}") {
-        depth--;
-        if (depth === 0) break;
-      }
+    const entry = fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"));
+    const doc = fs.readFileSync(path.join(path.dirname(path.dirname(entry)), "docs", "settings.md"), "utf8");
+    const map = new Map();
+    for (const line of doc.split("\n")) {
+      if (!line.startsWith("|")) continue;
+      const cells = line.split(/(?<!\\)\|/).slice(1, -1).map(cell => cell.trim());
+      if (cells.length < 4) continue;
+      const key = cells[0].match(/^`([^`]+)`$/);
+      if (!key) continue;
+      map.set(key[1], {
+        description: cells[3].replace(/\\\|/g, "|"),
+        default: cells[2].replace(/^`|`$/g, ""),
+      });
     }
-    out.push(text.slice(i, j + 1));
-    re.lastIndex = j;
+    return map;
+  } catch {
+    return new Map();
   }
-  return out;
 }
+const DOC_DESCRIPTIONS = docDescriptions();
 
-const str = (block, key) => {
-  const m = block.match(new RegExp("\\b" + key + ":\\s*\"((?:[^\"\\\\]|\\\\.)*)\""));
-  return m ? m[1] : undefined;
+// Internal bookkeeping and legacy aliases are not user controls.
+const EXCLUDE = new Set([
+  "$schema", "lastChangelogVersion", "radiusIntroShown", "extensionChangelogVersions",
+  "trackingId", "deviceId", "queueMode", "websockets", "showCacheMissNotices",
+]);
+
+const TOP = {
+  defaultProvider: ["model", "Model"], defaultModel: ["model", "Model"], defaultThinkingLevel: ["model", "Model"],
+  modelThinkingLevels: ["model", "Model"], thinkingBudgets: ["model", "Model"], enabledModels: ["model", "Model"],
+  hideThinkingBlock: ["model", "Transcript"], cacheWarming: ["model", "Cache"], notices: ["model", "Notices"],
+  images: ["model", "Images"],
+  steeringMode: ["interaction", "Queue"], followUpMode: ["interaction", "Queue"], externalEditor: ["interaction", "Editor"],
+  doubleEscapeAction: ["interaction", "Terminal"], treeFilterMode: ["interaction", "Terminal"],
+  defaultProjectTrust: ["interaction", "Trust"],
+  defaultTools: ["tools", "Tools"], codemode: ["tools", "Codemode"],
+  compaction: ["context", "Compaction"], branchSummary: ["context", "Branch summaries"],
+  sessionDir: ["context", "Sessions"], sessionShareDestination: ["context", "Sessions"],
+  transport: ["network", "Transport"], httpProxy: ["network", "Proxy"],
+  httpIdleTimeoutMs: ["network", "Timeouts"], websocketConnectTimeoutMs: ["network", "Timeouts"], retry: ["network", "Retry"],
+  shellPath: ["shell", "Shell"], shellCommandPrefix: ["shell", "Shell"], npmCommand: ["shell", "Shell"],
+  selfUpdateCommand: ["shell", "Updates"],
+  packages: ["resources", "Packages"], extensions: ["resources", "Extensions"], skills: ["resources", "Skills"],
+  prompts: ["resources", "Prompts"], themes: ["resources", "Themes"], enableSkillCommands: ["resources", "Skills"],
+  theme: ["appearance", "Pi terminal"], quietStartup: ["appearance", "Pi terminal"], tuiMode: ["appearance", "Pi terminal"],
+  fullscreenExitOutput: ["appearance", "Pi terminal"], fullscreenScrollbar: ["appearance", "Pi terminal"],
+  fullscreenCopyOnSelect: ["appearance", "Pi terminal"], fullscreenWheelScrollLines: ["appearance", "Pi terminal"],
+  editorPaddingX: ["appearance", "Pi terminal"], outputPad: ["appearance", "Pi terminal"],
+  autocompleteMaxVisible: ["appearance", "Pi terminal"], showHardwareCursor: ["appearance", "Pi terminal"],
+  terminal: ["appearance", "Pi terminal"], markdown: ["appearance", "Pi terminal"],
+  collapseChangelog: ["updates", "Updates"], enableAnalytics: ["updates", "Privacy"], warnings: ["updates", "Warnings"],
 };
 
-const types = new Set(["boolean", "number", "string", "enum", "array", "record", "object"]);
-const entries = {};
-for (const b of blocks(src)) {
-  if (!b.includes('id: "') || !b.includes("type:")) continue;
-  const id = str(b, "id");
-  const type = str(b, "type");
-  if (!id || !type || /\s/.test(id) || !types.has(type)) continue;
-  const uiIdx = b.indexOf("ui:");
-  const ui = uiIdx >= 0 ? b.slice(uiIdx) : "";
-  const e = {
-    id,
-    type,
-    label: str(ui, "label") || str(b, "label"),
-    tab: str(ui, "tab"),
-    group: str(ui, "group"),
-    description: str(ui, "description") || str(b, "description"),
-    env: str(b, "env"),
-  };
-  if (type === "enum") {
-    const vals = b.match(/values:\s*\[([^\]]*)\]/);
-    if (vals) e.values = vals[1].split(",").map((v) => v.trim().replace(/^"|"$/g, "")).filter(Boolean);
-    const opts = [...b.matchAll(/value:\s*"([^"]*)",\s*label:\s*"([^"]*)"/g)].map((m) => ({ value: m[1], label: m[2] }));
-    if (opts.length) e.options = opts;
-  }
-  if (e.tab || e.label) entries[id] = Object.fromEntries(Object.entries(e).filter(([, v]) => v !== undefined && v !== ""));
+const TERMINAL_NOTE = "Affects pi's terminal UI; the GUI keeps its own appearance settings.";
+
+function humanize(key) {
+  const spaced = key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[._-]+/g, " ");
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
-const dest = path.join(import.meta.dirname, "..", "server", "data", "settings-ui.json");
-// Some native enums reference imported constants or a registration factory and
-// cannot be recovered from literal bundle blocks. Keep versioned source choices.
-const supplement = JSON.parse(fs.readFileSync(path.join(path.dirname(dest), 'settings-enums.json'), 'utf8'));
-const version = execFileSync(bin, ['--version'], { encoding: 'utf8', windowsHide: true }).match(/\d+\.\d+\.\d+/)?.[0];
-if (version === supplement.version) {
-  for (const [key, values] of Object.entries(supplement.values)) {
-    entries[key] = { ...entries[key], values, ...(supplement.options[key] ? { options: supplement.options[key] } : {}) };
+function resolve(spec) {
+  let current = spec;
+  const seen = new Set();
+  while (current?.$ref) {
+    const name = current.$ref.split("/").pop();
+    if (seen.has(name)) break;
+    seen.add(name);
+    current = defs[name];
   }
-  for (const key of supplement.rpcDefaults ?? []) entries[key] = { ...entries[key], rpcDefault: true };
-} else console.warn('Native enum supplement needs review for OMP ' + version + '. Unknown choices use validated text input.');
-fs.mkdirSync(path.dirname(dest), { recursive: true });
-fs.writeFileSync(dest, JSON.stringify(entries, null, 1) + "\n");
-console.log("wrote " + Object.keys(entries).length + " settings with UI metadata -> " + dest);
+  return current ?? {};
+}
+
+function enumOf(spec) {
+  const resolved = resolve(spec);
+  if (Array.isArray(resolved.enum)) return { values: resolved.enum.map(String), numberOk: false };
+  if (Array.isArray(resolved.anyOf)) {
+    const values = [];
+    let numberOk = false;
+    let allString = true;
+    for (const branch of resolved.anyOf) {
+      const inner = resolve(branch);
+      if (inner.const !== undefined) values.push(String(inner.const));
+      else if (Array.isArray(inner.enum)) values.push(...inner.enum.map(String));
+      else if (inner.type === "number" || inner.type === "integer") numberOk = true;
+      else if (inner.type === "string" && !inner.enum && inner.const === undefined) allString = false;
+      else if (inner.type !== "string") allString = false;
+    }
+    if (values.length) return { values: [...new Set(values)], numberOk };
+    if (numberOk && !allString) return { values: [], numberOk: true };
+  }
+  return null;
+}
+
+function typeOf(spec) {
+  const resolved = resolve(spec);
+  const enumeration = enumOf(spec);
+  if (enumeration?.values.length && !enumeration.numberOk) return "string";
+  if (resolved.type === "integer") return "number";
+  if (resolved.type) return resolved.type;
+  if (resolved.anyOf) {
+    const types = resolved.anyOf.map(branch => resolve(branch).type).filter(Boolean);
+    if (types.includes("boolean")) return "boolean";
+    if (types.includes("array")) return "array";
+    if (types.includes("object")) return "object";
+    if (types.every(t => t === "number" || t === "integer")) return "number";
+    return "string";
+  }
+  return "string";
+}
+
+const out = {};
+function emit(id, spec, tab, group, terminalOnly) {
+  const resolved = resolve(spec);
+  const enumeration = enumOf(spec);
+  const entry = {
+    id,
+    type: typeOf(spec),
+    label: humanize(id.split(".").pop()),
+    tab,
+    group,
+    description: resolved.description ?? DOC_DESCRIPTIONS.get(id)?.description ?? "",
+  };
+  if (resolved.default === undefined) {
+    const documented = DOC_DESCRIPTIONS.get(id)?.default;
+    if (documented) {
+      try { entry.default = JSON.parse(documented); } catch { /* prose defaults like "Automatic" stay unset */ }
+    }
+  }
+  if (enumeration?.values.length) entry.values = enumeration.values;
+  if (enumeration?.numberOk) entry.numberOk = true;
+  if (resolved.default !== undefined) entry.default = resolved.default;
+  if (terminalOnly) entry.description = (entry.description ? entry.description + " " : "") + TERMINAL_NOTE;
+  out[id] = entry;
+}
+
+function walk(properties, prefix, tab, group, terminalOnly) {
+  for (const [key, spec] of Object.entries(properties)) {
+    const id = prefix ? `${prefix}.${key}` : key;
+    const resolved = resolve(spec);
+    const childTerminal = terminalOnly || group === "Pi terminal" || group === "Terminal";
+    if (resolved.type === "object" && resolved.properties && !resolved.patternProperties) {
+      emit(id, spec, tab, group, childTerminal);
+      walk(resolved.properties, id, tab, humanize(key), childTerminal);
+    } else {
+      emit(id, spec, tab, group, childTerminal);
+    }
+  }
+}
+
+for (const [key, spec] of Object.entries(schema.properties)) {
+  if (EXCLUDE.has(key)) continue;
+  const [tab, group] = TOP[key] ?? ["other", "General"];
+  const resolved = resolve(spec);
+  const terminalOnly = tab === "appearance" || group === "Terminal";
+  if (resolved.type === "object" && resolved.properties && !resolved.patternProperties) {
+    emit(key, spec, tab, group, terminalOnly);
+    walk(resolved.properties, key, tab, group === "Pi terminal" ? "Pi terminal" : humanize(key), terminalOnly);
+  } else {
+    emit(key, spec, tab, group, terminalOnly);
+  }
+}
+
+fs.writeFileSync(dest, JSON.stringify(out, null, 2) + "\n");
+console.log(`Wrote ${Object.keys(out).length} settings controls to ${path.relative(root, dest)} (schema ${schema.$id ?? "pi settings"})`);

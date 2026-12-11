@@ -7,15 +7,15 @@ import path from "node:path";
 import { normalizeSkills } from "../../shared/skills.ts";
 import { skeletonSettings } from "../../web/src/lib/settings-skeleton.ts";
 import { archiveLocalSkill, installSkill, skillFolder } from "../src/skills.ts";
-test("skills skeleton tolerates supplemental metadata without embedded ids", () => {
+test("settings skeleton tolerates supplemental metadata without embedded ids", () => {
   const metadata = JSON.parse(
     readFileSync(new URL("../data/settings-ui.json", import.meta.url), "utf8"),
   );
-  const rows = skeletonSettings(metadata, undefined, "skills.");
+  const rows = skeletonSettings(metadata, undefined, "compaction.");
   assert.ok(rows.length > 0);
   assert.ok(
     rows.every(
-      (row) => row.id.startsWith("skills.") && typeof row.label === "string",
+      (row) => row.id.startsWith("compaction.") && typeof row.label === "string",
     ),
   );
   assert.deepEqual(

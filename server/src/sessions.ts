@@ -4,7 +4,7 @@ import os from "node:os";
 
 export const AGENT_DIR = process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
 export const SESSIONS_DIR = path.join(AGENT_DIR, "sessions");
-export const CONFIG_PATH = path.join(AGENT_DIR, "config.yml");
+export const CONFIG_PATH = path.join(AGENT_DIR, "settings.json");
 
 export interface SessionSummary {
   /** Absolute path to the .jsonl file. */

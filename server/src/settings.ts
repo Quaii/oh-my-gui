@@ -1,8 +1,8 @@
-import { execFile } from "node:child_process";
-import fs from "node:fs";
+import { promises as fs, readFileSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { PI_BINARY as PI_BIN, piArgs } from "./pi.ts";
+import { CONFIG_PATH } from "./sessions.ts";
 const UI_META_PATH = fileURLToPath(new URL("../data/settings-ui.json", import.meta.url));
 
 export interface SettingUi {
@@ -14,6 +14,9 @@ export interface SettingUi {
   rpcDefault?: boolean;
   values?: string[];
   options?: { value: string; label: string }[];
+  /** Mixed number/enum settings (e.g. httpIdleTimeoutMs) accept numbers too. */
+  numberOk?: boolean;
+  default?: unknown;
 }
 
 export interface Setting {
@@ -22,7 +25,7 @@ export interface Setting {
   value: unknown;
   description: string;
   ui?: SettingUi;
-  /** True when the global config.yml layer sets this key explicitly. */
+  /** True when the global settings.json layer sets this key explicitly. */
   explicit?: boolean;
 }
 
@@ -33,34 +36,84 @@ export interface SettingsPayload {
   path: string;
 }
 
-function omp(args: string[], timeoutMs = 25000): Promise<{ ok: boolean; out: string; err: string }> {
-  return new Promise((resolve) => {
-    execFile(PI_BIN, piArgs(args), { timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
-      resolve({ ok: !error, out: String(stdout ?? ""), err: String(stderr ?? "") || (error ? String(error.message) : "") });
-    });
-  });
-}
-
-function loadUiMeta(): Record<string, SettingUi> {
+function loadUiMeta(): Record<string, SettingUi & { type?: string }> {
   try {
-    return JSON.parse(fs.readFileSync(UI_META_PATH, "utf8"));
+    return JSON.parse(readFileSync(UI_META_PATH, "utf8"));
   } catch {
     return {};
   }
 }
 
-const TAB_ORDER = [
-  "interaction",
-  "model",
-  "providers",
-  "tools",
-  "tasks",
-  "context",
-  "memory",
-  "files",
-  "shell",
-  "appearance",
-];
+/** Flatten nested settings JSON into dotted leaf keys. Arrays stay leaves. */
+export function flattenSettings(value: unknown, prefix = ""): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const entries = Object.entries(value as Record<string, unknown>);
+    if (!entries.length && prefix) out[prefix] = value;
+    for (const [key, child] of entries) {
+      Object.assign(out, flattenSettings(child, prefix ? `${prefix}.${key}` : key));
+    }
+  } else if (prefix) {
+    out[prefix] = value;
+  }
+  return out;
+}
+
+function setNested(target: Record<string, any>, key: string, value: unknown) {
+  const parts = key.split(".");
+  let node = target;
+  for (const part of parts.slice(0, -1)) {
+    if (!node[part] || typeof node[part] !== "object" || Array.isArray(node[part])) node[part] = {};
+    node = node[part];
+  }
+  node[parts[parts.length - 1]] = value;
+}
+
+function removeNested(target: Record<string, any>, key: string): boolean {
+  const parts = key.split(".");
+  const chain: Record<string, any>[] = [target];
+  for (const part of parts.slice(0, -1)) {
+    const next = chain[chain.length - 1]?.[part];
+    if (!next || typeof next !== "object" || Array.isArray(next)) return false;
+    chain.push(next);
+  }
+  const leaf = parts[parts.length - 1];
+  if (!(leaf in chain[chain.length - 1])) return false;
+  delete chain[chain.length - 1][leaf];
+  // Prune parents left empty by the removal, never touching unrelated keys.
+  for (let i = chain.length - 1; i > 0; i--) {
+    if (Object.keys(chain[i]).length) break;
+    delete chain[i - 1][parts[i - 1]];
+  }
+  return true;
+}
+
+async function readGlobalFile(): Promise<Record<string, any>> {
+  const text = await fs.readFile(CONFIG_PATH, "utf8").catch(error => {
+    if (error.code === "ENOENT") return "";
+    throw error;
+  });
+  if (!text.trim()) return {};
+  let data: any;
+  try {
+    data = JSON.parse(text);
+  } catch (error: any) {
+    throw new Error(`settings.json is not valid JSON; repair it before editing settings (${error.message})`);
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("settings.json must contain a JSON object");
+  return data;
+}
+
+async function writeGlobalFile(data: Record<string, any>) {
+  await fs.mkdir(path.dirname(CONFIG_PATH), { recursive: true });
+  await fs.copyFile(CONFIG_PATH, CONFIG_PATH + ".bak").catch(() => {});
+  const tmp = CONFIG_PATH + ".tmp";
+  await fs.writeFile(tmp, JSON.stringify(data, null, 2) + "\n", "utf8");
+  await fs.rename(tmp, CONFIG_PATH);
+  invalidateSettings();
+}
+
+const TAB_ORDER = ["model", "interaction", "tools", "context", "network", "resources", "shell", "appearance", "updates"];
 
 let cache: { at: number; payload: SettingsPayload } | null = null;
 
@@ -70,30 +123,35 @@ export function invalidateSettings(): void {
 
 export async function readSettings(force = false): Promise<SettingsPayload> {
   if (!force && cache && Date.now() - cache.at < 20000) return cache.payload;
-  const [list, global] = await Promise.all([
-    omp(["config", "list", "--json"]),
-    omp(["config", "list", "--scope=global", "--json"]),
-  ]);
-  if (!list.ok) throw new Error(list.err || "omp config list failed");
-  const values = JSON.parse(list.out);
-  let explicit: Record<string, unknown> = {};
-  try {
-    explicit = global.ok ? JSON.parse(global.out) : {};
-  } catch {}
+  const stored = await readGlobalFile();
+  const flat = flattenSettings(stored);
   const ui = loadUiMeta();
 
   const settings: Setting[] = [];
-  for (const [key, entry] of Object.entries<any>(values)) {
-    const meta = ui[key];
-    const setting: Setting = {
+  for (const [key, meta] of Object.entries(ui)) {
+    const explicit = key in flat;
+    settings.push({
       key,
-      type: entry?.type ?? (entry?.value === undefined ? "string" : typeof entry.value),
-      value: entry?.value,
-      description: entry?.description ?? "",
-    };
-    if (meta) setting.ui = meta;
-    if (key in explicit) setting.explicit = true;
-    settings.push(setting);
+      type: meta.type ?? (explicit ? typeof flat[key] : "string"),
+      value: explicit ? flat[key] : meta.default,
+      description: meta.description ?? "",
+      ui: meta,
+      explicit,
+    });
+  }
+  // Extension and unknown keys stay visible and editable; writes never drop them.
+  // Pi's own bookkeeping keys are preserved on write but not offered as controls.
+  const internal = new Set(["$schema", "lastChangelogVersion", "radiusIntroShown", "extensionChangelogVersions", "trackingId", "deviceId"]);
+  for (const [key, value] of Object.entries(flat)) {
+    if (key in ui || internal.has(key) || internal.has(key.split(".")[0])) continue;
+    settings.push({
+      key,
+      type: Array.isArray(value) ? "array" : value === null ? "object" : typeof value,
+      value,
+      description: "Stored in settings.json; not part of the Pi settings schema. Kept as-is on writes.",
+      ui: { label: key.split(".").pop(), tab: "other", group: "Extensions & unknown" },
+      explicit: true,
+    });
   }
   settings.sort((a, b) => a.key.localeCompare(b.key));
 
@@ -110,36 +168,46 @@ export async function readSettings(force = false): Promise<SettingsPayload> {
   });
   for (const t of tabs) groups[t].sort((a, b) => a.localeCompare(b));
 
-  const payload: SettingsPayload = { settings, tabs, groups, path: "" };
+  const payload: SettingsPayload = { settings, tabs, groups, path: CONFIG_PATH };
   cache = { at: Date.now(), payload };
   return payload;
 }
 
-function encodeValue(value: unknown): string {
-  if (typeof value === "string") return value;
-  if (value === null || value === undefined) return "";
-  return JSON.stringify(value);
+function validateValue(key: string, value: unknown, meta: (SettingUi & { type?: string }) | undefined) {
+  const type = meta?.type ?? (value === null ? "object" : Array.isArray(value) ? "array" : typeof value);
+  if (meta?.values?.length) {
+    if (typeof value === "string" && meta.values.includes(value)) return;
+    if (meta.numberOk && typeof value === "number" && Number.isFinite(value)) return;
+    throw new Error(`${key} must be one of: ${meta.values.join(", ")}${meta.numberOk ? " (or a number)" : ""}`);
+  }
+  if (type === "boolean" && typeof value !== "boolean") throw new Error(`${key} must be true or false`);
+  if (type === "number" && (typeof value !== "number" || !Number.isFinite(value))) throw new Error(`${key} must be a number`);
+  if (type === "array" && !Array.isArray(value)) throw new Error(`${key} must be an array`);
+  if (type === "object" && (!value || typeof value !== "object" || Array.isArray(value))) throw new Error(`${key} must be an object`);
+  if (type === "string" && typeof value !== "string") throw new Error(`${key} must be text`);
 }
 
 export async function setSetting(key: string, value: unknown): Promise<{ ok: boolean; message: string }> {
-  const r = await omp(["config", "set", key, encodeValue(value)]);
-  invalidateSettings();
-  return { ok: r.ok, message: (r.out || r.err).trim() };
+  if (!key || key.includes("\0") || key.split(".").some(part => !part || part === "__proto__" || part === "constructor" || part === "prototype")) {
+    throw new Error("Invalid setting key");
+  }
+  const meta = loadUiMeta()[key];
+  validateValue(key, value, meta);
+  const data = await readGlobalFile();
+  setNested(data, key, value);
+  await writeGlobalFile(data);
+  return { ok: true, message: `Saved ${key}. Running pi sessions pick up most changes on their next turn or reload.` };
 }
 
 export async function resetSetting(key: string): Promise<{ ok: boolean; message: string }> {
-  const r = await omp(["config", "reset", key]);
-  invalidateSettings();
-  return { ok: r.ok, message: (r.out || r.err).trim() };
+  const data = await readGlobalFile();
+  if (!removeNested(data, key)) return { ok: true, message: `${key} already uses its default.` };
+  await writeGlobalFile(data);
+  return { ok: true, message: `Reset ${key} to its default.` };
 }
 
 export async function getSetting(key: string): Promise<unknown> {
-  const r = await omp(["config", "get", key, "--json"]);
-  if (!r.ok) return undefined;
-  try {
-    return JSON.parse(r.out)?.value;
-  } catch {
-    return undefined;
-  }
+  const flat = flattenSettings(await readGlobalFile());
+  if (key in flat) return flat[key];
+  return loadUiMeta()[key]?.default;
 }
-

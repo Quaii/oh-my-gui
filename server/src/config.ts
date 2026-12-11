@@ -1,6 +1,5 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import YAML from "yaml";
 import { CONFIG_PATH, AGENT_DIR } from "./sessions.ts";
 
 export async function readConfig() {
@@ -13,7 +12,7 @@ export async function readConfig() {
   let data: any = {};
   let parseError: string | null = null;
   try {
-    data = YAML.parse(text) ?? {};
+    data = text.trim() ? JSON.parse(text) ?? {} : {};
   } catch (err: any) {
     parseError = String(err?.message ?? err);
   }
@@ -21,14 +20,15 @@ export async function readConfig() {
 }
 
 export async function writeConfig(next: { text?: string; data?: any }) {
-  const text = next.text !== undefined ? next.text : YAML.stringify(next.data ?? {});
+  const text = next.text !== undefined ? next.text : JSON.stringify(next.data ?? {}, null, 2) + "\n";
   // validate before writing
-  YAML.parse(text);
+  const parsed = JSON.parse(text);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("settings.json must contain a JSON object");
   await fs.mkdir(path.dirname(CONFIG_PATH), { recursive: true });
-  try {
-    await fs.copyFile(CONFIG_PATH, CONFIG_PATH + ".bak");
-  } catch {}
-  await fs.writeFile(CONFIG_PATH, text, "utf8");
+  await fs.copyFile(CONFIG_PATH, CONFIG_PATH + ".bak").catch(() => {});
+  const tmp = CONFIG_PATH + ".tmp";
+  await fs.writeFile(tmp, text, "utf8");
+  await fs.rename(tmp, CONFIG_PATH);
   return readConfig();
 }
 
