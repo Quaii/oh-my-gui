@@ -5,9 +5,9 @@ Branch `tauri-pi` retargets this frontend from Oh My Pi (OMP) to Pi
 changes runtime, and controls adjust to what Pi actually supports. `tauri` remains the OMP
 branch; `web-baseline` refs stay untouched.
 
-Status: **SDK bridge landed** (owner switched the architecture from RPC subprocess to the
-Pi SDK in-process); decisions resolved. Everything below was verified against the locally
-installed runtimes and live sources on 2026-12-11, not assumed.
+Status: **SDK bridge landed; Phase 2 (config/data layer) landed.** Decisions resolved.
+Everything below was verified against the locally installed runtimes and live sources on
+2026-12-11, not assumed.
 
 ## Verified runtime facts
 
@@ -189,9 +189,18 @@ against the installed Pi with disposable test sessions (adapt `scripts/check-cha
    validation. Verified: typecheck, 142 tests, live smoke (ready/state/commands/stats/
    new_session/shutdown) and server boot against real Pi sessions. Remaining: streaming
    event verification with a live chat (Phase 3), desktop runtime candidates (Phase 5).
-2. **Config/data layer** — agent dir `~/.pi/agent`, `settings.json` read/write + regenerated
-   settings UI from the Pi schema, `models.json`, `mcp.json`, skills, sessions fixtures,
-   trust-based permissions module. Tests: settings, editor-adjacent persistence, permissions.
+2. **Config/data layer** — done: `settings.json` read/write with key preservation, backups
+   and prototype-pollution guards; settings UI regenerated from the installed Pi schema
+   (90 controls, descriptions/defaults merged from pi's settings reference); `models.json`
+   providers with credential-preserving writes (discovery rejected honestly); skills
+   discovered through the SDK (`loadSkillsFromDir`, Agent Skills locations, settings paths,
+   package skills managed via packages); MCP retargeted to `.pi/mcp.json` with root
+   `.mcp.json` kept as a Claude Code import source; permissions replaced by the trust +
+   tool-selection surface (`/api/permissions`, rewritten PermissionControl/ToolsPanel);
+   built-in tools enumerated from SDK definitions; context files retargeted (AGENTS.md/
+   CLAUDE.md/AGENTS.override.md, `.pi/prompts`). Verified: typecheck, 150 tests, live
+   settings/config API against the real `~/.pi/agent`. Remaining: usage aggregation
+   (`plan-usage.ts` still calls the OMP usage CLI) and the Phase 3 control surface.
 3. **Control surface** — capability-gate the UI: hide/remove OMP-only panels (subagents,
    voice, ghost text, btw, fast/slow, goals/todos, personas, host integration, transport),
    reduce Session workflows to Pi's tree/fork/clone/compact, adapt composer queue to

@@ -56,8 +56,8 @@ export async function contextFiles(cwd: string) {
   const roots = [{ scope: "project", root: path.resolve(cwd) }, { scope: "user", root: AGENT_DIR }];
   const files: { id: string; scope: string; name: string; path: string; exists: boolean }[] = [];
   for (const { scope, root } of roots) {
-    const names = ["AGENTS.md", "SYSTEM.md", "SYSTEM_TEMPLATE.md", "CLAUDE.md", ...(scope === "project" ? [".omp/AGENTS.md", ".omp/SYSTEM.md", ".omp/SYSTEM_TEMPLATE.md"] : [])];
-    const promptDir = path.join(root, scope === "project" ? ".omp/prompts" : "prompts");
+    const names = ["AGENTS.md", "CLAUDE.md", ...(scope === "user" ? ["AGENTS.override.md"] : [])];
+    const promptDir = path.join(root, scope === "project" ? ".pi/prompts" : "prompts");
     const prompts = await fs.readdir(promptDir, { withFileTypes: true }).catch(() => []);
     for (const prompt of prompts.slice(0, 100)) if (prompt.isFile() && prompt.name.endsWith(".md")) names.push(path.relative(root, path.join(promptDir, prompt.name)));
     for (const name of names) {
