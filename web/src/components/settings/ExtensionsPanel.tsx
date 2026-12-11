@@ -1,79 +1,83 @@
 import { PanelSkeleton } from "@/components/ui/loading-shapes";
 import { SettingsHeading } from "./SettingsHeading";
-import { useState } from "react";
-import { post } from "@/lib/api";
+import { useEffect, useState } from "react";
+import { get, post } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { SkeletonReveal } from "@/components/ui/skeleton-reveal";
 import { useRemote, Notice } from "./ManagementShared";
+import { ConfigList } from "./ConfigList";
+import { fetchSettings, saveSetting, resetSetting, type Setting } from "@/lib/settings";
 
-const suggestedCatalogs = [
-  { id: "claude-plugins-official", name: "Claude Plugins", repo: "anthropics/claude-plugins-official" },
-  { id: "anthropic-agent-skills", name: "Anthropic Agent Skills", repo: "anthropics/skills" },
-  { id: "compound-engineering-plugin", name: "Compound Engineering", repo: "EveryInc/compound-engineering-plugin" },
-];
-
-type Marketplace = { name: string; source: string };
-type CatalogPlugin = { id: string; name: string; version?: string; description: string };
-type Pending = { action: "install" | "install-from-marketplace" | "uninstall" | "marketplace-add" | "marketplace-remove"; target: string };
+type PackageInfo = { source: string; scope: "user" | "project"; filtered: boolean; installedPath?: string; name?: string; version?: string; description?: string; homepage?: string; repository?: string };
+type GalleryPackage = { id: string; name: string; version: string; description: string; keywords: string[]; npmUrl: string; repository?: string; publishedAt?: string; downloadsLastWeek: number | null };
+type Pending = { action: "install" | "remove"; target: string; label: string };
 type Scope = "user" | "project";
+type ConfigDraft = { source: string; scope: Scope; path: string | null; text: string; exists: boolean };
+
+const npmNameOf = (source: string) => source.startsWith("npm:") ? source.slice(4).replace(/@[^@/]+$/, "") : null;
+const downloads = (count: number | null) => count === null ? "" : count >= 1000 ? `${(count / 1000).toFixed(count >= 10_000 ? 0 : 1)}k/wk` : `${count}/wk`;
 
 export default function ExtensionsPanel({ cwd, projectPath, onRestart }: { cwd: string; projectPath?: string; onRestart: () => void }) {
-  const installedList = useRemote(`/api/plugins?cwd=${encodeURIComponent(cwd)}`);
-  const registry = useRemote<{ sources: Marketplace[] }>("/api/plugins/marketplaces");
-  const [marketplace, setMarketplace] = useState("");
-  const active = registry.data?.sources.find(item => item.name === marketplace) ?? registry.data?.sources[0];
-  const catalog = useRemote<{ plugins: CatalogPlugin[] }>(
-    active ? `/api/plugins/marketplaces?catalog=${encodeURIComponent(active.name)}` : null,
-  );
-  const [filter, setFilter] = useState("");
-  const [catalogSource, setCatalogSource] = useState("");
-  const [packageSource, setPackageSource] = useState("");
+  const installedList = useRemote<{ packages: PackageInfo[] }>(`/api/plugins?cwd=${encodeURIComponent(cwd)}`);
+  const [query, setQuery] = useState("");
+  const [gallery, setGallery] = useState<{ total: number; from: number; packages: GalleryPackage[] } | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState("");
   const [pending, setPending] = useState<Pending | null>(null);
   const [scope, setScope] = useState<Scope>("user");
+  const [packageSource, setPackageSource] = useState("");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const [notice, setNotice] = useState("");
-  const [diagnostics, setDiagnostics] = useState("");
-  const installed = Object.entries(installedList.data?.plugins ?? {}).flatMap(([group, entries]) =>
-    Array.isArray(entries) ? entries.map(item => ({ ...(typeof item === "string" ? { name: item } : item), group })) : [],
-  );
-  const plugins = catalog.data?.plugins.filter(plugin => plugin.id.endsWith(`@${active?.name}`)) ?? [];
-  const query = filter.trim().toLowerCase();
-  const shownPlugins = plugins.filter(plugin => `${plugin.name} ${plugin.description}`.toLowerCase().includes(query));
+  const [updates, setUpdates] = useState<{ source: string; displayName: string; scope: string }[] | null>(null);
+  const [config, setConfig] = useState<ConfigDraft | null>(null);
+  const [configBusy, setConfigBusy] = useState(false);
+  const [configError, setConfigError] = useState("");
+  const [extensionSettings, setExtensionSettings] = useState<Setting[]>([]);
 
-  function confirm(action: Pending["action"], target: string, initialScope: Scope = "user") {
-    setScope(initialScope);
-    setFailure("");
-    setPending({ action, target: target.trim() });
+  useEffect(() => {
+    let active = true;
+    fetchSettings().then(payload => {
+      if (active) setExtensionSettings(payload.settings.filter(s => s.ui?.tab === "other" && s.key !== "modelRoles"));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [installedList.data]);
+
+  const packages = installedList.data?.packages ?? [];
+  const installedNames = new Set(packages.map(pkg => npmNameOf(pkg.source)).filter(Boolean));
+
+  async function search(from = 0) {
+    setSearching(true);
+    setSearchError("");
+    try {
+      const result = await get<{ total: number; from: number; packages: GalleryPackage[] }>(`/api/packages/search?q=${encodeURIComponent(query)}&from=${from}`);
+      setGallery(previous => from > 0 && previous ? { ...result, packages: [...previous.packages, ...result.packages] } : result);
+    } catch (error) {
+      setSearchError(error instanceof Error ? error.message : "npm search failed.");
+    } finally {
+      setSearching(false);
+    }
   }
 
-  async function run(action: string, target = "", scope: Scope = "user") {
+  async function run(action: string, target = "", actionScope: Scope = "user") {
     setBusy(true);
     setFailure("");
     setNotice("");
     try {
-      const result = await post("/api/plugins/action", { action, target, scope, cwd: scope === "project" ? projectPath : cwd });
-      if (action === "doctor") setDiagnostics(result.output || "");
-      else if (action.startsWith("marketplace-")) {
-        registry.refresh();
-        catalog.refresh();
-        if (action === "marketplace-add") {
-          const suggested = suggestedCatalogs.find(item => item.repo === target);
-          if (suggested) {
-            setMarketplace(suggested.id);
-            setFilter("");
-          }
-          setCatalogSource("");
-        }
-        setNotice(action === "marketplace-add" ? "Marketplace added." : action === "marketplace-remove" ? "Marketplace removed." : "Marketplace refreshed.");
+      const result = await post("/api/plugins/action", { action, target, scope: actionScope, cwd: actionScope === "project" ? projectPath : cwd });
+      installedList.refresh();
+      if (action === "check-updates") {
+        setUpdates(result.updates ?? []);
+        setNotice(result.output || "All packages are up to date.");
       } else {
-        installedList.refresh();
-        if (action === "install") setPackageSource("");
-        setNotice("Extensions updated. Reload the session to apply the change.");
+        setUpdates(null);
+        setNotice(`${result.output || "Done."}${result.restartRequired ? " Reload the session to apply the change." : ""}`);
       }
+      if (action === "install") setPackageSource("");
       setPending(null);
     } catch (error) {
       setFailure(error instanceof Error ? error.message : "Pi could not complete the action.");
@@ -82,115 +86,126 @@ export default function ExtensionsPanel({ cwd, projectPath, onRestart }: { cwd: 
     }
   }
 
-  const isInstall = pending?.action === "install" || pending?.action === "install-from-marketplace";
-  const title = isInstall ? "Install plugin?"
-    : pending?.action === "marketplace-add" ? "Add marketplace?"
-    : pending?.action === "marketplace-remove" ? "Remove marketplace?" : "Remove extension?";
+  async function openConfig(pkg: PackageInfo) {
+    setConfigError("");
+    setConfigBusy(true);
+    try {
+      const result = await get<ConfigDraft>(`/api/packages/config?cwd=${encodeURIComponent(cwd)}&source=${encodeURIComponent(pkg.source)}&scope=${pkg.scope}`);
+      if (!result.path) {
+        setNotice(`${pkg.name || pkg.source} has no config file. Its settings, if any, appear under Extension settings below.`);
+        return;
+      }
+      setConfig({ source: pkg.source, scope: pkg.scope, path: result.path, text: result.text, exists: result.exists });
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : "Could not read the package config.");
+    } finally {
+      setConfigBusy(false);
+    }
+  }
+
+  async function saveConfig() {
+    if (!config || configBusy) return;
+    setConfigBusy(true);
+    setConfigError("");
+    try {
+      await post(`/api/packages/config?cwd=${encodeURIComponent(cwd)}&source=${encodeURIComponent(config.source)}&scope=${config.scope}`, { text: config.text });
+      setNotice("Package config saved. Reload the session to apply it.");
+      setConfig(null);
+    } catch (error) {
+      setConfigError(error instanceof Error ? error.message : "Could not save the config.");
+    } finally {
+      setConfigBusy(false);
+    }
+  }
+
+  const isInstall = pending?.action === "install";
 
   return <div className="settings-stack">
-    <Notice error={pending ? undefined : failure} text={notice} />
+    <Notice error={pending || config ? undefined : failure} text={notice} />
     <section className="settings-card settings-card-stack">
-      <SettingsHeading title="Marketplace" description="Add a catalog from a publisher you trust, then browse its plugins." />
-      <Notice error={registry.error} />
-      {registry.loading && <p role="status" className="text-xs text-muted-foreground">Loading marketplaces…</p>}
-      {registry.data && <div className="divide-y divide-border">
-        {suggestedCatalogs.filter(item => !registry.data?.sources.some(source => source.name === item.id || source.source.replace(/\.git$/, "").endsWith(item.repo))).map(item =>
-          <div key={item.id} className="flex items-center justify-between gap-3 py-3">
-            <div className="min-w-0">
-              <p className="text-sm font-medium">{item.name}</p>
-              <a className="block truncate text-xs text-muted-foreground hover:underline" href={`https://github.com/${item.repo}`} target="_blank" rel="noreferrer">{item.repo}</a>
-            </div>
-            <Button variant="outline" size="sm" disabled={busy} onClick={() => confirm("marketplace-add", item.repo)}>Add catalog</Button>
-          </div>,
-        )}
-      </div>}
+      <SettingsHeading title="Package gallery" description="Search npm for packages tagged with the official pi-package keyword. Results are uncurated; review a package before installing." />
       <div className="flex flex-wrap gap-2">
-        <Input aria-label="Marketplace source" placeholder="owner/repo, URL, or local path" value={catalogSource} onChange={e => setCatalogSource(e.target.value)} className="min-w-0 flex-1" />
-        <Button variant="outline" disabled={busy || !catalogSource.trim()} onClick={() => confirm("marketplace-add", catalogSource)}>Add source</Button>
+        <Input aria-label="Search Pi packages" placeholder="Search packages… (blank lists popular packages)" value={query} onChange={e => setQuery(e.target.value)} className="min-w-0 flex-1" onKeyDown={e => { if (e.key === "Enter") void search(0); }} />
+        <Button variant="outline" disabled={searching} onClick={() => void search(0)}>{searching ? "Searching…" : "Search"}</Button>
       </div>
-      {!!registry.data?.sources.length && <details>
-        <summary className="cursor-pointer text-sm font-medium">Manage catalogs</summary>
-        <div className="mt-2 divide-y divide-border">
-          {registry.data.sources.map(item => <div key={item.name} className="flex flex-wrap items-center gap-2 py-3">
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium">{item.name}</p>
-              <p className="truncate text-xs text-muted-foreground" title={item.source}>{item.source}</p>
-            </div>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => run("marketplace-update", item.name)}>Refresh</Button>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => confirm("marketplace-remove", item.name)}>Remove</Button>
-          </div>)}
-        </div>
-      </details>}
-    </section>
-    {active && <section className="settings-card settings-card-stack">
-      <SettingsHeading title="Browse plugins" />
-      <div className="flex flex-wrap gap-2" aria-label="Configured catalogs">
-        {registry.data?.sources.map(item => <Button key={item.name} size="sm" variant={active.name === item.name ? "secondary" : "outline"} aria-pressed={active.name === item.name} onClick={() => { setMarketplace(item.name); setFilter(""); }}>{item.name}</Button>)}
-      </div>
-      <Notice error={catalog.error} />
-      {catalog.loading && <p role="status" className="text-xs text-muted-foreground">Loading plugins…</p>}
-      {plugins.length > 0 && <Input aria-label="Filter marketplace plugins" placeholder="Filter plugins…" value={filter} onChange={event => setFilter(event.target.value)} />}
-      {catalog.data && <div className="divide-y divide-border">
-        {shownPlugins.map(plugin => <div key={plugin.id} className="settings-card-row py-3">
-          <div className="min-w-0">
-            <h3 className="break-all text-sm font-medium">{plugin.name}{plugin.version && <span className="ml-2 text-xs font-normal text-muted-foreground">{plugin.version}</span>}</h3>
-            {plugin.description && <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{plugin.description}</p>}
+      <Notice error={searchError} />
+      {gallery && <div className="divide-y divide-border">
+        {gallery.packages.map(pkg => <div key={pkg.id} className="settings-card-row py-3">
+          <div className="min-w-0 flex-1">
+            <h3 className="break-all text-sm font-medium">
+              <a href={pkg.npmUrl} target="_blank" rel="noreferrer" className="hover:underline">{pkg.name}</a>
+              {pkg.version && <span className="ml-2 text-xs font-normal text-muted-foreground">{pkg.version}</span>}
+              {pkg.downloadsLastWeek !== null && <span className="ml-2 text-xs font-normal text-muted-foreground">{downloads(pkg.downloadsLastWeek)}</span>}
+            </h3>
+            {pkg.description && <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{pkg.description}</p>}
           </div>
-          <Button variant="outline" size="sm" disabled={busy} onClick={() => confirm("install-from-marketplace", plugin.id, projectPath ? "project" : "user")}>Install</Button>
+          {installedNames.has(pkg.id)
+            ? <Badge variant="secondary">Installed</Badge>
+            : <Button variant="outline" size="sm" disabled={busy} onClick={() => { setScope(projectPath ? "project" : "user"); setFailure(""); setPending({ action: "install", target: `npm:${pkg.id}`, label: pkg.name }); }}>Install</Button>}
         </div>)}
-        {!shownPlugins.length && <p className="text-xs text-muted-foreground">{query ? "No matching plugins." : "This catalog has no plugins available."}</p>}
+        {!gallery.packages.length && <p className="py-3 text-xs text-muted-foreground">No packages match this search.</p>}
       </div>}
-    </section>}
+      {gallery && gallery.from + gallery.packages.length < gallery.total && <Button variant="ghost" size="sm" disabled={searching} onClick={() => void search(gallery.from + gallery.packages.length)}>{searching ? "Loading…" : `Load more (${gallery.total - gallery.from - gallery.packages.length} remaining)`}</Button>}
+    </section>
     <section className="settings-card settings-card-stack">
-      <SettingsHeading title="Installed extensions" action={<Button variant="outline" size="sm" onClick={onRestart}>Reload session</Button>} />
+      <SettingsHeading title="Installed packages" action={<div className="flex gap-2"><Button variant="outline" size="sm" disabled={busy} onClick={() => void run("check-updates")}>Check updates</Button><Button variant="outline" size="sm" disabled={busy || !packages.length} onClick={() => void run("update")}>Update all</Button><Button variant="outline" size="sm" onClick={onRestart}>Reload session</Button></div>} />
       <Notice error={installedList.error} />
-      <SkeletonReveal loading={installedList.loading} skeleton={<PanelSkeleton panel="extensions" />} label="Loading installed extensions">
+      {updates && updates.length > 0 && <p className="text-xs text-muted-foreground" role="status">Updates available: {updates.map(update => `${update.displayName} (${update.scope})`).join(", ")}</p>}
+      <SkeletonReveal loading={installedList.loading} skeleton={<PanelSkeleton panel="extensions" />} label="Loading installed packages">
         <div className="divide-y divide-border">
-          {installed.map((item, index) => {
-            const id = item.id || item.name || item.package || item.source;
-            if (!id) return null;
-            const itemScope = item.scope === "project" || item.group === "project" ? "project" : "user";
-            return <div key={`${id}-${itemScope}-${index}`} className="flex flex-wrap items-center gap-2 py-3">
-              <div className="min-w-0 flex-1">
-                <h3 className="break-all text-sm font-medium">{id}</h3>
-                <p className="text-xs text-muted-foreground">{item.description || item.group}</p>
-              </div>
-              <Badge variant="secondary">{item.enabled === false ? "Disabled" : "Installed"}</Badge>
-              <Button variant="ghost" size="sm" disabled={busy} onClick={() => run(item.enabled === false ? "enable" : "disable", id, itemScope)}>{item.enabled === false ? "Enable" : "Disable"}</Button>
-              <Button variant="ghost" size="sm" disabled={busy} onClick={() => confirm("uninstall", id, itemScope)}>Remove</Button>
-            </div>;
-          })}
-          {!installed.length && <p className="text-xs text-muted-foreground">No extensions installed.</p>}
+          {packages.map(pkg => <div key={`${pkg.source}-${pkg.scope}`} className="flex flex-wrap items-center gap-2 py-3">
+            <div className="min-w-0 flex-1">
+              <h3 className="break-all text-sm font-medium">{pkg.name || pkg.source}{pkg.version && <span className="ml-2 text-xs font-normal text-muted-foreground">{pkg.version}</span>}</h3>
+              <p className="break-all text-xs text-muted-foreground">{pkg.description || pkg.source}</p>
+              {pkg.repository && <a className="mt-1 block truncate text-xs text-muted-foreground hover:underline" href={pkg.repository} target="_blank" rel="noreferrer">{pkg.repository.replace(/^https?:\/\//, "")}</a>}
+            </div>
+            <Badge variant="secondary">{pkg.scope === "project" ? "Project" : "User"}</Badge>
+            {pkg.filtered && <Badge variant="outline">Filtered</Badge>}
+            <Button variant="ghost" size="sm" disabled={busy || configBusy} onClick={() => void openConfig(pkg)}>Settings</Button>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => void run("update", pkg.source, pkg.scope)}>Update</Button>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setScope(pkg.scope); setFailure(""); setPending({ action: "remove", target: pkg.source, label: pkg.name || pkg.source }); }}>Remove</Button>
+          </div>)}
+          {!packages.length && <p className="py-3 text-xs text-muted-foreground">No packages installed. Search the gallery or install from a source below.</p>}
         </div>
       </SkeletonReveal>
       <details>
         <summary className="cursor-pointer text-sm font-medium">Install from a source</summary>
         <div className="mt-3 flex flex-wrap gap-2">
-          <Input aria-label="Extension package source" placeholder="Package or repository" value={packageSource} onChange={event => setPackageSource(event.target.value)} className="min-w-0 flex-1" />
-          <Button disabled={busy || !packageSource.trim()} onClick={() => confirm("install", packageSource)}>Install</Button>
+          <Input aria-label="Package source" placeholder="npm:@scope/name, git:github.com/user/repo, https://… or ./local-path" value={packageSource} onChange={e => setPackageSource(e.target.value)} className="min-w-0 flex-1" />
+          <Button disabled={busy || !packageSource.trim()} onClick={() => { setScope("user"); setFailure(""); setPending({ action: "install", target: packageSource.trim(), label: packageSource.trim() }); }}>Install</Button>
         </div>
       </details>
-      <details>
-        <summary className="cursor-pointer text-sm font-medium">Diagnostics</summary>
-        <Button className="mt-3" variant="outline" size="sm" disabled={busy} onClick={() => run("doctor")}>Check installation</Button>
-        {diagnostics && <pre className="mt-3 max-h-48 overflow-auto whitespace-pre-wrap text-xs">{diagnostics}</pre>}
-      </details>
     </section>
+    {extensionSettings.length > 0 && <section className="settings-card settings-card-stack">
+      <SettingsHeading title="Extension settings" description="Keys in settings.json owned by installed extensions and packages. Pi preserves them; the owning extension reads them at startup." />
+      <ConfigList settings={extensionSettings} onSave={async (key, value) => { await saveSetting(key, value); setExtensionSettings((await fetchSettings(true)).settings.filter(s => s.ui?.tab === "other" && s.key !== "modelRoles")); }} onReset={async key => { await resetSetting(key); setExtensionSettings((await fetchSettings(true)).settings.filter(s => s.ui?.tab === "other" && s.key !== "modelRoles")); }} />
+    </section>}
     <Dialog open={!!pending} onOpenChange={open => { if (!open && !busy) { setPending(null); setFailure(""); } }}>
       <DialogContent>
-        <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription className="break-all">{pending?.target}</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>{isInstall ? "Install package?" : "Remove package?"}</DialogTitle><DialogDescription className="break-all">{pending?.label}</DialogDescription></DialogHeader>
         <Notice error={failure} />
-        {isInstall && <p className="text-xs text-muted-foreground">Package code runs with Pi’s access to this device.</p>}
-        {pending?.action === "install-from-marketplace" && projectPath && <fieldset className="space-y-2 text-sm">
+        {isInstall && <p className="text-xs text-muted-foreground">Package code runs with Pi’s access to this device. Review third-party packages before installing.</p>}
+        {isInstall && projectPath && <fieldset className="space-y-2 text-sm">
           <legend className="mb-2 text-xs text-muted-foreground">Install scope</legend>
-          <label className="flex items-center gap-2"><input type="radio" name="plugin-scope" checked={scope === "project"} onChange={() => setScope("project")} />This project</label>
-          <label className="flex items-center gap-2"><input type="radio" name="plugin-scope" checked={scope === "user"} onChange={() => setScope("user")} />All projects</label>
+          <label className="flex items-center gap-2"><input type="radio" name="package-scope" checked={scope === "project"} onChange={() => setScope("project")} />This project (.pi/settings.json, requires trust)</label>
+          <label className="flex items-center gap-2"><input type="radio" name="package-scope" checked={scope === "user"} onChange={() => setScope("user")} />All projects (~/.pi/agent/settings.json)</label>
         </fieldset>}
-        {pending?.action === "marketplace-add" && <p className="text-xs text-muted-foreground">Adding the catalog makes its plugins available to browse. Each installation requires a separate action.</p>}
-        {pending?.action === "marketplace-remove" && <p className="text-xs text-muted-foreground">Plugins already installed from this catalog stay installed.</p>}
+        {!isInstall && <p className="text-xs text-muted-foreground">Removing deletes the package declaration and its installed files. Skills, prompts and themes it provided stop loading after a reload.</p>}
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={() => { setPending(null); setFailure(""); }}>Cancel</Button>
-          <Button disabled={busy} onClick={() => pending && run(pending.action, pending.target, scope)}>{busy ? "Working…" : isInstall ? "Install" : pending?.action === "marketplace-add" ? "Add catalog" : "Remove"}</Button>
+          <Button disabled={busy} onClick={() => pending && void run(pending.action, pending.target, scope)}>{busy ? "Working…" : isInstall ? "Install" : "Remove"}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+    <Dialog open={!!config} onOpenChange={open => { if (!open && !configBusy) { setConfig(null); setConfigError(""); } }}>
+      <DialogContent className="max-w-2xl">
+        <DialogHeader><DialogTitle>Package config</DialogTitle><DialogDescription className="break-all">{config?.path}</DialogDescription></DialogHeader>
+        <Notice error={configError} />
+        <Textarea aria-label="Package config JSON" rows={14} value={config?.text ?? ""} onChange={e => setConfig(current => current && { ...current, text: e.target.value })} className="font-mono text-xs" />
+        <p className="text-xs text-muted-foreground">Saved with a .bak backup. The owning extension reads this file; reload the session to apply changes.</p>
+        <DialogFooter>
+          <Button variant="outline" disabled={configBusy} onClick={() => { setConfig(null); setConfigError(""); }}>Cancel</Button>
+          <Button disabled={configBusy} onClick={() => void saveConfig()}>{configBusy ? "Saving…" : "Save config"}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

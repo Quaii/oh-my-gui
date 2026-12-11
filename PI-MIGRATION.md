@@ -5,7 +5,7 @@ Branch `tauri-pi` retargets this frontend from Oh My Pi (OMP) to Pi
 changes runtime, and controls adjust to what Pi actually supports. `tauri` remains the OMP
 branch; `web-baseline` refs stay untouched.
 
-Status: **SDK bridge landed; Phase 2 (config/data layer) landed; Phase 3 (control surface) landed.** Decisions resolved.
+Status: **SDK bridge landed; Phases 2 (config/data), 3 (control surface) and 4 (packages/marketplace) landed.** Decisions resolved.
 Everything below was verified against the locally installed runtimes and live sources on
 2026-12-11, not assumed.
 
@@ -217,10 +217,16 @@ against the installed Pi with disposable test sessions (adapt `scripts/check-cha
    `/api/providers` (45 providers incl. extension provider), usage (416 real requests),
    native catalog, capabilities, and disposable-session `set_label`/`navigate_tree`.
    Remaining: rendered dark/light/narrow-pane visual pass (with Phase 6 docs).
-4. **Packages/marketplace** — `pi install/remove/list/update` backend, npm-search catalog
-   (option B), reuse the existing marketplace panel layout for browse/search/sort/install;
-   extension settings handling (settings.json extension keys, package config files in the
-   guarded editor, resource filters, `get_commands`).
+4. **Packages/marketplace** — done: `server/src/packages.ts` runs the SDK
+   `DefaultPackageManager` in-process (install/remove/update/check-updates with progress
+   events, serialized writes, trust gate for project scope); gallery is live npm search
+   `keywords:pi-package` with defensive parsing, 15s timeout and best-effort weekly
+   downloads (bulk for unscoped, individual for scoped); ExtensionsPanel rewritten
+   (search/install/scope dialog, installed list with metadata + per-package update/remove,
+   guarded package config.json editor with JSON validation and .bak backup, extension-owned
+   settings keys surfaced via ConfigList); OMP marketplace CLI parsing removed. Verified:
+   typecheck, 147 tests, build, docs:check, live isolated-agent-dir install → list →
+   check-updates → config write/read → remove lifecycle and npm search with downloads.
 5. **Desktop** — installer/setup/release checks retargeted; package and verify per
    `DESKTOP.md` limits.
 6. **Docs** — README/DESIGN runtime references, CAPABILITIES re-audit against Pi, DESKTOP,

@@ -36,7 +36,8 @@ import { isProviderWebsiteHost, providerWebsiteHost } from "../../shared/provide
 import { runtimeInfo, runtimeUsage, rpcCatalog } from "./runtime.ts";
 import { includeConnectedPlanAccounts, listConnectedPlanAccounts, planUsage } from "./plan-usage.ts";
 import { classifyRequest } from "./classifier.ts";
-import { marketplaceCatalog, pluginAction, contextFiles, contextFile, projectActivity } from "./workspace-features.ts";
+import { contextFiles, contextFile, projectActivity } from "./workspace-features.ts";
+import { listPackages, packageAction, searchPackages, packageConfig } from "./packages.ts";
 import { createProject } from "./projects.ts";
 import {overviewWork} from "./overview.ts";
 import {workspacePath} from "../../shared/workspace.ts";
@@ -317,13 +318,25 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       const body = await readBody(req);
       const cwd = String(body.cwd || "");
       const project = body.scope === "project" ? projectForSession({ cwd }, (await readControl()).projects) : undefined;
-      if (body.scope === "project" && !project) throw new Error("Open a registered project to manage project plugins.");
-      json(res, 200, await pluginAction(body, project?.path || cwd || process.cwd()));
+      if (body.scope === "project" && !project) throw new Error("Open a registered project to manage project packages.");
+      json(res, 200, await packageAction(body, project?.path || cwd || process.cwd()));
       return true;
     }
-    if (p === "/api/plugins/marketplaces" && req.method === "GET") {
-      json(res, 200, await marketplaceCatalog(url.searchParams.get("catalog") || undefined));
+    if (p === "/api/packages/search" && req.method === "GET") {
+      json(res, 200, await searchPackages(url.searchParams.get("q") || "", Number(url.searchParams.get("from") || 0), Number(url.searchParams.get("size") || 30)));
       return true;
+    }
+    if (p === "/api/packages/config") {
+      const cwd = url.searchParams.get("cwd") || process.cwd();
+      const source = url.searchParams.get("source") || "";
+      const scope = url.searchParams.get("scope") === "project" ? "project" : "user";
+      if (req.method === "GET") { json(res, 200, await packageConfig(cwd, source, scope)); return true; }
+      if (req.method === "POST") {
+        const body = await readBody(req, 600_000);
+        json(res, 200, await packageConfig(cwd, source, scope, String(body.text ?? "")));
+        return true;
+      }
+      json(res, 405, { error: "Method not allowed" }); return true;
     }
     if (p === "/api/context") {
       json(res, 200, { files: await contextFiles(url.searchParams.get("cwd") || process.cwd()) });
@@ -766,22 +779,12 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     }
 
     if (p === "/api/plugins") {
-      const cwd = projectForSession({ cwd: url.searchParams.get("cwd") || "" }, (await readControl()).projects)?.path;
-      const plugins = await new Promise<any>((resolve,reject) => {
-        execFile(PI_BINARY, piArgs(["plugin", "list", "--json"]), { cwd, timeout: 40000, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
-          if(error){reject(new Error(String(stderr || error.message)));return;}
-          try {
-            resolve(JSON.parse(String(stdout ?? "{}")));
-          } catch {
-            reject(new Error("OMP returned an invalid extension list"));
-          }
-        });
-      });
+      const cwd = projectForSession({ cwd: url.searchParams.get("cwd") || "" }, (await readControl()).projects)?.path || url.searchParams.get("cwd") || process.cwd();
+      const packages = await listPackages(cwd);
       const settings = await readSettings();
       json(res, 200, {
-        plugins,
+        packages,
         extensions: settings.settings.find((s) => s.key === "extensions")?.value ?? [],
-        disabledExtensions: settings.settings.find((s) => s.key === "disabledExtensions")?.value ?? [],
       });
       return true;
     }
