@@ -11,9 +11,30 @@ const runtime=path.join(root,'src-tauri/resources/runtime');
 if(Number(process.versions.node.split('.')[0])<24)throw Error('Desktop packaging requires Node 24 or later (node:sqlite).');
 execFileSync(process.execPath,[path.join(root,'node_modules/vite/bin/vite.js'),'build','--config','web/vite.config.ts'],{cwd:root,stdio:'inherit'});
 await fs.mkdir(path.join(runtime,'server/src'),{recursive:true});
-await build({entryPoints:[path.join(root,'server/src/index.ts')],outfile:path.join(runtime,'server/src/index.mjs'),bundle:true,platform:'node',format:'esm',target:'node24',packages:'bundle',banner:{js:'import {createRequire} from "node:module"; const require = createRequire(import.meta.url);'}});
+await build({entryPoints:[path.join(root,'server/src/index.ts')],outfile:path.join(runtime,'server/src/index.mjs'),bundle:true,platform:'node',format:'esm',target:'node24',packages:'external'});
 await fs.cp(path.join(root,'server/data'),path.join(runtime,'server/data'),{recursive:true});
-await fs.copyFile(path.join(root,'server/src/persona-extension.mjs'),path.join(runtime,'server/src/persona-extension.mjs'));
+// Ship the real production node_modules. The Pi SDK resolves native/wasm assets
+// (quickjs-wasi, photon), loads .ts extensions through jiti and reads files via
+// import.meta.url, none of which survive being inlined into a single bundle.
+const serverPkg=JSON.parse(await fs.readFile(path.join(root,'server/package.json'),'utf8'));
+const destModules=path.join(runtime,'node_modules');
+await fs.rm(destModules,{recursive:true,force:true});
+await fs.mkdir(destModules,{recursive:true});
+const copied=new Set();
+async function copyDep(name){
+  if(copied.has(name))return;
+  const src=path.join(root,'node_modules',name);
+  if(!(await fs.stat(src).catch(()=>null))?.isDirectory())return; // optional dep not installed
+  copied.add(name);
+  await fs.cp(src,path.join(destModules,name),{recursive:true});
+  const pkg=JSON.parse(await fs.readFile(path.join(src,'package.json'),'utf8').catch(()=> '{}'));
+  const deps={...(pkg.dependencies||{}),...(pkg.optionalDependencies||{})};
+  for(const dep of Object.keys(deps)){
+    if(await fs.stat(path.join(src,'node_modules',dep)).catch(()=>null))continue; // nested copy already shipped
+    await copyDep(dep);
+  }
+}
+for(const name of Object.keys(serverPkg.dependencies||{}))await copyDep(name);
 const generatedWeb=path.resolve(runtime,'web/dist');
 if(path.dirname(path.dirname(generatedWeb))!==runtime)throw Error('Generated web resource path escaped its runtime directory.');
 await fs.rm(generatedWeb,{recursive:true,force:true});
@@ -35,6 +56,8 @@ if (process.platform === 'darwin') {
 await fs.mkdir(path.join(runtime,'licenses'),{recursive:true});
 await fs.copyFile(path.join(root,'node_modules/yaml/LICENSE'),path.join(runtime,'licenses/yaml.txt'));
 await fs.copyFile(path.join(root,'node_modules/smol-toml/LICENSE'),path.join(runtime,'licenses/smol-toml.txt'));
+const piPkg=JSON.parse(await fs.readFile(path.join(root,'node_modules/@earendil-works/pi-coding-agent/package.json'),'utf8'));
+await fs.writeFile(path.join(runtime,'licenses/pi-coding-agent.txt'),`@earendil-works/pi-coding-agent ${piPkg.version}\nLicense: ${piPkg.license} (declared in package.json; no LICENSE file shipped)\nSource: https://github.com/badlogic/pi-mono/tree/main/packages/coding-agent\nBundled in-process as the Pi runtime. Adapted RPC-mode code is credited in ASSET-CREDITS.md.\n`);
 const licenseFile=path.join(runtime,'licenses/node-'+process.versions.node+'.txt');
 try{await fs.access(licenseFile);}catch{
   const response=await fetch(`https://raw.githubusercontent.com/nodejs/node/v${process.versions.node}/LICENSE`,{signal:AbortSignal.timeout(30000)});
@@ -42,4 +65,4 @@ try{await fs.access(licenseFile);}catch{
   await fs.writeFile(licenseFile,await response.text());
 }
 await fs.writeFile(path.join(runtime,'runtime.json'),JSON.stringify({node:process.versions.node,platform:process.platform,arch:process.arch},null,2));
-console.log('Prepared desktop runtime, shared backend and web assets. OMP remains an installed prerequisite.');
+console.log('Prepared desktop runtime, shared backend and web assets. The Pi SDK is bundled in-process; the Pi CLI is optional.');

@@ -1,7 +1,7 @@
 export const INSTALL_STEPS = [
   { id: "checks", label: "System checks" },
   { id: "package", label: "Verify package" },
-  { id: "omp", label: "OMP runtime" },
+  { id: "pi", label: "Pi runtime" },
   { id: "dependencies", label: "Windows checks" },
   { id: "files", label: "Install files" },
   { id: "verify", label: "Final checks" },

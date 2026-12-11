@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { setTimeout as wait } from "node:timers/promises";
 import os from "node:os";
-import { installDesktopOmp } from "./desktop-setup.ts";
+import { verifyDesktopRuntime } from "./desktop-setup.ts";
 import { desktopBuildHash } from "./desktop-build.ts";
 import {
   nativeInstallStage,
@@ -218,13 +218,13 @@ async function install(closeRunningApp: boolean): Promise<InstallResult> {
         progress.totalBytes = totalBytes;
       },
     );
-    stage("omp", "Checking the installed OMP runtime…");
-    const runtime = await installDesktopOmp({
+    stage("pi", "Checking the bundled Pi runtime…");
+    const runtime = await verifyDesktopRuntime({
       checkUpdates: true,
       report: detail => { progress.detail = detail; },
     });
     if (!runtime.available || !runtime.version)
-      throw Error("The OMP runtime could not be verified. Retry installation.");
+      throw Error("The Pi runtime could not be verified. Retry installation.");
     if (!await prepareInstalledApp(false)) return "app-close-required";
     work = await fs.mkdtemp(path.join(os.tmpdir(), "omp-install-progress-"));
     const log = path.join(work, "stages.log");

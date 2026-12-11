@@ -28,13 +28,16 @@ copied with the web build. Resources, Rust targets and generated schemas are ign
 ## Runtime boundary
 
 The shell launches the bundled Node executable and ESM backend, rather than requiring a system Node
-installation. It preserves the backend resource layout for RPC metadata and the persona extension.
+installation. It preserves the backend resource layout for RPC metadata and ships the real production
+`node_modules` so the Pi SDK's native/wasm assets, jiti extension loader and `import.meta.url` file
+resolution work at runtime.
 Paths passed to the child process are simplified with `dunce` where safe: Tauri's Windows canonical
 `\\?\` resource prefix otherwise fails in the bundled Node entry resolver. Server-side real-path scope
 checks remain unchanged. Setup failures display a native error before exiting, including failures
 raised during the event loop's setup hook.
-OMP itself is **not bundled**. First-launch setup detects an existing installation or offers an explicit
-installation from the official build service. `OMP_BIN` still overrides discovery.
+The **Pi SDK is bundled in-process** (`@earendil-works/pi-coding-agent`); no separate runtime download
+is required. First-launch setup verifies the bundled SDK and probes the optional Pi CLI. `PI_BIN`
+overrides CLI discovery. The Pi CLI is used only for native maintenance operations (install/list/auth).
 Git/GitHub-dependent functions still require Git and an existing login, just as in the web version.
 No credentials or private chats are packaged.
 
@@ -55,7 +58,7 @@ The custom installer uses a separate private backend on 4320. Cookie names are s
 opening it cannot invalidate the app session. Only one desktop instance can own port 4319; a second launch fails rather than attaching to an
 unverified process. This initial version does not yet focus an existing window on a second launch.
 
-The shell owns backend stdin. Closing it requests graceful OMP/backend shutdown, with a bounded wait
+The shell owns backend stdin. Closing it requests graceful Pi/backend shutdown, with a bounded wait
 and owned-process-tree termination fallback on Windows. If the parent is terminated, EOF on the pipe
 also asks the backend to stop. It never stops the user's separate web development server.
 
@@ -113,22 +116,18 @@ not claim to roll back completed writes or force-kill the engine. Preflight chec
 payload and manifest before offering Install; an extracted host alone is not a distributable installer.
 
 First launch shows three steps using the shared Brand, Button, ThemeSelector and theme tokens:
-welcome, OMP connection/installation, and appearance with an optional handoff to Providers. The
+welcome, Pi runtime verification, and appearance with an optional handoff to Providers. The
 workspace does not start a bridge until setup finishes. No provider login, permission change or model
-request is performed automatically. Existing OMP configuration is reused. Setup can be reopened from
+request is performed automatically. Existing Pi configuration is reused. Setup can be reopened from
 Settings → Installation without unmounting the workspace or discarding editor drafts.
 
-Completion is versioned in the native app data directory, independently of browser storage. A missing
-runtime reopens setup even after completion. On macOS, setup checks Homebrew, the standalone
-installer and Bun paths even when launched from Finder, and uses the physical CPU architecture
-on Apple Silicon if the app is running under Rosetta. Linux setup checks system and per-user
-Linuxbrew paths, the standalone installer and Bun even when launched from the application menu.
-Setup polls for download progress and keeps failures visible beside its navigation. The optional
-OMP download follows the official stable
-build-service target/metadata format, streams into a uniquely named temporary executable, verifies the
-published SHA-256 and runs `--version` before moving it into the app-managed runtime directory.
-The app leaves the system and shell configuration intact. Existing working installations are
-reused. Failed downloads never replace the selected runtime. Linux packages target glibc hosts.
+Completion is versioned in the native app data directory, independently of browser storage. The
+bundled Pi SDK is always available in-process, so setup verifies it and probes the optional Pi CLI
+rather than downloading a runtime. On macOS and Linux, setup checks Homebrew, Linuxbrew, system and
+per-user paths for the optional CLI even when launched from Finder or the application menu, and uses
+the physical CPU architecture on Apple Silicon if the app is running under Rosetta. Setup keeps
+failures visible beside its navigation. The app leaves the system and shell configuration intact.
+Existing working installations are reused. Linux packages target glibc hosts.
 
 ## Native platform builds
 
@@ -243,7 +242,7 @@ because Tauri's Linux indicator backend does not deliver tray click events.
 
 ### Application updates
 
-Settings → Updates & changelog and About report the app version independently of the OMP version.
+Settings → Updates & changelog and About report the app version independently of the Pi version.
 Bundled release notes live in `shared/app-release.json`; update this alongside all three package,
 Cargo and Tauri version fields for each release. The GUI uses the authenticated local API for update
 status and commands. The native host alone uses Tauri's official updater; no updater IPC permissions
@@ -290,12 +289,10 @@ target machines remain release acceptance. No real upgrade is run merely to insp
 versions and duplicate targets, and refuses incomplete platform sets when combining a release.
 CI execution and a live signed N→N+1 upgrade are not established by local unit/build checks.
 
-The custom Windows installer reports explicit progress through preflight, package checksum, OMP
-runtime, native dependency checks, app/runtime copy, installed-file verification and setup handoff.
-The OMP step checks the stable release for the current platform and installs a missing or newer
-runtime into desktop app data. It checks the release checksum and executable version before replacing
-the managed copy. Newer runtimes and explicit `OMP_BIN` overrides are kept. An update can make the
-app use its managed copy while the existing standalone binary remains available.
+The custom Windows installer reports explicit progress through preflight, package checksum, Pi
+runtime verification, native dependency checks, app/runtime copy, installed-file verification and setup handoff.
+The Pi step verifies the bundled in-process SDK and probes the optional Pi CLI; it does not download
+or replace a runtime. An explicit `PI_BIN` override is kept for CLI discovery.
 The NSIS pre/post
 install hooks append boundaries to a temporary stage log supplied only to the owned installation
 process. The GUI polls its local status; no clock-driven percentage is used. The overall bar measures
@@ -324,10 +321,9 @@ tray data and live-bridge identity have regression coverage. Native tray-menu cl
 interaction still require interactive acceptance on the intended OS.
 
 The desktop and browser hosts share the protocol-v2 decoder, startup dialog replay and paged transcript
-loader. The primary GUI bridge uses `rpc-ui`; native OMP disables interactive PTYs in this mode.
-Interactive shells, terminal-only extension renderers and credential-bearing CLI workflows therefore
-retain an explicit native-terminal handoff through Settings → Native operations. The GUI never silently
-starts a native operation when a management page loads.
+loader. The primary GUI bridge runs the Pi SDK in-process. Interactive shells and credential-bearing
+CLI workflows retain an explicit native-terminal handoff through Settings → Native operations, which
+uses the optional Pi CLI. The GUI never silently starts a native operation when a management page loads.
 
 Native jobs track process exit and cancellation. Their summaries omit log bodies; open job views request
 incremental output, with a bounded retained tail. Native/API endpoints require a matching loopback origin

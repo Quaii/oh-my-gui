@@ -5,7 +5,7 @@ Branch `tauri-pi` retargets this frontend from Oh My Pi (OMP) to Pi
 changes runtime, and controls adjust to what Pi actually supports. `tauri` remains the OMP
 branch; `web-baseline` refs stay untouched.
 
-Status: **SDK bridge landed; Phases 2 (config/data), 3 (control surface) and 4 (packages/marketplace) landed.** Decisions resolved.
+Status: **SDK bridge landed; Phases 2 (config/data), 3 (control surface), 4 (packages/marketplace) and 5 (desktop) landed.** Phase 6 (docs + rendered visual pass) remains. Decisions resolved.
 Everything below was verified against the locally installed runtimes and live sources on
 2026-12-11, not assumed.
 
@@ -167,13 +167,21 @@ metadata, and GitHub stars into one cached `packages.json`. Owner chose B now, C
 
 ## Desktop impact
 
-- `desktop-installer.ts` / `desktop-setup.ts` install and detect the OMP runtime; retarget to
-  Pi (npm global install or bundled binary), including the Windows installer runtime step.
-- Managed runtime path `OMP_DESKTOP_DATA/runtime/omp.exe` → Pi equivalent; `OMP_BIN` →
-  `PI_BIN` (keep an alias during transition).
+- `desktop-setup.ts` no longer downloads a runtime binary: the Pi SDK is bundled in-process and
+  always available. Setup verifies the SDK and probes the optional Pi CLI (`PI_BIN` override,
+  Homebrew/Linuxbrew/system/per-user paths). The old `build.stencil.so` fetch, `ompTarget`,
+  `validateOmpBuild`, `needsStableOmp` and `installDesktopOmp` are removed.
+- `desktop-installer.ts` runtime step is `"pi"` (verify bundled SDK + optional CLI); legacy `omp`
+  install-folder detection is kept only for migrating old copies. Internal `OMP_DESKTOP_*` env
+  names and the tray id are app plumbing shared with the Rust shell and stay to avoid breaking the
+  native contract.
+- `scripts/prepare-desktop.mjs` externalizes npm packages (`packages:'external'`, no createRequire
+  banner) and ships the real production `node_modules` closure so the SDK's quickjs-wasi/photon
+  assets, jiti extension loader and `import.meta.url` resolution work. Single-file bundling broke
+  the SDK (duplicate `createRequire`, unresolved wasm); shipping node_modules fixes it.
 - Tray, notifications, updates, custom chrome are runtime-agnostic and stay.
-- Release checks (`desktop-release-check.mjs`, installer progress tests) reference OMP
-  versions/paths and need updating.
+- Release checks (`desktop-release-check.mjs`) carry no OMP runtime references; installer progress
+  stages are `checks → package → pi → dependencies → files → verify → complete`.
 
 ## Phased plan
 
@@ -227,8 +235,17 @@ against the installed Pi with disposable test sessions (adapt `scripts/check-cha
    settings keys surfaced via ConfigList); OMP marketplace CLI parsing removed. Verified:
    typecheck, 147 tests, build, docs:check, live isolated-agent-dir install → list →
    check-updates → config write/read → remove lifecycle and npm search with downloads.
-5. **Desktop** — installer/setup/release checks retargeted; package and verify per
-   `DESKTOP.md` limits.
+5. **Desktop** — landed. `desktop-setup.ts` rewritten (bundled SDK always available; optional Pi
+   CLI probe; no binary download). `desktop-installer.ts` runtime step `"pi"` via
+   `verifyDesktopRuntime`; `shared/install-progress.ts` step `pi`. `prepare-desktop.mjs`
+   externalizes packages and ships the production `node_modules` closure (155 MB) plus an SDK
+   license notice; removed the deleted persona-extension copy. `DesktopSetup.tsx` step 1 shows
+   the bundled SDK version + optional CLI status and drops the download/install flow. DESKTOP.md
+   runtime-boundary/setup/installer sections retargeted. desktop-setup tests rewritten for the
+   verification flow. Verified: typecheck, 144 tests, build, docs:check, and
+   `desktop:prepare` + `desktop:check` (prepared bundle boots the Pi SDK: readiness, private
+   session, health, UI assets, clean shutdown). A full live model session inside the native
+   WebView and native installer/upgrade acceptance remain unverified per DESKTOP.md limits.
 6. **Docs** — README/DESIGN runtime references, CAPABILITIES re-audit against Pi, DESKTOP,
    site copy. Deliberate design-affecting decisions get `DESIGN.md` updates in the same
    change.

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ArrowLeft, ArrowRight, Check, Download, RefreshCw } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, RefreshCw } from 'lucide-react';
 import { Button } from './ui/button';
 import { ThemeSelector } from './ui/theme-selector';
 import { DesktopSetupFrame } from './DesktopSetupFrame';
@@ -8,8 +8,7 @@ import { get, post } from '../lib/api';
 import { navigate } from '../lib/route';
 import { revealDesktop } from '../lib/desktop';
 
-type SetupStatus = { completed: boolean; available: boolean; version: string | null; executable: string; installSupported: boolean };
-type InstallStatus = { running: boolean; detail?: string; error?: string; status?: SetupStatus };
+type SetupStatus = { completed: boolean; available: boolean; version: string | null; sdkVersion?: string; runtimeKind?: string; executable: string; cli?: { available: boolean; version: string | null }; installSupported: boolean };
 
 export function DesktopSetup({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<SetupStatus | null>(null);
@@ -17,8 +16,6 @@ export function DesktopSetup({ children }: { children: ReactNode }) {
   const [activated, setActivated] = useState(false);
   const [step, setStep] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [installing, setInstalling] = useState(false);
-  const [installDetail, setInstallDetail] = useState('');
   const [error, setError] = useState('');
   const [theme, setTheme] = useState(getTheme);
 
@@ -41,42 +38,6 @@ export function DesktopSetup({ children }: { children: ReactNode }) {
     const timer = setTimeout(() => { cancelReveal = revealDesktop('setup'); }, 1200);
     return () => { clearTimeout(timer); cancelReveal?.(); };
   }, [setupLoaded, ready]);
-
-  async function install() {
-    setBusy(true); setError(''); setInstallDetail('Starting the Pi installer…');
-    try {
-      const progress = await post<InstallStatus>('/api/desktop/setup/install', {});
-      setInstallDetail(progress.detail ?? '');
-      setInstalling(true);
-    } catch (error: any) { setError(error.message); setBusy(false); }
-  }
-
-  useEffect(() => {
-    if (!installing) return;
-    let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-    async function poll() {
-      try {
-        const progress = await get<InstallStatus>('/api/desktop/setup/install');
-        if (!active) return;
-        if (progress.running) {
-          setInstallDetail(progress.detail ?? '');
-          timer = setTimeout(poll, 800);
-          return;
-        }
-        if (progress.status) setStatus(progress.status);
-        setError(progress.error ?? (progress.status ? '' : 'Installation ended without a result. Try again.'));
-      } catch (error: any) {
-        if (!active) return;
-        setError(`Could not read installation progress. Check again or retry. ${error.message}`);
-      }
-      setInstalling(false);
-      setBusy(false);
-      setInstallDetail('');
-    }
-    void poll();
-    return () => { active = false; clearTimeout(timer); };
-  }, [installing]);
 
   async function closeSetup() {
     if (busy) return;
@@ -114,14 +75,13 @@ export function DesktopSetup({ children }: { children: ReactNode }) {
       </section>}
       {step === 1 && <section>
         <h1 id="setup-title">Connect your agent.</h1>
-        <p>Pi runs locally and powers your conversations and tools.</p>
+        <p>The Pi SDK is bundled with Oh My GUI and runs in-process. No separate runtime download is needed.</p>
         <div className="desktop-setup-inset">
-          <div className="flex items-center gap-3">{status?.available ? <Check className="size-5 shrink-0 text-primary" /> : <Download className="size-5 shrink-0 text-muted-foreground" />}<h2>{status?.available ? 'Pi is ready' : 'Install or connect Pi'}</h2></div>
-          {status?.available ? <><p>{status.version}</p><code className="block break-all text-xs text-muted-foreground">{status.executable}</code></> : <p>Download and verify the official Pi runtime for this device.</p>}
+          <div className="flex items-center gap-3">{status?.available ? <Check className="size-5 shrink-0 text-primary" /> : <RefreshCw className="size-5 shrink-0 text-muted-foreground" />}<h2>{status?.available ? 'Pi is ready' : 'Pi runtime unavailable'}</h2></div>
+          {status?.available ? <><p>Pi SDK {status.sdkVersion ?? status.version} (in-process)</p><p className="text-xs text-muted-foreground">{status.cli?.available ? `Pi CLI ${status.cli.version} · ${status.executable}` : 'Pi CLI not found (optional; used for native maintenance operations).'}</p></> : <p>The bundled Pi SDK could not be loaded. Reinstall Oh My GUI, then check again.</p>}
           <div className="desktop-setup-runtime-actions flex flex-wrap gap-2">
-            {!status?.available && <Button onClick={install} disabled={busy || !status?.installSupported}><Download className="size-4" />{busy ? 'Working…' : 'Install Pi'}</Button>}
             <Button variant="outline" onClick={() => void refresh()} disabled={busy}><RefreshCw className="size-4" />Check again</Button>
-            <Button variant="ghost" asChild><a href="https://github.com/can1357/oh-my-pi#install" target="_blank" rel="noreferrer">Installation guide</a></Button>
+            <Button variant="ghost" asChild><a href="https://github.com/badlogic/pi-mono" target="_blank" rel="noreferrer">About Pi</a></Button>
           </div>
         </div>
       </section>}
@@ -133,7 +93,6 @@ export function DesktopSetup({ children }: { children: ReactNode }) {
       </section>}
       {!status && <Button variant="outline" className="mt-5" onClick={() => void refresh()} disabled={busy}>{busy ? 'Checking setup…' : 'Retry connection'}</Button>}
       </div>
-      {installDetail && <p role="status" className="desktop-setup-feedback">{installDetail}</p>}
       {error && <p role="alert" className="desktop-setup-feedback text-destructive">{error}</p>}
       <footer className="desktop-setup-navigation">
         <Button variant="ghost" onClick={() => setStep(value => value - 1)} disabled={busy || step === 0}><ArrowLeft className="size-4" />Back</Button>

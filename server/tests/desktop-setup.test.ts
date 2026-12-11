@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ompTarget, validateOmpBuild, desktopSetupStatus, completeDesktopSetup, desktopSetupInstallStatus, startDesktopSetupInstall, installDesktopOmp, needsStableOmp, setupRuntimeCandidates } from '../src/desktop-setup.ts';
+import { desktopSetupStatus, completeDesktopSetup, desktopSetupInstallStatus, startDesktopSetupInstall, verifyDesktopRuntime, setupRuntimeCandidates } from '../src/desktop-setup.ts';
 import { setTimeout as delay } from 'node:timers/promises';
 import { desktopInstallDirectory, findDesktopInstallation, installerManifest, desktopApplicationEnvironment, installerMode, prepareInstalledApp } from '../src/desktop-installer.ts';
 import { desktopBuildHash } from '../src/desktop-build.ts';
@@ -9,19 +9,20 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-test('Linux setup can rediscover runtimes installed outside the launcher PATH', () => {
+test('Linux setup can rediscover the Pi CLI installed outside the launcher PATH', () => {
   const home = '/home/test';
-  const managed = '/app-data/runtime/omp';
+  const managed = '/app-data/runtime/pi';
   assert.deepEqual(setupRuntimeCandidates('linux', home, managed), [
     managed,
-    '/home/linuxbrew/.linuxbrew/bin/omp',
-    '/home/test/.linuxbrew/bin/omp',
-    '/usr/local/bin/omp',
-    '/home/test/.local/bin/omp',
-    '/home/test/.bun/bin/omp',
-    'omp',
+    '/home/linuxbrew/.linuxbrew/bin/pi',
+    '/home/test/.linuxbrew/bin/pi',
+    '/usr/local/bin/pi',
+    '/home/test/.local/bin/pi',
+    '/home/test/.bun/bin/pi',
+    'pi',
   ]);
-  assert.deepEqual(setupRuntimeCandidates('linux', home, managed, '/custom/omp'), ['/custom/omp']);
+  assert.deepEqual(setupRuntimeCandidates('linux', home, managed, '/custom/pi'), ['/custom/pi']);
+  assert.deepEqual(setupRuntimeCandidates('win32', home, managed), [managed]);
 });
 
 test('installer-to-app handoff removes installer mode and stale native session state',()=>{
@@ -31,18 +32,8 @@ test('installer-to-app handoff removes installer mode and stale native session s
   assert.equal(source.OMP_INSTALLER_PAYLOAD,'old-installer.exe');
 });
 
-test('desktop OMP installation selects the host binary and rejects unsupported targets', () => {
-  assert.equal(ompTarget('win32', 'x64'), 'windows-x86_64');
-  assert.equal(ompTarget('darwin', 'arm64'), 'macos-arm64');
-  assert.equal(ompTarget('darwin', 'x64'), 'macos-x86_64');
-  assert.equal(ompTarget('linux', 'x64'), 'linux-x86_64');
-  assert.equal(ompTarget('linux', 'arm64'), 'linux-arm64');
-  assert.throws(() => ompTarget('linux', 'ia32'));
-  assert.throws(() => ompTarget('freebsd', 'x64'));
-});
-
-test('setup keeps an installation error available to polling clients and can retry', async () => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'omp-setup-progress-'));
+test('the bundled SDK is always available; verification only probes the optional CLI', async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'pi-setup-verify-'));
   const savedData = process.env.OMP_DESKTOP_DATA;
   const savedOverride = process.env.PI_BIN;
   const savedBinary = PI_BINARY;
@@ -52,79 +43,33 @@ test('setup keeps an installation error available to polling clients and can ret
       if (!state.running) return state;
       await delay(20);
     }
-    throw new Error('Installation state never settled');
+    throw new Error('Verification state never settled');
   }
   try {
     process.env.OMP_DESKTOP_DATA = directory;
-    process.env.PI_BIN = path.join(directory, 'missing-runtime');
+    process.env.PI_BIN = path.join(directory, 'missing-cli');
     selectPiBinary(process.env.PI_BIN);
     const start = startDesktopSetupInstall();
     assert.equal(start.running, true);
     assert.equal(startDesktopSetupInstall(), start);
-    assert.match((await waitForResult()).error ?? '', /PI_BIN cannot start/);
-    assert.deepEqual(await fs.readdir(directory), []);
+    const settled = await waitForResult();
+    assert.equal(settled.error, undefined);
+    assert.equal(settled.status?.available, true);
+    assert.equal(settled.status?.runtimeKind, 'pi-sdk-in-process');
+    assert.equal(settled.status?.cli.available, false);
+    assert.equal(settled.status?.installSupported, false);
 
-    process.env.PI_BIN = process.execPath;
+    process.env.PI_BIN = process.execPath; // node --version is a harmless CLI probe fixture
+    selectPiBinary(process.env.PI_BIN);
     assert.equal(startDesktopSetupInstall().running, true);
-    assert.equal((await waitForResult()).status?.available, true);
+    assert.equal((await waitForResult()).status?.cli.available, true);
+    assert.equal((await verifyDesktopRuntime()).available, true);
   } finally {
     if (savedData === undefined) delete process.env.OMP_DESKTOP_DATA;
     else process.env.OMP_DESKTOP_DATA = savedData;
     if (savedOverride === undefined) delete process.env.PI_BIN;
     else process.env.PI_BIN = savedOverride;
     selectPiBinary(savedBinary);
-    await fs.rm(directory, { recursive: true, force: true });
-  }
-});
-
-test('OMP build metadata requires a release version, checksum and credential-free HTTPS download', () => {
-  const good = { build: { version: '1.2.3' }, file: { sha256: 'a'.repeat(64) }, download: 'https://example.com/omp' };
-  assert.equal(validateOmpBuild(good).sha256, good.file.sha256);
-  for (const patch of [{ build: { version: '../escape' } }, { file: { sha256: 'bad' } }, { download: 'http://example.com/omp' }, { download: 'https://user:secret@example.com/omp' }]) {
-    assert.throws(() => validateOmpBuild({ ...good, ...patch }));
-  }
-});
-
-test('installer upgrades to stable by numeric version without downgrading a newer runtime', () => {
-  assert.equal(needsStableOmp('omp 9.9.9', '10.0.0'), true);
-  assert.equal(needsStableOmp('omp 10.0.0-preview.1', '10.0.0'), true);
-  assert.equal(needsStableOmp('omp 10.0.0+build.2', '10.0.0'), false);
-  assert.equal(needsStableOmp('omp 10.1.0', '10.0.0'), false);
-});
-
-test('installer checks a working runtime against stable and leaves it available after a bad download', async t => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'omp-runtime-update-'));
-  const previousDirectory = process.env.OMP_DESKTOP_DATA;
-  const previousOverride = process.env.PI_BIN;
-  const previousBinary = PI_BINARY;
-  const metadata = {
-    build: { version: process.versions.node },
-    file: { sha256: 'a'.repeat(64) },
-    download: 'https://example.com/omp',
-  };
-  const fetchMock = t.mock.method(globalThis, 'fetch', async (url: string) => {
-    if (url === metadata.download) return new Response('corrupted executable');
-    assert.match(url, /\/latest\/[^?]+\?channel=stable$/);
-    return Response.json(metadata);
-  });
-  process.env.OMP_DESKTOP_DATA = directory;
-  delete process.env.PI_BIN;
-  selectPiBinary(process.execPath);
-  try {
-    assert.equal((await installDesktopOmp({ checkUpdates: true })).available, true);
-    assert.equal(fetchMock.mock.callCount(), 1);
-    metadata.build.version = `${Number(process.versions.node.split('.')[0]) + 1}.0.0`;
-    await assert.rejects(installDesktopOmp({ checkUpdates: true }), /checksum verification failed/);
-    assert.equal(fetchMock.mock.callCount(), 3);
-    assert.equal(PI_BINARY, process.execPath);
-    assert.equal((await desktopSetupStatus()).available, true);
-    assert.deepEqual(await fs.readdir(path.join(directory, 'runtime')), []);
-  } finally {
-    selectPiBinary(previousBinary);
-    if (previousOverride === undefined) delete process.env.PI_BIN;
-    else process.env.PI_BIN = previousOverride;
-    if (previousDirectory === undefined) delete process.env.OMP_DESKTOP_DATA;
-    else process.env.OMP_DESKTOP_DATA = previousDirectory;
     await fs.rm(directory, { recursive: true, force: true });
   }
 });
@@ -223,25 +168,21 @@ test('installer preflight rejects missing or damaged payloads before offering in
   } finally { await fs.rm(directory, { recursive: true, force: true }); }
 });
 
-test('setup completion persists in native app data and cannot complete with an unavailable runtime', async () => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'omp-setup-test-'));
+test('setup completion persists in native app data once the bundled SDK is verified', async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'pi-setup-test-'));
   const previousDirectory = process.env.OMP_DESKTOP_DATA;
   const previousBinary = PI_BINARY;
   process.env.OMP_DESKTOP_DATA = directory;
   try {
-    // Node is a harmless executable fixture for the --version probe, not an OMP bridge.
     selectPiBinary(process.execPath);
     assert.equal((await desktopSetupStatus()).completed, false);
+    assert.equal((await desktopSetupStatus()).available, true);
     await completeDesktopSetup();
     assert.equal((await desktopSetupStatus()).completed, true);
     const saved = await fs.readFile(path.join(directory, 'setup.json'), 'utf8');
-    selectPiBinary(path.join(directory, 'missing-runtime'));
-    assert.equal((await desktopSetupStatus()).available, false);
-    const invalid = path.join(directory, 'damaged-runtime.exe');
-    await fs.writeFile(invalid, 'This is an inert test fixture.');
-    selectPiBinary(invalid);
-    assert.equal((await desktopSetupStatus()).available, false);
-    await assert.rejects(completeDesktopSetup(), /Connect or install OMP/);
+    assert.equal(JSON.parse(saved).version, 1);
+    // Completion is idempotent and keeps the persisted record.
+    await completeDesktopSetup();
     assert.equal(await fs.readFile(path.join(directory, 'setup.json'), 'utf8'), saved);
   } finally {
     selectPiBinary(previousBinary);

@@ -3,51 +3,17 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import os from 'node:os';
 import { promisify } from 'node:util';
-import { createHash, randomUUID } from 'node:crypto';
-import { PI_BINARY, selectPiBinary } from './pi.ts';
-
-const versionPattern = /\bv?(\d+\.\d+\.\d+(?:-[\w.-]+)?)(?:\+[\w.-]+)?\b/;
-
-export function needsStableOmp(installed: string, stable: string) {
-  const current = installed.match(versionPattern)?.[1];
-  if (!current) throw new Error('Could not determine the installed OMP version.');
-  const [currentCore, currentPre] = current.split('-', 2);
-  const [stableCore, stablePre] = stable.split('-', 2);
-  const currentParts = currentCore.split('.').map(Number);
-  const stableParts = stableCore.split('.').map(Number);
-  for (let i = 0; i < 3; i++) {
-    if (currentParts[i] !== stableParts[i]) return currentParts[i] < stableParts[i];
-  }
-  return !!currentPre && !stablePre;
-}
-
-export function ompTarget(platform: string, arch: string): string {
-  const os = ({ win32: 'windows', darwin: 'macos', linux: 'linux' } as Record<string, string>)[platform];
-  const cpu = ({ x64: 'x86_64', arm64: 'arm64' } as Record<string, string>)[arch];
-  if (!os || !cpu) throw new Error('Automatic OMP installation is unavailable on this platform.');
-  return `${os}-${cpu}`;
-}
-
-export function validateOmpBuild(value: any) {
-  if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(value?.build?.version ?? '') ||
-      !/^[a-f0-9]{64}$/i.test(value?.file?.sha256 ?? '')) throw new Error('Invalid OMP build metadata.');
-  const url = new URL(value.download);
-  if (url.protocol !== 'https:' || url.username || url.password) throw new Error('Invalid OMP download URL.');
-  return { version: value.build.version as string, sha256: value.file.sha256.toLowerCase() as string, url: url.href };
-}
+import { randomUUID } from 'node:crypto';
+import { VERSION as PI_SDK_VERSION } from '@earendil-works/pi-coding-agent';
+import { PI_BINARY, selectPiBinary, piDisplay } from './pi.ts';
 
 const run = promisify(execFile);
 
-async function runtimeTarget() {
-  let arch = process.arch;
-  if (process.platform === 'darwin' && arch === 'x64') {
-    const { stdout } = await run('/usr/sbin/sysctl', ['-in', 'hw.optional.arm64'], { timeout: 2000 })
-      .catch(() => ({ stdout: '' }));
-    if (stdout.trim() === '1') arch = 'arm64';
-  }
-  return ompTarget(process.platform, arch);
-}
-
+/**
+ * The Pi runtime is the SDK bundled with the backend (in-process); there is no
+ * separate binary to download. Setup verifies the bundled SDK and locates the
+ * optional Pi CLI used for native maintenance operations.
+ */
 export async function probeExecutable(executable: string): Promise<string | null> {
   try {
     const { stdout } = await run(executable, ['--version'], { timeout: 10000, maxBuffer: 65536, windowsHide: true });
@@ -57,19 +23,20 @@ export async function probeExecutable(executable: string): Promise<string | null
   }
 }
 
+/** Candidate locations for the optional Pi CLI (the SDK itself is bundled). */
 export function setupRuntimeCandidates(platform: NodeJS.Platform, home: string, selected: string, override?: string) {
   if (override) return [override];
   if (platform !== 'darwin' && platform !== 'linux') return [selected];
-  const brew = platform === 'darwin' ? ['/opt/homebrew/bin/omp'] : [
-    '/home/linuxbrew/.linuxbrew/bin/omp', path.posix.join(home, '.linuxbrew/bin/omp'),
+  const brew = platform === 'darwin' ? ['/opt/homebrew/bin/pi'] : [
+    '/home/linuxbrew/.linuxbrew/bin/pi', path.posix.join(home, '.linuxbrew/bin/pi'),
   ];
   return [...new Set([
-    selected, ...brew, '/usr/local/bin/omp',
-    path.posix.join(home, '.local/bin/omp'), path.posix.join(home, '.bun/bin/omp'), 'omp',
+    selected, ...brew, '/usr/local/bin/pi',
+    path.posix.join(home, '.local/bin/pi'), path.posix.join(home, '.bun/bin/pi'), 'pi',
   ])];
 }
 
-async function findRuntime() {
+async function findCli() {
   const candidates = setupRuntimeCandidates(process.platform, os.homedir(), PI_BINARY, process.env.PI_BIN);
   for (const executable of candidates) {
     const version = await probeExecutable(executable);
@@ -91,13 +58,23 @@ export async function desktopSetupStatus() {
   let completed = false;
   try { completed = JSON.parse(await fs.readFile(path.join(dataDirectory(), 'setup.json'), 'utf8')).version === 1; }
   catch (error: any) { if (error.code !== 'ENOENT') throw error; }
-  const version = await findRuntime();
-  return { completed, available: !!version, version, executable: PI_BINARY, platform: process.platform,
-    installSupported: ['x64', 'arm64'].includes(process.arch) && ['win32', 'darwin', 'linux'].includes(process.platform) };
+  const cliVersion = await findCli();
+  return {
+    completed,
+    available: !!PI_SDK_VERSION,
+    version: PI_SDK_VERSION,
+    sdkVersion: PI_SDK_VERSION,
+    runtimeKind: 'pi-sdk-in-process',
+    executable: piDisplay(),
+    cli: { available: !!cliVersion, version: cliVersion },
+    platform: process.platform,
+    // Nothing to download: the SDK ships with the app. The CLI is optional.
+    installSupported: false,
+  };
 }
 
 export async function completeDesktopSetup() {
-  if (!await findRuntime()) throw new Error('Connect or install OMP before continuing.');
+  if (!PI_SDK_VERSION) throw new Error('The bundled Pi SDK could not be loaded. Reinstall Oh My GUI.');
   const directory = dataDirectory();
   await fs.mkdir(directory, { recursive: true });
   const temporary = path.join(directory, `setup-${randomUUID()}.tmp`);
@@ -107,12 +84,20 @@ export async function completeDesktopSetup() {
   } finally { await fs.rm(temporary, { force: true }); }
 }
 
-type OmpInstallOptions = { checkUpdates?: boolean; report?: (detail: string) => void };
+type VerifyOptions = { checkUpdates?: boolean; report?: (detail: string) => void };
 
-let installation: Promise<Awaited<ReturnType<typeof desktopSetupStatus>>> | undefined;
-export function installDesktopOmp(options: OmpInstallOptions = {}) {
-  // Repeated clicks share one installation; a failure can be retried.
-  return installation ??= install(options).finally(() => { installation = undefined; });
+let verification: Promise<Awaited<ReturnType<typeof desktopSetupStatus>>> | undefined;
+/** Verify the bundled Pi SDK and locate the optional CLI. No network download. */
+export function verifyDesktopRuntime(options: VerifyOptions = {}) {
+  return verification ??= verify(options).finally(() => { verification = undefined; });
+}
+
+async function verify({ report }: VerifyOptions) {
+  report?.('Verifying the bundled Pi SDK…');
+  if (!PI_SDK_VERSION) throw new Error('The bundled Pi SDK could not be loaded. Reinstall Oh My GUI.');
+  report?.(`Pi SDK ${PI_SDK_VERSION} ready. Checking for the Pi CLI…`);
+  await findCli();
+  return desktopSetupStatus();
 }
 
 type SetupInstallState = {
@@ -128,80 +113,13 @@ export function desktopSetupInstallStatus() { return setupInstallState; }
 export function startDesktopSetupInstall() {
   if (setupInstallState.running) return setupInstallState;
   setupInstallState = { running: true, detail: 'Checking your runtime…' };
-  void installDesktopOmp({ report: detail => { setupInstallState = { running: true, detail }; } })
+  void verifyDesktopRuntime({ report: detail => { setupInstallState = { running: true, detail }; } })
     .then(
       status => { setupInstallState = { running: false, status }; },
       (error: Error) => {
-        const detail = setupInstallState.detail ?? 'Installing OMP…';
-        const message = error.name === 'TimeoutError' ? 'The request timed out. Try again or install OMP manually.' : error.message;
-        setupInstallState = { running: false, error: `${detail.replace(/…$/, '')}: ${message}` };
+        const detail = setupInstallState.detail ?? 'Verifying the Pi runtime…';
+        setupInstallState = { running: false, error: `${detail.replace(/…$/, '')}: ${error.message}` };
       },
     );
   return setupInstallState;
-}
-
-async function install({ checkUpdates = false, report }: OmpInstallOptions) {
-  const current = await findRuntime();
-  const directory = path.join(dataDirectory(), 'runtime');
-  const destination = path.join(directory, process.platform === 'win32' ? 'omp.exe' : 'omp');
-  if (current && !checkUpdates) return desktopSetupStatus();
-  if (process.env.PI_BIN && path.resolve(PI_BINARY) !== destination) {
-    if (!current) throw new Error('The configured PI_BIN cannot start. Correct it before installing another runtime.');
-    report?.(`Using the runtime selected by PI_BIN (${current}).`);
-    return desktopSetupStatus();
-  }
-  report?.('Checking the latest stable OMP release…');
-  const target = await runtimeTarget();
-  const response = await fetch(`https://build.stencil.so/api/products/omp/latest/${target}?channel=stable`,
-    { signal: AbortSignal.timeout(60000) });
-  if (!response.ok) throw new Error(`OMP build lookup failed (${response.status}).`);
-  const build = validateOmpBuild(await response.json());
-  if (current && !needsStableOmp(current, build.version)) {
-    report?.(`Using installed OMP ${current.match(versionPattern)?.[1]}.`);
-    return desktopSetupStatus();
-  }
-  report?.(`${current ? 'Updating to' : 'Downloading'} OMP ${build.version}…`);
-  const download = await fetch(build.url, { signal: AbortSignal.timeout(300000) });
-  if (!download.ok || !download.body) throw new Error(`OMP download failed (${download.status}).`);
-  await fs.mkdir(directory, { recursive: true });
-  const temporary = path.join(directory, `.omp-${randomUUID()}${process.platform === 'win32' ? '.exe' : ''}`);
-  const file = await fs.open(temporary, 'wx', 0o700);
-  const hash = createHash('sha256');
-  const reader = download.body.getReader();
-  try {
-    let size = 0;
-    let lastReportedMiB = -1;
-    const total = Number(download.headers.get('content-length'));
-    while (true) {
-      const { done, value: chunk } = await reader.read();
-      if (done) break;
-      size += chunk.length;
-      if (size > 512 * 1024 * 1024) throw new Error('OMP download exceeds the supported size.');
-      hash.update(chunk);
-      await file.writeFile(chunk);
-      const mebibytes = Math.floor(size / 1048576);
-      if (mebibytes !== lastReportedMiB) {
-        lastReportedMiB = mebibytes;
-        report?.(`Downloading OMP ${build.version} · ${mebibytes} MiB${total > 0 ? ` of ${Math.ceil(total / 1048576)} MiB` : ''}…`);
-      }
-    }
-    await file.close();
-    report?.(`Verifying OMP ${build.version}…`);
-    if (hash.digest('hex') !== build.sha256) throw new Error('OMP checksum verification failed. Nothing was installed.');
-    let downloaded: string;
-    try {
-      ({ stdout: downloaded } = await run(temporary, ['--version'], { timeout: 30000, maxBuffer: 65536, windowsHide: true }));
-    } catch (error: any) {
-      throw new Error(`The verified OMP binary for ${target} could not start (${error.signal || error.code || 'unknown error'}). Use the installation guide for a manual install.`);
-    }
-    if (downloaded.match(versionPattern)?.[1] !== build.version)
-      throw new Error(`The downloaded runtime for ${target} did not report the expected OMP version.`);
-    await fs.rename(temporary, destination);
-    selectPiBinary(destination);
-    return desktopSetupStatus();
-  } finally {
-    await reader.cancel().catch(() => {});
-    await file.close().catch(() => {});
-    await fs.rm(temporary, { force: true });
-  }
 }
