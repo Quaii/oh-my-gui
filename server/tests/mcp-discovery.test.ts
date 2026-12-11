@@ -16,7 +16,7 @@ const { discoverMcp, importMcp } = await import("../src/mcp-discovery.ts");
 const { writeMcp } = await import("../src/mcp.ts");
 const locations = { home, codexHome, claudeHome, project };
 const userMcp = path.join(agent, "mcp.json");
-const projectMcp = path.join(project, ".omp", "mcp.json");
+const projectMcp = path.join(project, ".pi", "mcp.json");
 
 after(async () => {
   if (originalAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
@@ -53,6 +53,7 @@ test("finds the supported app and scope formats without exposing connection conf
   } } });
   await write(path.join(project, ".zcode", "config.json"), { mcp: { servers: { projectZcode: { command: "fixture-command" } } } });
   await write(path.join(project, ".mcp.json"), { mcpServers: { alreadyNative: { command: "fixture-command" } } });
+  await write(projectMcp, { mcpServers: { alreadyNative: { command: "fixture-command" } } });
   await write(userMcp, { enabledServers: ["zcode"], disabledServers: ["ignored"], mcpServers: { existing: { command: "old" } } });
 
   const preview = await discoverMcp(locations);

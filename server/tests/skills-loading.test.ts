@@ -84,8 +84,8 @@ test("removing a standalone skill preserves its whole folder outside discovery",
   assert.equal(await readFile(path.join(moved, "SKILL.md"), "utf8"), "# Skill");
 });
 
-test("skill installs accept only native registry package syntax before launching OMP", () => {
+test("skill installs accept only npm package syntax before launching pi", () => {
   for (const input of ["--registry=https://example.com", "C:/skills/example", "@scope/../other", "@scope/example@x@another", "@scope/example@--yes"]) {
-    assert.throws(() => installSkill(input, false), /Enter a Skillshare package/);
+    assert.throws(() => installSkill(input, false), /Enter an npm package/);
   }
 });

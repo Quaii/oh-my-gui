@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import os from "node:os";
 
-export const AGENT_DIR = process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".omp", "agent");
+export const AGENT_DIR = process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
 
 export interface McpServerConfig {
   command?: string;
@@ -29,7 +29,7 @@ export interface McpScope {
   servers: Record<string, McpServerConfig>;
   error?: string;
   enabledServers?: string[];
-  /** Read-only extra files omp also picks up (project root mcp.json / .mcp.json). */
+  /** Reserved for additional read-only config files; Pi reads only .pi/mcp.json. */
   extra?: { path: string; servers: Record<string, McpServerConfig>; error?: string }[];
 }
 
@@ -38,7 +38,7 @@ export function userMcpPath(): string {
 }
 
 export function projectMcpPath(cwd: string): string {
-  return path.join(cwd, ".omp", "mcp.json");
+  return path.join(cwd, ".pi", "mcp.json");
 }
 
 async function readDocument(file: string, replaceMalformed = false): Promise<{ document: Record<string, unknown>; servers: Record<string, McpServerConfig>; exists: boolean }> {
@@ -86,17 +86,9 @@ export async function readMcp(cwd: string, { includeProject = true } = {}): Prom
     exists(up), includeProject && exists(pp),
   ]);
 
-  const extra: McpScope["extra"] = [];
-  for (const f of includeProject ? [path.join(cwd, "mcp.json"), path.join(cwd, ".mcp.json")] : []) {
-    if (await exists(f)) {
-      const r = await readOne(f);
-      extra.push({ path: f, servers: r.servers, error: r.error });
-    }
-  }
-
   return {
     user: { scope: "user", path: up, exists: ue, ...u },
-    project: { scope: "project", path: pp, exists: pe, servers: p.servers, error: p.error, extra },
+    project: { scope: "project", path: pp, exists: pe, servers: p.servers, error: p.error },
   };
 }
 
@@ -147,7 +139,7 @@ export async function appendMcpServers(file: string, entries: Record<string, Mcp
 }
 
 /* ------------------------------------------------------------------ *
- * probe: connect to a server and list its tools without touching omp
+ * probe: connect to a server and list its tools without touching pi
  * ------------------------------------------------------------------ */
 
 export interface ProbeResult {
@@ -252,7 +244,7 @@ async function probeStdio(cfg: McpServerConfig, timeoutMs: number): Promise<Prob
         params: {
           protocolVersion: "2024-11-05",
           capabilities: {},
-          clientInfo: { name: "omp-web", version: "0.2.0" },
+          clientInfo: { name: "oh-my-gui", version: "0.2.0" },
         },
       })
     );
@@ -290,7 +282,7 @@ async function probeHttp(cfg: McpServerConfig, timeoutMs: number): Promise<Probe
       jsonrpc: "2.0",
       id: 1,
       method: "initialize",
-      params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "omp-web", version: "0.2.0" } },
+      params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "oh-my-gui", version: "0.2.0" } },
     });
     if (init.res.status === 401 || init.res.status === 403) {
       clearTimeout(timer);
