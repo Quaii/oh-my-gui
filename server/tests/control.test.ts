@@ -68,7 +68,7 @@ test("a chosen Markdown persona snapshots on the first turn and stays scoped to 
   listeners.get("session_switch")!({ reason: "new" }, context);
   assert.equal(listeners.get("before_agent_start")!(prompt, context), undefined);
 });
-test("local providers permit keyless discovery and reject embedded credentials and invalid model limits",()=>{
- const p={id:"local",baseUrl:"http://127.0.0.1:1234/v1",api:"openai-completions",auth:"none",discovery:"openai-models-list",models:[]};
- assert.doesNotThrow(()=>validateProvider(p));assert.throws(()=>validateProvider({...p,baseUrl:"https://secret:password@example.com/v1"}),/credentials/);assert.throws(()=>validateProvider({...p,models:[{id:"qwen",contextWindow:-1}]}),/positive/);assert.throws(()=>validateProvider({...p,discovery:"",models:[]}),/at least one/);
+test("local providers permit keyless explicit models and reject discovery, embedded credentials and invalid limits",()=>{
+ const p={id:"local",baseUrl:"http://127.0.0.1:1234/v1",api:"openai-completions",auth:"none",models:[{id:"local-model"}]};
+ assert.doesNotThrow(()=>validateProvider(p));assert.throws(()=>validateProvider({...p,discovery:"openai-models-list"}),/not a Pi feature/);assert.throws(()=>validateProvider({...p,baseUrl:"https://secret:password@example.com/v1"}),/credentials/);assert.throws(()=>validateProvider({...p,models:[{id:"qwen",contextWindow:-1}]}),/positive/);assert.throws(()=>validateProvider({...p,models:[]}),/at least one/);
 });
