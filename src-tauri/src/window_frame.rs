@@ -1,4 +1,5 @@
-/// Ask Windows to composite corners, with a region fallback for older versions.
+/// DWM's standard rounding is smaller than the inset panel. Shape the main
+/// window explicitly and leave auxiliary windows on the system preference.
 pub fn apply(window: &tauri::WebviewWindow) {
     #[cfg(windows)]
     if let Ok(handle) = window.hwnd() {
@@ -8,8 +9,8 @@ pub fn apply(window: &tauri::WebviewWindow) {
         };
         let corners = DWMWCP_ROUND;
         let border: u32 = 0xfffffffe; // DWMWA_COLOR_NONE
-        let rounds_with_dwm = unsafe {
-            let corner_result = DwmSetWindowAttribute(
+        unsafe {
+            let _ = DwmSetWindowAttribute(
                 handle.0,
                 DWMWA_WINDOW_CORNER_PREFERENCE as u32,
                 std::ptr::from_ref(&corners).cast(),
@@ -21,9 +22,8 @@ pub fn apply(window: &tauri::WebviewWindow) {
                 (&border as *const u32).cast(),
                 std::mem::size_of_val(&border) as u32,
             );
-            corner_result >= 0
-        };
-        if window.label() == "main" && !rounds_with_dwm {
+        }
+        if window.label() == "main" {
             let _ = window.set_shadow(false);
             apply_region(window, handle.0);
         }
@@ -58,7 +58,9 @@ fn apply_region(window: &tauri::WebviewWindow, hwnd: windows_sys::Win32::Foundat
         if width <= 0 || height <= 0 {
             return;
         }
-        let diameter = (24.0 * window.scale_factor().unwrap_or(1.0)).round() as i32;
+        // Default panel radius (18) plus the outer frame inset (8), in logical pixels.
+        const OUTER_RADIUS: f64 = 26.0;
+        let diameter = (2.0 * OUTER_RADIUS * window.scale_factor().unwrap_or(1.0)).round() as i32;
         // Regions use window coordinates, while the WebView fills the client area.
         // Exclude the hidden resize frame: it paints white once DWM rounding is bypassed.
         let left = origin.x - frame.left;
