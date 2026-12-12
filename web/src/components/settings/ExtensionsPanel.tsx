@@ -1,8 +1,9 @@
 import { minimumDownloads, minimumStars, type Listing } from "../../../../shared/marketplace";
 import { PanelSkeleton } from "@/components/ui/loading-shapes";
-import { PiPresets, usePiPresets } from "../PiPresets";
+import { SlidingTabs } from "@/components/ui/sliding-tabs";
+import { Package, Download, ExternalLink } from "lucide-react";
 import { SettingsHeading } from "./SettingsHeading";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { get, post } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -24,7 +25,9 @@ const npmNameOf = (source: string) => source.startsWith("npm:") ? source.slice(4
 const downloads = (count: number | null) => count === null ? "" : count >= 1000 ? `${(count / 1000).toFixed(count >= 10_000 ? 0 : 1)}k/wk` : `${count}/wk`;
 
 export default function ExtensionsPanel({ cwd, projectPath, onRestart }: { cwd: string; projectPath?: string; onRestart: () => void }) {
-  const presets = usePiPresets();
+  const [view,setView]=useState("browse");
+  const sentinel=useRef<HTMLButtonElement>(null);
+  const requestId=useRef(0);
   const installedList = useRemote<{ packages: PackageInfo[]; projectTrusted: boolean }>(`/api/plugins?cwd=${encodeURIComponent(cwd)}`);
   const [query, setQuery] = useState("");
   const [gallery, setGallery] = useState<{ total: number; from: number; packages: GalleryPackage[] } | null>(null);
@@ -55,17 +58,38 @@ export default function ExtensionsPanel({ cwd, projectPath, onRestart }: { cwd: 
   const packages = installedList.data?.packages ?? [];
   const installedNames = new Set(packages.map(pkg => npmNameOf(pkg.source)).filter(Boolean));
 
+  useEffect(()=>{
+    const timer=setTimeout(()=>void search(),query?300:0);
+    return ()=>{clearTimeout(timer);requestId.current++;};
+  },[query]);
+  useEffect(()=>{
+    const el=sentinel.current;
+    if(!el || searching || searchError || !gallery || view!=="browse" || query!==searched)return;
+    const observer=new IntersectionObserver(entries=>{
+      if(entries.some(entry=>entry.isIntersecting)){observer.disconnect();void search(gallery.from+30);}
+    },{rootMargin:"350px"});
+    observer.observe(el);
+    return ()=>observer.disconnect();
+  },[gallery,searching,searchError,view,query,searched]);
+
   async function search(from = 0) {
+    const id=++requestId.current;
     if (!from) { setGallery(null); setSearched(query); }
     setSearching(true);
     setSearchError("");
     try {
       const result = await get<{ total: number; from: number; packages: GalleryPackage[] }>(`/api/packages/search?q=${encodeURIComponent(from ? searched : query)}&from=${from}`);
-      setGallery(previous => from > 0 && previous ? { ...result, packages: [...previous.packages, ...result.packages] } : result);
+      if(id!==requestId.current)return;
+      setGallery(previous => {
+        if(!from || !previous)return result;
+        const seen=new Set(previous.packages.map(pkg=>pkg.id));
+        return {...result,packages:[...previous.packages,...result.packages.filter(pkg=>!seen.has(pkg.id))]};
+      });
     } catch (error) {
+      if(id!==requestId.current)return;
       setSearchError(error instanceof Error ? error.message : "npm search failed.");
     } finally {
-      setSearching(false);
+      if(id===requestId.current)setSearching(false);
     }
   }
 
@@ -144,56 +168,52 @@ export default function ExtensionsPanel({ cwd, projectPath, onRestart }: { cwd: 
   }
 
   return <div className="settings-stack">
-    <section className="settings-card settings-card-stack">
-      <SettingsHeading title="Pi presets" description="Bundled tools for this app. Choose a starting point or adjust individual tools." />
-      <PiPresets state={presets} />
-    </section>
-    <Notice error={pending || config ? undefined : failure} text={notice} />
-    <section className="settings-card settings-card-stack">
-      <SettingsHeading title="Marketplace" description={`Selected releases require at least ${minimumDownloads.toLocaleString()} weekly npm downloads and ${minimumStars} repository stars. Popularity alone cannot guarantee safety.`} action={<Button size="sm" variant="ghost" disabled={shortlist.loading} onClick={() => setCatalogRefresh(n => n + 1)}>Refresh</Button>} />
-      <Notice error={shortlist.error} />
-      {shortlist.loading && <p role="status" className="text-xs text-muted-foreground">Checking package releases…</p>}
-      <div className="divide-y divide-border">
-        {shortlist.data?.listings.map(item => <div key={item.name} className="settings-card-row flex-wrap py-3">
-          <div className="min-w-0 flex-1 basis-56">
-            <h3 className="text-sm font-medium">{item.title}</h3>
-            <p className="mt-1 text-xs leading-relaxed">{item.description}</p>
-            <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-              <a className="break-all hover:underline" href={"https://pi.dev/packages/" + item.name} target="_blank" rel="noreferrer">{item.name}@{item.version}</a>
-              <a className="hover:underline" href={"https://github.com/" + item.repo} target="_blank" rel="noreferrer">{item.stars?.toLocaleString() ?? "Unknown"} stars</a>
-              <span>{item.downloads === null ? "Downloads unknown" : item.downloads.toLocaleString() + " downloads/week"}</span>
-              <span>{item.license}</span>
+    <Notice error={pending || config ? undefined : failure} text={notice}/>
+    <div className="settings-toolbar flex flex-wrap items-center gap-3">
+      <SlidingTabs value={view} onChange={setView} label="Marketplace" controls="package-library"
+        tabs={[{id:"browse",label:"Discover"},{id:"reviewed",label:"Installable"},{id:"installed",label:"Installed · "+packages.length}]}/>
+      {view==="browse" && <Input className="min-w-48 flex-1" aria-label="Search Pi packages" placeholder="Search Pi packages…" value={query} onChange={e=>setQuery(e.target.value)}/>}
+    </div>
+    <div id="package-library" className="settings-stack">
+    {view==="browse"?<>
+      <div className="flex items-center justify-between gap-3">
+        <p className="settings-status" role="status">{gallery?gallery.total.toLocaleString()+" packages on npm":searchError?"Catalog unavailable":"Searching npm…"}</p>
+        <Button size="sm" variant="secondary" disabled={searching} onClick={()=>void search()}>Refresh</Button>
+      </div>
+      <Notice error={searchError}/>
+      {!gallery && searching && <PanelSkeleton panel="extensions"/>}
+      <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr))]">
+        {gallery?.packages.map(pkg=><article key={pkg.id} className="settings-card flex min-w-0 flex-col gap-3">
+          <div className="flex items-center gap-3">
+            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-secondary"><Package className="size-5"/></span>
+            <div className="min-w-0 flex-1">
+              <a className="block truncate text-sm font-semibold hover:underline" title={pkg.name} href={pkg.npmUrl} target="_blank" rel="noreferrer">{pkg.name}</a>
+              <p className="truncate text-xs text-muted-foreground">v{pkg.version}{pkg.publishedAt && " · "+new Date(pkg.publishedAt).toLocaleDateString()}</p>
             </div>
-            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{item.impact}</p>
-            {item.blocked && <p className="mt-1 text-xs text-destructive">{item.blocked}</p>}
+            <a href={pkg.npmUrl} target="_blank" rel="noreferrer" aria-label={"Open "+pkg.name+" on npm"}><ExternalLink className="size-4"/></a>
           </div>
-          {installButton(item)}
-        </div>)}
-      </div>
-    </section>
-    <section className="settings-card settings-card-stack">
-      <SettingsHeading title="Community catalog" description="Explore npm packages tagged pi-package. Only shortlisted releases can be installed here. Web access and Modern Web Guidance are in Pi presets." />
-      <div className="flex flex-wrap gap-2">
-        <Input aria-label="Search Pi packages" placeholder="Search packages… (blank lists popular packages)" disabled={searching} value={query} onChange={e => setQuery(e.target.value)} className="min-w-0 flex-1" onKeyDown={e => { if (e.key === "Enter") void search(0); }} />
-        <Button variant="outline" disabled={searching} onClick={() => void search(0)}>{searching ? "Searching…" : "Search"}</Button>
-      </div>
-      <Notice error={searchError} />
-      {gallery && <div className="divide-y divide-border">
-        {gallery.packages.map((pkg, index) => <div key={pkg.id + index} className="settings-card-row py-3">
-          <div className="min-w-0 flex-1">
-            <h3 className="break-all text-sm font-medium">
-              <a href={pkg.npmUrl} target="_blank" rel="noreferrer" className="hover:underline">{pkg.name}</a>
-              {pkg.version && <span className="ml-2 text-xs font-normal text-muted-foreground">{pkg.version}</span>}
-              {pkg.downloadsLastWeek !== null && <span className="ml-2 text-xs font-normal text-muted-foreground">{downloads(pkg.downloadsLastWeek)}</span>}
-            </h3>
-            {pkg.description && <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{pkg.description}</p>}
+          <p title={pkg.description} className="line-clamp-3 break-words text-[13px] leading-relaxed text-muted-foreground">{pkg.description}</p>
+          <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-2">
+            <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><Download className="size-3.5"/>{downloads(pkg.downloadsLastWeek)||"No data"}</span>
+            {catalogAction(pkg)}
           </div>
-          {catalogAction(pkg)}
-        </div>)}
-        {!gallery.packages.length && <p className="py-3 text-xs text-muted-foreground">No packages match this search.</p>}
-      </div>}
-      {gallery && gallery.from + 30 < gallery.total && <Button variant="ghost" size="sm" disabled={searching} onClick={() => void search(gallery.from + 30)}>{searching ? "Loading…" : "Load more"}</Button>}
-    </section>
+        </article>)}
+      </div>
+      {gallery && !gallery.total && <p>No packages match your search.</p>}
+      {gallery && gallery.from+30<gallery.total && <Button ref={sentinel} variant="secondary" disabled={searching} onClick={()=>void search(gallery.from+30)}>{searching?"Loading…":searchError?"Retry":"Load more"}</Button>}
+    </>:view==="reviewed"?<>
+      <SettingsHeading title="Reviewed releases" description={`In-app installation requires a listed version, at least ${minimumDownloads.toLocaleString()} weekly downloads and ${minimumStars} repository stars. Review each package before installing.`} action={<Button variant="secondary" disabled={shortlist.loading} onClick={()=>setCatalogRefresh(v=>v+1)}>Refresh</Button>}/>
+      <Notice error={shortlist.error}/>
+      {shortlist.loading && <PanelSkeleton panel="extensions"/>}
+      <div className="grid gap-4 sm:grid-cols-2">{shortlist.data?.listings.map(item=><article className="settings-card flex flex-col gap-3" key={item.name}>
+        <h3 className="settings-heading-title">{item.title}</h3>
+        <a href={"https://github.com/"+item.repo} target="_blank" rel="noreferrer" className="break-all text-xs hover:underline">{item.name}@{item.version} · {item.license}</a>
+        <p className="text-sm">{item.description}</p>
+        <p className="text-xs leading-relaxed text-muted-foreground">{item.impact}</p>
+        {item.blocked && <p className="text-xs text-destructive">{item.blocked}</p>}
+        <div className="mt-auto flex items-center justify-between gap-2 text-xs"><span>{downloads(item.downloads)} · {item.stars??"—"} stars</span>{installButton(item)}</div>
+      </article>)}</div>
+    </>:<>
     <section className="settings-card settings-card-stack">
       <SettingsHeading title="Installed packages" action={<div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" disabled={busy} onClick={() => void run("check-updates")}>Check updates</Button><Button variant="outline" size="sm" disabled={busy || !packages.length} onClick={() => void run("update")}>Update all</Button><Button variant="outline" size="sm" onClick={onRestart}>Reload session</Button></div>} />
       <Notice error={installedList.error} />
@@ -220,6 +240,8 @@ export default function ExtensionsPanel({ cwd, projectPath, onRestart }: { cwd: 
       <SettingsHeading title="Extension settings" description="Keys in settings.json owned by installed extensions and packages. Pi preserves them; the owning extension reads them at startup." />
       <ConfigList settings={extensionSettings} onSave={async (key, value) => { await saveSetting(key, value); setExtensionSettings((await fetchSettings(true)).settings.filter(s => s.ui?.tab === "other" && s.key !== "modelRoles")); }} onReset={async key => { await resetSetting(key); setExtensionSettings((await fetchSettings(true)).settings.filter(s => s.ui?.tab === "other" && s.key !== "modelRoles")); }} />
     </section>}
+    </>}
+    </div>
     <Dialog open={!!pending} onOpenChange={open => { if (!open && !busy) { setPending(null); setFailure(""); } }}>
       <DialogContent>
         <DialogHeader><DialogTitle>{isInstall ? "Install package?" : "Remove package?"}</DialogTitle><DialogDescription className="break-all">{pending?.label}</DialogDescription></DialogHeader>

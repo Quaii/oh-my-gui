@@ -181,7 +181,7 @@ export interface MarketplacePackage {
  */
 export async function searchPackages(query: string, from = 0, size = 30): Promise<{ total: number; from: number; packages: MarketplacePackage[] }> {
   const text = query.trim() ? `${query.trim().slice(0, 200)} keywords:pi-package` : "keywords:pi-package";
-  const safeFrom = Number.isSafeInteger(from) && from >= 0 && from <= 5000 ? from : 0;
+  const safeFrom = Number.isSafeInteger(from) && from >= 0 ? from : 0;
   const safeSize = Number.isSafeInteger(size) && size >= 1 && size <= 50 ? size : 30;
   const url = `https://registry.npmjs.org/-/v1/search?text=${encodeURIComponent(text)}&size=${safeSize}&from=${safeFrom}`;
   const response = await fetch(url, { signal: AbortSignal.timeout(15_000), headers: { accept: "application/json" } });
@@ -236,5 +236,5 @@ export async function searchPackages(query: string, from = 0, size = 30): Promis
     ]);
   }
   const total = typeof data?.total === "number" ? data.total : packages.length;
-  return { total: Math.min(total, 5000 + safeSize), from: safeFrom, packages };
+  return { total: objects.length < safeSize ? safeFrom + objects.length : total, from: safeFrom, packages };
 }
