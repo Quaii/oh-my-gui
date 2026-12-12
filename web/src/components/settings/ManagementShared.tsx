@@ -7,17 +7,17 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Command, CommandInput, CommandList, CommandEmpty, CommandItem } from "@/components/ui/command";
 import { ChevronsUpDown } from "lucide-react";
 
-export function useRemote<T = any>(url: string | null) {
+export function useRemote<T = any>(url: string | null, retainWhileLoading=false) {
   const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [version, setVersion] = useState(0);
   useEffect(() => {
-    let active = true; setLoading(true); setError(""); setData(null);
+    let active = true; setLoading(true); setError(""); if(!retainWhileLoading)setData(null);
     if (!url) return () => { active = false; };
     get<T>(url).then(value => { if (active) setData(value); }).catch(e => { if (active) setError(e.message); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [url, version]);
+  }, [url, version, retainWhileLoading]);
   const refresh = useCallback(() => setVersion(v => v + 1), []);
   return { data, setData, loading, error, refresh };
 }

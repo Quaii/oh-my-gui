@@ -27,7 +27,7 @@ const downloads = (count: number | null) => count === null ? "" : count >= 1000 
 
 function PackageArtwork({pkg}:{pkg:Pick<GalleryPackage,"name"|"id"|"repository">}){
   const [failed,setFailed]=useState(false);
-  const github=pkg.repository?.match(/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i);
+  const github=pkg.repository?.replace(/^git\+/,"").match(/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i);
   const hue=Array.from(pkg.id).reduce((n,c)=>(n*31+c.charCodeAt(0))%360,0);
   return <div aria-hidden className="relative grid aspect-[2/1] place-items-center overflow-hidden rounded-xl" style={{background:`radial-gradient(ellipse at 75% 110%,hsl(${hue} 55% 60%),transparent 65%),linear-gradient(120deg,hsl(${hue} 24% 14%),hsl(${hue+45} 38% 36%))`}}>
     <span className="text-4xl font-semibold tracking-tight text-white/90">{pkg.name.split("/").pop()?.replace(/^pi-/,"").slice(0,2).toUpperCase()}</span>

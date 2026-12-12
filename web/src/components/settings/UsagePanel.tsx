@@ -89,7 +89,7 @@ export default function UsagePanel({ title, description }: { title: string; desc
  const tz=Intl.DateTimeFormat().resolvedOptions().timeZone;
  const [published,setPublished]=useState(false);
  const gradient=useId();
- const {data,loading,error,refresh}=useRemote(`/api/usage?tz=${encodeURIComponent(tz)}&published=${published?1:0}`);
+ const {data,loading,error,refresh}=useRemote(`/api/usage?tz=${encodeURIComponent(tz)}&published=${published?1:0}`,true);
  const [metric,setMetric]=useState<Metric>("tokens"),[shareMetric,setShareMetric]=useState("tokens");
  const total=data?.overall,activity=data?.activity;
  const models=useMemo(()=>[...(data?.byModel||[])].sort((a:any,b:any)=>modelTokens(b)-modelTokens(a)),[data]);
@@ -122,7 +122,7 @@ export default function UsagePanel({ title, description }: { title: string; desc
       <YAxis allowDecimals={metric==="cost"} tick={{fontSize:11,fill:"var(--muted-foreground)"}} axisLine={false} tickLine={false} tickFormatter={v=>(metric==="cost"?"$":"")+shortValue.format(v)} width={60}/>
       <Tooltip isAnimationActive={false} cursor={{fill:"var(--muted-foreground)",fillOpacity:.055,radius:8}} content={props=><TrendTooltip {...props} metric={metric} daily={trend.daily}/>}/>
       {trend.models.map((m,i)=><Bar key={m.id} name={m.provider?m.model+" · "+m.provider:m.model} dataKey={m.key} stackId="models" maxBarSize={64} fill={m.color} isAnimationActive={false}>
-        {trend.points.map(point=><Cell key={point.timestamp} fill={"url(#"+gradient+m.key+")"} radius={trend.models.slice(i+1).some(other=>point[other.key]>0)?0:[6,6,0,0]}/>)}
+        {trend.points.map(point=><Cell key={point.timestamp} fill={"url(#"+gradient+m.key+")"} {...{radius:trend.models.slice(i+1).some(other=>point[other.key]>0)?0:[6,6,0,0] as any}}/>)}
       </Bar>)}
       </BarChart></ResponsiveContainer>:<div className="grid h-full place-items-center text-sm text-muted-foreground">{data.detailStatus==="unavailable"?"Detailed history is unavailable for this runtime.":"No recorded usage yet."}</div>}</div>
       <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2">{trend.models.map(m=><span className="inline-flex min-w-0 max-w-full items-center gap-2 text-xs text-muted-foreground" key={m.id} title={m.provider+" "+m.model}><span className="size-2 rounded-full" style={{background:m.color}}/><span className="truncate">{m.model}</span></span>)}</div>

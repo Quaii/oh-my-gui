@@ -6,7 +6,7 @@ import { providerWebsiteHost } from "../../../shared/provider-website";
 type Asset = { src?: string; favicon?: string; mono?: boolean };
 
 const aliases:Record<string,string>={
-  grok:"xai-oauth","x-ai":"xai-oauth","antlink":"ant-ling",
+  grok:"xai-oauth","x-ai":"xai-oauth","antlink":"ant-ling",antling:"ant-ling","ant ling":"ant-ling",
   qwen:"qwen-portal",dashscope:"qwen-portal",moonshotai:"moonshot","moonshotai-cn":"moonshot",
   "kimi-coding":"kimi-code","minimax-cn":"minimax",opencode:"opencode-zen","zai-coding-cn":"zai",
   "google-ai-ultra":"google","cloudflare-workers-ai":"cloudflare","cloudflare-ai-gateway":"cloudflare"

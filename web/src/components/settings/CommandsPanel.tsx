@@ -4,8 +4,9 @@ import { useMemo, useState, useSyncExternalStore } from "react";
 import type { Setting } from "../../lib/settings";
 import { getPalettePrefs, setPalettePrefs, subscribePalette, isInChatPalette } from "../../lib/settings";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Group, Segmented, Toggle } from "./Controls";
+import { RefreshCw, RotateCcw } from "lucide-react";
+import { SlidingTabs } from "@/components/ui/sliding-tabs";
+import { Group, Toggle } from "./Controls";
 import { ConfigList } from "./ConfigList";
 
 export function CommandsPanel({
@@ -63,28 +64,31 @@ export function CommandsPanel({
           aria-label="Filter commands"
           
         />
-        <Segmented value={prefs.mode} options={[{ value: "curated", label: "Curated" }, { value: "all", label: "All" }]}
-          onChange={mode => setPalettePrefs({ mode: mode === "all" ? "all" : "curated" })} />
-        <Button variant="secondary" disabled={!chatKey} onClick={refreshCommands}>Refresh</Button>
-        <Button variant="ghost" size="sm" disabled={!Object.keys(prefs.overrides).length} onClick={() => setPalettePrefs({ overrides: {} })}>Reset overrides</Button>
+        <SlidingTabs controls="command-visibility" label="Default command visibility" value={prefs.mode}
+          tabs={[{id:"curated",label:"Essentials"},{id:"all",label:"All commands"}]}
+          onChange={mode=>setPalettePrefs({mode:mode==="all"?"all":"curated"})}/>
+        <Button size="icon" title="Reload commands" aria-label="Reload commands" disabled={!chatKey} onClick={refreshCommands}><RefreshCw/></Button>
+        <Button variant="secondary" title="Restore visibility defaults" disabled={!Object.keys(prefs.overrides).length} onClick={() => setPalettePrefs({ overrides: {} })}><RotateCcw/>Reset overrides</Button>
       </div>
 
-      <p className="text-xs text-muted-foreground">{chatKey?"Commands come from loaded extensions, prompts and skills. Hiding a command keeps it available here.":"Open a conversation to load its commands."}</p>
+      <div id="command-visibility" role="tabpanel" className="settings-stack">
+      <p className="settings-status text-xs">{chatKey?"Choose a default set, then toggle individual commands in the slash menu. Hidden commands can still run from Settings.":"Open a conversation to load its commands."}</p>
 
-      <Group title="In composer">
+      <Group title={"In slash menu · "+inChat.length}>
         {inChat.length === 0 ? <p className="py-[var(--space-row)] text-xs text-muted-foreground">No matching commands.</p> : inChat.map((c) => row(c, true))}
       </Group>
 
-      <Group title="Settings only">
+      <Group title={"Settings only · "+onlySettings.length}>
         {onlySettings.length === 0 ? <p className="py-[var(--space-row)] text-xs text-muted-foreground">No matching commands.</p> : onlySettings.map((c) => row(c, false))}
       </Group>
 
-      <details>
+      </div>
+      {sourceKeys.length>0 && <details>
         <summary className="cursor-pointer text-sm font-medium">Command source settings</summary>
         <div className="mt-[var(--space-content)]">
           <ConfigList settings={sourceKeys} onSave={onSave} onReset={onReset} />
         </div>
-      </details>
+      </details>}
     </div>
   );
 }

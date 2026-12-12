@@ -146,14 +146,14 @@ async function scan(locations: Locations) {
         // Tying the selection to the source entry makes changes require a fresh preview.
         const id = createHash("sha256").update(JSON.stringify([source.file, source.scope, name, value])).digest("hex");
         const preview = { id, name, source: source.source, file: source.file, scope: source.scope, transport: type, configured: existing.has(name), blocked, needsSetup };
-        return [{ preview, config, raw:value }];
+        return [{ preview, config, raw:blocked || needsSetup ? { source:value } : { normalized:config } }];
       });
     } catch (error: any) {
       if (error.code !== "ENOENT" && error.code !== "ENOTDIR") unreadable.add(source.file);
       return [];
     }
   }));
-  // Compare complete source entries before redaction so different credentials never collapse.
+  // Compare normalized imports unless data was redacted, in which case require an exact source match.
   const unique=candidates.flat().filter(({preview,raw})=>{
     const key=preview.scope+"\\0"+preview.name;
     const entries=seen.get(key)??[];
