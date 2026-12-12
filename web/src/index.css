@@ -1836,3 +1836,11 @@ html[data-tray=true] body,html[data-tray=true] #root{height:100%;background:var(
   background: var(--secondary);
   color: var(--foreground);
 }
+
+.advanced-list {overflow:hidden;overflow-anchor:none;}
+@media (prefers-reduced-motion:no-preference) {
+  .advanced-list[data-state=open] {animation:nav-expand 210ms ease-out;}
+  .advanced-list[data-state=closed] {animation:nav-collapse 180ms ease-in;}
+}
+@keyframes nav-expand {from{height:0;opacity:0}to{height:var(--radix-collapsible-content-height);opacity:1}}
+@keyframes nav-collapse {from{height:var(--radix-collapsible-content-height);opacity:1}to{height:0;opacity:0}}

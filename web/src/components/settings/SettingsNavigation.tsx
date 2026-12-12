@@ -92,9 +92,25 @@ export function SettingsMobileNavigation({ panel, onSelect, locked }: SettingsSe
 }
 
 export function SettingsNavigation({panel,onSelect,collapsed,onToggle,onBack,locked}: SettingsSelection & {collapsed:boolean;onToggle:()=>void;onBack:()=>void}) {
- const navRef=useRef<HTMLElement|null>(null);useSmoothWheel(navRef,'[data-slot=scroll-area-viewport]');
+ const navRef=useRef<HTMLElement|null>(null);useSmoothWheel(navRef,'[data-slot=scroll-area-viewport]',collapsed);
  const [advancedOpen, setAdvancedOpen] = useState(false);
  useEffect(() => { setAdvancedOpen(false); }, [panel]);
+ useEffect(()=>{
+   if(!advancedOpen)return;
+   const viewport=navRef.current?.querySelector<HTMLElement>('[data-slot=scroll-area-viewport]');
+   const trigger=viewport?.querySelector<HTMLElement>(".settings-advanced-trigger");
+   const list=viewport?.querySelector<HTMLElement>(".advanced-list");
+   if(!viewport||!trigger||!list)return;
+   const reveal=()=>{
+     const rect=viewport.getBoundingClientRect();
+     const scale=rect.height/viewport.clientHeight || 1;
+     const delta=Math.min(list.getBoundingClientRect().bottom-rect.bottom+12,trigger.getBoundingClientRect().top-rect.top-8);
+     if(delta>1)viewport.scrollBy({top:delta/scale,behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"});
+   };
+   const frame=requestAnimationFrame(reveal);
+   list.addEventListener("animationend",reveal);
+   return ()=>{cancelAnimationFrame(frame);list.removeEventListener("animationend",reveal);};
+ },[advancedOpen,collapsed]);
 
  function renderItem(item: PanelItem) {
    const button=<button key={item.id} aria-label={collapsed?item.label:undefined} aria-current={panel===item.id?"page":undefined} disabled={locked && panel!==item.id} onClick={()=>onSelect(item.id)} className={`settings-nav-item flex items-center rounded-lg text-left text-[13px] transition-colors disabled:opacity-55 ${collapsed?"mx-auto size-10 justify-center":"ml-3 w-[calc(100%-12px)] gap-2.5 px-3 py-1.5"}`}><item.icon className="size-4 shrink-0" strokeWidth={1.5}/>{!collapsed&&<span className="truncate whitespace-nowrap">{item.label}</span>}</button>;
@@ -129,7 +145,7 @@ export function SettingsNavigation({panel,onSelect,collapsed,onToggle,onBack,loc
                 </TooltipTrigger>
                 {collapsed && <TooltipContent side="right">Advanced</TooltipContent>}
               </Tooltip>
-              <CollapsibleContent>{group.items.map(renderItem)}</CollapsibleContent>
+              <CollapsibleContent className="advanced-list">{group.items.map(renderItem)}</CollapsibleContent>
             </Collapsible>
           ) : <>
             {!collapsed && <div className="settings-section-title">{group.section}</div>}

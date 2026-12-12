@@ -1,3 +1,4 @@
+import {useSmoothWheel} from "@/lib/use-smooth-wheel";
 import {DesktopWindowControls,dragDesktopWindow} from "../components/DesktopWindowControls";
 import {PageTransition} from '../components/transitions/page-transition';
 import {transitionUpdate} from '../lib/motion';
@@ -111,6 +112,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
   const { onBack, sidebarCollapsed, onToggleSidebar, chat, config, onConfigSaved, onSend, flags, setFlags, onRestart, info, onRefreshState, onRefreshModels } = props;
 
   const contentRef=useRef<HTMLDivElement>(null);
+  useSmoothWheel(contentRef,undefined,panel);
   const [selectedPanel,setPanel]=useState<PanelId>(() => preview ? "appearance" : savedSettingsPanel());
   const panel = preview ? "appearance" : selectedPanel;
   useEffect(() => {
