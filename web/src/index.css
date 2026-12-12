@@ -1063,14 +1063,6 @@ html,body,#root {margin:0;padding:0;border:0;border-radius:0;}
   align-items:center;
   gap:var(--space-1);
 }
-.session-sidebar-footer>.toolbar-blur-gradient {
-  --toolbar-blur-direction:to top;
-  position:absolute;
-  inset:-24px 0 0;
-  z-index:-1;
-  pointer-events:none;
-  background:linear-gradient(to top, color-mix(in srgb,var(--sidebar) 88%,transparent) 36%,transparent);
-}
 .session-sidebar-footer .session-sidebar-footer-button {
   height:var(--sidebar-footer-control-height);
   border-radius:var(--radius-control);
@@ -1208,7 +1200,6 @@ html,body,#root {margin:0;padding:0;border:0;border-radius:0;}
 .workspace-color-picker .react-colorful__last-control {border-radius:var(--radius-round);}
 .workspace-color-picker .react-colorful__pointer {width:16px;height:16px;border-width:2px;}
 .workspace-background-tint {position:absolute;inset:0;background:var(--background-tint,var(--background));opacity:var(--background-tint-opacity,0);pointer-events:none;}
-.settings-floating-toolbar::before {content:"";position:absolute;inset:0 0 -28px;z-index:-1;pointer-events:none;backdrop-filter:blur(8px);mask-image:linear-gradient(#000a,#0003 70%,transparent);background:linear-gradient(color-mix(in srgb,var(--background) 18%,transparent),transparent);}
 
 /* Cards are solid by default. Card glass and menu glass are independent preferences. */
 [data-card-glass=true] :is(.home-empty-card,.home-work-card,.home-list-card) {background:color-mix(in srgb,var(--card) 64%,transparent);backdrop-filter:blur(16px);}
@@ -1245,7 +1236,6 @@ html,body,#root {margin:0;padding:0;border:0;border-radius:0;}
 }
 .workspace-header {position:absolute;inset:0 0 auto;pointer-events:none;background:transparent;}
 .workspace-header>* {pointer-events:auto;}
-.workspace-header::before {content:"";position:absolute;inset:0 0 -28px;z-index:-1;pointer-events:none;backdrop-filter:blur(8px);mask-image:linear-gradient(#000a,#0003 70%,transparent);background:linear-gradient(color-mix(in srgb,var(--background) 18%,transparent),transparent);}
 .transcript-content,.composer-region {padding-inline:var(--space-section);}
 .workspace-main:not(.is-home):not(.is-empty) .transcript-content {padding-top:calc(var(--toolbar-height) + var(--space-section));}
 .workspace-main.is-home .home-dashboard {padding-top:calc(var(--toolbar-height) + var(--space-section));}
@@ -1345,14 +1335,8 @@ html,body,#root {margin:0;padding:0;border:0;border-radius:0;}
 .color-alpha-input::-webkit-inner-spin-button {appearance:none;}
 .color-hex-input:focus-visible,.color-alpha-input:focus-visible {text-decoration:underline;text-underline-offset:4px;}
 
-.settings-floating-toolbar::before,.workspace-header::before {content:none;}
-.settings-floating-toolbar>.toolbar-blur-gradient,.workspace-header>.toolbar-blur-gradient {position:absolute;inset:0 0 -40px;z-index:-1;pointer-events:none;background:transparent;backdrop-filter:none;box-shadow:none;padding:0;border-radius:0;}
-.toolbar-blur-gradient>span {position:absolute;inset:0;pointer-events:none;}
-.toolbar-blur-gradient>span:nth-child(1) {backdrop-filter:blur(3px);mask-image:linear-gradient(#000 5%,transparent 100%);background:linear-gradient(color-mix(in srgb,var(--background) 12%,transparent),transparent);}
-.toolbar-blur-gradient>span:nth-child(2) {backdrop-filter:blur(7px);mask-image:linear-gradient(#000 0%,transparent 72%);}
-.toolbar-blur-gradient>span:nth-child(3) {backdrop-filter:blur(14px);mask-image:linear-gradient(#000 0%,transparent 48%);}
 
-.settings-floating-toolbar>button,.settings-floating-toolbar>div:not(.toolbar-blur-gradient),.settings-floating-toolbar [data-slot=input],.settings-floating-toolbar [data-slot=button] {background:color-mix(in srgb,var(--sidebar) 86%,transparent);color:var(--muted-foreground);font-size:13px;font-weight:500;box-shadow:none;}
+.settings-floating-toolbar>button,.settings-floating-toolbar>div,.settings-floating-toolbar [data-slot=input],.settings-floating-toolbar [data-slot=button] {background:color-mix(in srgb,var(--sidebar) 86%,transparent);color:var(--muted-foreground);font-size:13px;font-weight:500;box-shadow:none;}
 .settings-floating-toolbar [data-slot=input] {background:transparent;}
 .settings-floating-toolbar [data-slot=button] {height:var(--control-height);border-radius:var(--radius-floating);}
 .setting-reset {order:-1;opacity:0;pointer-events:none;transition:opacity 120ms;}
@@ -1362,14 +1346,9 @@ html,body,#root {margin:0;padding:0;border:0;border-radius:0;}
 .background-animation-row>button {margin-left:auto;flex-shrink:0;}
 .background-gallery {max-height:none;overflow:visible;padding:var(--space-1) var(--space-2) var(--space-2) var(--space-1);overscroll-behavior:contain;scrollbar-width:thin;}
 .appearance-controls:not(.appearance-controls-expanded) .background-gallery {max-height:none;}
-.toolbar-blur-gradient>span:first-child {backdrop-filter:blur(14px);mask-image:linear-gradient(var(--toolbar-blur-direction,to bottom),#000 0%,#000b 32%,#0005 64%,transparent 100%);background:transparent;}
-.toolbar-blur-gradient::after {content:"";position:absolute;inset:0;background:url('/backgrounds/noise.svg') repeat;opacity:.018;mask-image:linear-gradient(var(--toolbar-blur-direction,to bottom),#000,transparent);pointer-events:none;}
 .workspace-background-dither {position:absolute;inset:0;pointer-events:none;opacity:.025;background:url('/backgrounds/noise.svg') repeat;mix-blend-mode:soft-light;}
-/* The transcript reaches the bottom edge; only the composer and its gradual blur cover it. */
 .workspace-main:not(.is-home):not(.is-empty) .composer-region {position:absolute;inset:auto 0 0;pointer-events:none;background:transparent;}
 .composer-region>.relative {pointer-events:auto;}
-.composer-blur-gradient {position:absolute;inset:-26px -12px 0;z-index:0;pointer-events:none;backdrop-filter:blur(14px);mask-image:linear-gradient(transparent,#000 64px),linear-gradient(to right,transparent,#000 16px,#000 calc(100% - 16px),transparent);mask-composite:intersect;}
-.workspace-main.is-empty .composer-blur-gradient {display:none;}
 .workspace-main:not(.is-home):not(.is-empty) .transcript-content {padding-bottom:calc(var(--composer-height,190px) + var(--space-7));}
 .workspace-main:not(.is-home):not(.is-empty) .transcript-region>div {scroll-padding-bottom:calc(var(--composer-height,190px) + 20px);scrollbar-gutter:stable both-edges;}
 .transcript-region button[aria-label='Jump to latest'] {bottom:calc(var(--composer-height,190px) + 12px);}
@@ -1540,7 +1519,7 @@ html,body,#root {margin:0;padding:0;border:0;border-radius:0;}
 /* File browser layout and tab styles verified together. */
 
 /* Floating controls own their glass; ordinary scroll lists keep clear edges. */
-.composer-frame>*:not(.composer-blur-gradient){position:relative;z-index:1}
+.composer-frame>*{position:relative;z-index:1}
 .floating-toolbar-button,.floating-action-button,.desktop-window-controls{border:0;border-radius:var(--radius-control);background:color-mix(in srgb,var(--background) 58%,transparent);backdrop-filter:blur(28px) saturate(1.1);box-shadow:0 3px 12px #0001}
 .floating-toolbar-button:hover,.floating-action-button:hover{background:color-mix(in srgb,var(--sidebar-accent) 74%,transparent)}
 .workspace-header>.workspace-header-actions{border-radius:0}
@@ -1567,7 +1546,6 @@ html,body,#root {margin:0;padding:0;border:0;border-radius:0;}
 .file-workspace[data-overlay=true]{position:absolute;inset:var(--space-frame);z-index:35;margin:0;width:auto;max-width:none}
 .file-workspace>.workspace-ambience{border-radius:inherit;overflow:hidden}
 .file-workspace-header{position:relative;z-index:20;isolation:isolate}
-.file-workspace-header>.toolbar-blur-gradient{position:absolute;inset:0 0 -32px;z-index:-1;pointer-events:none}
 .file-workspace-title{flex:0 1 auto;min-width:0;font-size:13px}.file-breadcrumb-root{max-width:120px}.file-breadcrumb-parent{max-width:160px}
 .file-workspace-actions{flex-shrink:0}.file-workspace-actions [data-slot=button]{width:auto;min-width:36px}.file-workspace-actions [data-size=icon]{width:var(--control-height)}
 .file-editor{background:transparent}.file-editor-tabs{border:0}.file-editor-tab.is-active{background:color-mix(in srgb,var(--background) 58%,transparent);backdrop-filter:blur(28px)}

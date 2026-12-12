@@ -2,7 +2,6 @@ import {motion,useReducedMotion} from 'motion/react';
 import type {ReactNode} from 'react';
 import {DesktopWindowControls,dragDesktopWindow,hasCustomChrome} from "./DesktopWindowControls";
 import {LogOut,FolderOpen} from 'lucide-react';
-import {ToolbarBlur} from './ToolbarBlur';
 import {PlanUsageMenu} from './PlanUsageMenu';
 import {shortcutLabel} from '../lib/platform';
 import {Button} from '@/components/ui/button';
@@ -30,7 +29,7 @@ function ToolbarSlot({ shown, width, children }: { shown: boolean; width: number
   );
 }
 export interface TopBarProps {home?:boolean;showWindowControls?:boolean;title:string;onOpenFiles?:()=>void;filesOpen?:boolean;showWorkspaceCards?:boolean;inProject?:boolean;onLeaveProject?:()=>void;cwd?:string;connected?:boolean;chatKey?:string;modelId?:string;provider?:string;running:boolean;notice?:string|null;contextPercent?:number;railOpen:boolean;onOpenSidebar:()=>void;onToggleRail:()=>void;inspector?:React.ReactNode;}
-export function TopBar(p:TopBarProps){return <header onMouseDown={dragDesktopWindow} className="workspace-header relative z-20 flex shrink-0 items-center"><ToolbarBlur/><Button variant="ghost" size="icon" aria-label="Open navigation" onClick={p.onOpenSidebar} className="floating-toolbar-button size-9 text-muted-foreground md:hidden"><Menu className="size-4"/></Button><div className="workspace-breadcrumb flex min-w-0 items-center gap-2 text-[13px]">
+export function TopBar(p:TopBarProps){return <header onMouseDown={dragDesktopWindow} className="workspace-header relative z-20 flex shrink-0 items-center"><Button variant="ghost" size="icon" aria-label="Open navigation" onClick={p.onOpenSidebar} className="floating-toolbar-button size-9 text-muted-foreground md:hidden"><Menu className="size-4"/></Button><div className="workspace-breadcrumb flex min-w-0 items-center gap-2 text-[13px]">
     {!p.home && p.inProject && <>
       <Folder className="hidden size-3.5 shrink-0 text-muted-foreground sm:block" />
       <span className="hidden max-w-36 truncate text-muted-foreground sm:block">

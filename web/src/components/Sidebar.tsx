@@ -13,7 +13,6 @@ import {
   subscribeSessionMeta,
 } from "../lib/sessionmeta";
 import { Brand } from "./Brand";
-import { ToolbarBlur } from "./ToolbarBlur";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -467,7 +466,6 @@ export function Sidebar(props: SidebarProps) {
       </ScrollArea>
 
       <div ref={footerRef} className="session-sidebar-footer">
-        <ToolbarBlur />
         <Button variant="ghost" onClick={props.onOpenSettings} className="session-sidebar-footer-button mr-auto justify-start gap-2 px-3 text-[13px] font-normal">
           <Settings2 className="size-4" /> Settings
         </Button>

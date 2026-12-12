@@ -788,7 +788,7 @@ export default function App() {
         </div>
 
         {!home && <div ref={composerRef} className="composer-region relative z-10 shrink-0 pt-3 pb-5">
-          <div className="composer-frame relative mx-auto w-full max-w-[752px]"><div className="composer-blur-gradient" aria-hidden="true"/>
+          <div className="composer-frame relative mx-auto w-full max-w-[752px]">
             <ExtensionWidgets widgets={chat.widgets} placement="aboveEditor" />
             {projectForSession({cwd},boot?.control?.projects||[])&&chat.loaded&&<ProjectSuggestions chatKey={chat.key} projectPath={cwd} revision={chat.messages.length} running={running} empty={empty} onSelect={text=>void onSend(text,[])}/>}
             <Composer
