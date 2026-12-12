@@ -1,3 +1,4 @@
+import {validateShaders,type ShaderSettings} from "./shaders.ts";
 import {FILE_ICON_THEMES,type FileIconThemeId} from './file-icon-themes.ts';
 import {updateFavicon} from "./favicon.ts";
 import {ICON_THEMES,type IconThemeId} from './icon-themes.ts';
@@ -6,12 +7,13 @@ export type AppearanceColor = typeof COLOR_KEYS[number];
 export const UI_FONTS = { geist: '"Geist", ui-sans-serif, system-ui, sans-serif', system: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif', humanist: '"Trebuchet MS", "Segoe UI", sans-serif' };
 export const CODE_FONTS = { geist: '"Geist Mono", ui-monospace, monospace', system: '"Cascadia Code", Menlo, Consolas, monospace' };
 export const HEADING_FONTS = { inherit: 'var(--workspace-ui-font)', system: UI_FONTS.system, serif: 'Georgia, "Times New Roman", serif' };
-export type CustomAppearance = Partial<Record<AppearanceColor, string>> & { backgroundFade:number; backgroundBlur:number; backgroundTint?:string; backgroundTintOpacity:number; backgroundOpacity:number; scale: number; glass: boolean; glassCards:boolean; translucentSidebar: boolean; icons: IconThemeId; fileIcons:FileIconThemeId; image: string; contrast: "standard" | "high"; uiFont: keyof typeof UI_FONTS; codeFont: keyof typeof CODE_FONTS; headingFont: keyof typeof HEADING_FONTS; chatSize: number; lineHeight: number; radius: number; shadow: "none" | "soft" | "deep" };
+export type CustomAppearance = Partial<Record<AppearanceColor, string>> & { shaders?:ShaderSettings; backgroundFade:number; backgroundBlur:number; backgroundTint?:string; backgroundTintOpacity:number; backgroundOpacity:number; scale: number; glass: boolean; glassCards:boolean; translucentSidebar: boolean; icons: IconThemeId; fileIcons:FileIconThemeId; image: string; contrast: "standard" | "high"; uiFont: keyof typeof UI_FONTS; codeFont: keyof typeof CODE_FONTS; headingFont: keyof typeof HEADING_FONTS; chatSize: number; lineHeight: number; radius: number; shadow: "none" | "soft" | "deep" };
 export const APPEARANCE_KEY = "ompfe.custom-appearance";
 export const DEFAULT_APPEARANCE: CustomAppearance = { backgroundFade:85,backgroundBlur:0,backgroundTintOpacity:0,backgroundOpacity:25, scale: 100, glass: true, glassCards:false, translucentSidebar: false, icons: "lucide", fileIcons:"material", image: "", contrast: "standard", uiFont: "geist", codeFont: "geist", headingFont: "inherit", chatSize: 14, lineHeight: 1.7, radius: 18, shadow: "soft" };
 export function validateAppearance(input: any): CustomAppearance {
  if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("Choose a valid theme JSON file");
- const result = {...DEFAULT_APPEARANCE};
+ const result:CustomAppearance = {...DEFAULT_APPEARANCE};
+ if(input.shaders!==undefined) result.shaders=validateShaders(input.shaders);
  for(const [key,max]of [["backgroundFade",100],["backgroundBlur",40],["backgroundTintOpacity",100]] as const){if(input[key]!==undefined){if(typeof input[key]!=="number"||!Number.isFinite(input[key])||input[key]<0||input[key]>max)throw Error(`Invalid ${key}`);result[key]=input[key];}}
  if(input.backgroundTint!==undefined){if(!/^#[0-9a-f]{6}$/i.test(input.backgroundTint))throw Error("Invalid background tint");result.backgroundTint=input.backgroundTint;}
  if(input.backgroundOpacity!==undefined){if(typeof input.backgroundOpacity!=="number"||!Number.isFinite(input.backgroundOpacity)||input.backgroundOpacity<0||input.backgroundOpacity>100)throw Error("Background visibility must be between 0 and 100");result.backgroundOpacity=input.backgroundOpacity;}

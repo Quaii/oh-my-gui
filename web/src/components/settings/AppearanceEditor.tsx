@@ -30,7 +30,6 @@ export function AppearanceEditor() {
   {key:"background",label:"Background",hint:"The workspace canvas",fallback:base.colors.panel},
   {key:"foreground",label:"Foreground",hint:"Labels and interface text",fallback:base.foreground},
   {key:"sidebar",label:"Sidebar",hint:"Navigation and conversations",fallback:base.colors.sidebar},
-  {key:"chatArea",label:"Chat area",hint:"The floating conversation panel",fallback:a.background||base.colors.panel},
   {key:"userMessages",label:"User messages",hint:"Your message surface",fallback:base.colors.tile},
   {key:"replies",label:"Replies",hint:"Assistant reply text",fallback:a.foreground||base.foreground},
   {key:"codeBlocks",label:"Code blocks",hint:"Code and terminal surfaces",fallback:base.colors.sidebar},

@@ -1,3 +1,4 @@
+import type {ShaderValues} from "../../lib/shaders";
 import {Component,lazy,Suspense,useEffect,useState,type ReactNode,type ComponentType} from 'react';
 const renderers:Record<string,React.LazyExoticComponent<ComponentType<any>>>={
   'rb-gradient-ascii':lazy(()=>import('./react-bits/GradientASCII')),
@@ -181,7 +182,7 @@ const ambientProps:Record<string,Record<string,unknown>>={
  'rb-balatro':{"mouseInteraction":false,"mouseStrength":0,"clickSwirl":false,"intro":false,"maxDevicePixelRatio":1},
 };
 class BackgroundBoundary extends Component<{children:ReactNode;fallback:ReactNode},{failed:boolean}>{state={failed:false};static getDerivedStateFromError(){return {failed:true};}render(){return this.state.failed?this.props.fallback:this.props.children;}}
-export function ReactBitsBackground({value,animated,light}:{value:ReactBitsBackgroundId;animated:boolean;light:boolean}){
+export function ReactBitsBackground({value,animated,light,settings}:{settings?:ShaderValues;value:ReactBitsBackgroundId;animated:boolean;light:boolean}){
  const [failed,setFailed]=useState(false);useEffect(()=>setFailed(false),[value]);
  const choice=REACT_BITS_BACKGROUNDS.find(o=>o.value===value);if(!choice)return null;
  const poster=<img className="size-full object-cover" src={`/backgrounds/react-bits/${choice.slug}.jpg`} alt=""/>;
@@ -197,5 +198,5 @@ export function ReactBitsBackground({value,animated,light}:{value:ReactBitsBackg
   'rb-floating-lines':{linesGradient:['#9a91bd','#779eab','#d0b6bc'],brightness:1.5,lineWidth:1.5,depthOfField:.15,topWavePosition:{x:0,y:.6,rotate:-.4},middleWavePosition:{x:0,y:0,rotate:.2},bottomWavePosition:{x:0,y:-.6,rotate:-1}},
   'rb-grid-motion':{items:['balatro','silk','aurora','threads','waves','iridescence'].map(n=>({src:`/backgrounds/react-bits/${n}.jpg`})),tilt:0,parallax:0,spotlight:0},
  };
- return <BackgroundBoundary key={value} fallback={poster}><Suspense fallback={poster}><Scene {...ambientProps[value]} {...specific[value]} {...(choice.engine==='webgpu'?{onError:()=>setFailed(true)}:{})}/></Suspense></BackgroundBoundary>;
+ return <BackgroundBoundary key={value} fallback={poster}><Suspense fallback={poster}><Scene {...ambientProps[value]} {...specific[value]} {...settings} {...(choice.engine==='webgpu'?{onError:()=>setFailed(true)}:{})}/></Suspense></BackgroundBoundary>;
 }
