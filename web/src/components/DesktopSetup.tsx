@@ -117,7 +117,7 @@ export function DesktopSetup({ children }: { children: ReactNode }) {
       {step === 3 && <section>
         <h1 id="setup-title">Make it yours.</h1>
         <p>Choose a starting theme. Every detail can be changed in Appearance later.</p>
-        <div className="desktop-setup-themes"><ThemeSelector className="grid grid-cols-3 gap-5 p-2" itemClassName="w-full" themes={APP_THEMES} value={theme} onChange={value => { setTheme(value); applyTheme(value); }} /></div>
+        <div className="desktop-setup-themes"><ThemeSelector className="grid grid-cols-4 gap-3 p-2" itemClassName="w-full" themes={APP_THEMES} value={theme} onChange={value => { setTheme(value); applyTheme(value); }} /></div>
         <p className="text-xs">Next, connect a provider in Settings or continue with your existing configuration. No model requests are made during setup.</p>
       </section>}
       {!status && <Button variant="outline" className="mt-5" onClick={() => void refresh()} disabled={busy}>{busy ? 'Checking setup…' : 'Retry connection'}</Button>}

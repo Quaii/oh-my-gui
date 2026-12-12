@@ -13,12 +13,8 @@
     />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <style>
-      html, body { background: #202020; margin: 0; }
-      html[data-theme="slate"], html[data-theme="slate"] body { background: #171b24; }
-      html[data-theme="ash"], html[data-theme="ash"] body { background: #20201f; }
-      html[data-theme="steel"], html[data-theme="steel"] body { background: #11171c; }
-      html[data-theme="daylight"], html[data-theme="daylight"] body { background: #f7f8fa; }
-      html:not(.dark), html:not(.dark) body { background:#f7f8fa; }
+      html, body { margin: 0; }
+      html, html body { background:var(--boot-panel,#0b0b0b); }
       #root:empty::after {content:"";position:fixed;inset:0;background:var(--boot-image,none) center/cover no-repeat;opacity:var(--background-opacity,.25);filter:blur(var(--background-blur,0px));mask-image:var(--background-mask,none);}
 
     </style>
@@ -26,9 +22,13 @@
       (function () {
         try {
           var t = localStorage.getItem("ompfe.theme");
-          if (!["dark","carbon","ash","steel","slate","forest","plum","espresso","daylight","linen","sage","mist","rose","sand"].includes(t)) t = "dark";
+          var legacy = {steel:"ink",slate:"ink",forest:"carbon",plum:"ink",espresso:"ash",mist:"frost",rose:"linen",sand:"linen"};
+          var panels = {dark:"#111112",carbon:"#0b0b0b",ash:"#20201f",ink:"#10111a",daylight:"#ffffff",linen:"#fffcf6",frost:"#f9fbff",sage:"#f9fcfb"};
+          if (Object.hasOwn(legacy,t)) t = legacy[t];
+          if (!Object.hasOwn(panels,t)) t = "carbon";
+          document.documentElement.style.setProperty("--boot-panel", panels[t]);
           document.documentElement.setAttribute("data-theme", t);
-          document.documentElement.classList.toggle("dark", !["daylight","linen","sage","mist","rose","sand"].includes(t));
+          document.documentElement.classList.toggle("dark", !["daylight","linen","sage","frost"].includes(t));
           var a=JSON.parse(localStorage.getItem("ompfe.custom-appearance")||"{}"),bg=localStorage.getItem("ompfe.ambience"),r=document.documentElement.style;
           var bits={"rb-gradient-ascii":"gradient-ascii","rb-flux-lines":"flux-lines","rb-pattern-waves":"pattern-waves","rb-micro-slats":"micro-slats","rb-shape-waves":"shape-waves","rb-aero-shards":"aero-shards","rb-ghost-fibers":"ghost-fibers","rb-crt-warp":"crt-warp","rb-molten-metal":"molten-metal","rb-gradient-waves":"gradient-waves","rb-web-threads":"web-threads","rb-topography":"topography","rb-light-tunnel":"light-tunnel","rb-sliced-waves":"sliced-waves","rb-acid-squares":"acid-squares","rb-scanner":"scanner","rb-ferrofluid":"ferrofluid","rb-lightfall":"lightfall","rb-liquid-ether":"liquid-ether","rb-prism":"prism","rb-dark-veil":"dark-veil","rb-light-pillar":"light-pillar","rb-antigravity":"antigravity","rb-silk":"silk","rb-floating-lines":"floating-lines","rb-side-rays":"side-rays","rb-light-rays":"light-rays","rb-pixel-blast":"pixel-blast","rb-color-bends":"color-bends","rb-line-waves":"line-waves","rb-radar":"radar","rb-soft-aurora":"soft-aurora","rb-magic-rings":"magic-rings","rb-aurora":"aurora","rb-plasma":"plasma","rb-plasma-wave":"plasma-wave","rb-particles":"particles","rb-gradient-blinds":"gradient-blinds","rb-grainient":"grainient","rb-grid-scan":"grid-scan","rb-beams":"beams","rb-pixel-snow":"pixel-snow","rb-lightning":"lightning","rb-prismatic-burst":"prismatic-burst","rb-galaxy":"galaxy","rb-dither":"dither","rb-faulty-terminal":"faulty-terminal","rb-ripple-grid":"ripple-grid","rb-dot-field":"dot-field","rb-dot-grid":"dot-grid","rb-threads":"threads","rb-hyperspeed":"hyperspeed","rb-iridescence":"iridescence","rb-waves":"waves","rb-magnet-lines":"magnet-lines","rb-grid-distortion":"grid-distortion","rb-ballpit":"ballpit","rb-orb":"orb","rb-letter-glitch":"letter-glitch","rb-grid-motion":"grid-motion","rb-shape-grid":"shape-grid","rb-liquid-chrome":"liquid-chrome","rb-balatro":"balatro"};
           var image=bits[bg]?"/backgrounds/react-bits/"+bits[bg]+".jpg":["ember","ocean","aurora","dusk","moss","blush","silver"].includes(bg)?"/backgrounds/23rd/"+bg+".jpg":"";

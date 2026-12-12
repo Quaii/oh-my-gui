@@ -59,14 +59,11 @@ export function AppearanceControls({expanded=false}:{expanded?:boolean}={}) {
   const { custom,theme, ambience, animated, setAmbience, setAnimated } = useAppearance();
   const [adjustment,setAdjustment]=useState({backgroundFade:custom.backgroundFade,backgroundBlur:custom.backgroundBlur});
   useEffect(()=>setAdjustment({backgroundFade:custom.backgroundFade,backgroundBlur:custom.backgroundBlur}),[custom.backgroundFade,custom.backgroundBlur]);
-  const [scheme,setScheme]=useState(()=>isLightTheme(theme)?"light":"dark");
-  useEffect(()=>setScheme(isLightTheme(theme)?"light":"dark"),[theme]);
   return (
     <div className={expanded?"appearance-controls appearance-controls-expanded":"appearance-controls space-y-6"}>
       <div>
         <div className="mb-3 flex items-center gap-2 text-[13px] font-medium"><Moon className="size-4 text-muted-foreground" /> Colour scheme</div>
-        <div className="mb-4 flex gap-1 rounded-lg bg-secondary/60 p-1" role="group" aria-label="Color mode">{["light","dark"].map(mode=><button key={mode} onClick={()=>{setScheme(mode);applyTheme(mode==="light"?"daylight":"dark");}} aria-pressed={scheme===mode} className={`flex-1 rounded-md py-1.5 text-xs capitalize transition-colors ${scheme===mode?"bg-background shadow-sm":"text-muted-foreground"}`}>{mode}</button>)}</div>
-        <ThemeSelector themes={APP_THEMES.filter(t=>t.mode===scheme)} value={theme} onChange={applyTheme} labels className="w-full flex-wrap gap-x-4 gap-y-5" itemClassName="w-full" />
+        <ThemeSelector themes={APP_THEMES} value={theme} onChange={applyTheme} labels className="w-full flex-wrap gap-x-4 gap-y-5" itemClassName="w-full" />
       </div>
       <div>
         <div className="mb-3 flex items-center gap-2 text-[13px] font-medium"><Waves className="size-4 text-muted-foreground" /> Background</div>

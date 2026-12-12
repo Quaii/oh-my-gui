@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectTrigger, SelectContent, SelectItem, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { getAppearance, saveAppearance, DEFAULT_APPEARANCE, validateAppearance, type CustomAppearance, type AppearanceColor } from "@/lib/appearance";
-import { getTheme, applyTheme, APP_THEMES } from "@/lib/theme";
+import { getTheme, applyTheme, resolveTheme, APP_THEMES } from "@/lib/theme";
 import { getAmbience, importedBackground } from "../Appearance";
 import { Notice } from "./ManagementShared";
 import { SettingsHeading } from "./SettingsHeading";
@@ -39,10 +39,11 @@ export function AppearanceEditor() {
  async function importTheme(f:File) {
   if(f.size>3_100_000)throw Error("Theme file is too large");
   const data=JSON.parse(await f.text()), valid=validateAppearance(data.appearance);
-  if(!APP_THEMES.some(t=>t.value===data.theme))throw Error("Unknown base theme");
+  const theme=resolveTheme(data.theme);
+  if(!theme)throw Error("Unknown base theme");
   if(data.background!==undefined)localStorage.setItem("ompfe.ambience",importedBackground(data.background));
   if(typeof data.animated==="boolean")localStorage.setItem("ompfe.ambience.motion",data.animated?"1":"0");
-  saveAppearance(valid);applyTheme(data.theme);setError("");
+  saveAppearance(valid);applyTheme(theme);setError("");
  }
  return <div className="settings-stack">
   <SettingsHeading title="Customize this theme" description="Changes apply across this workspace and are saved on this device." action={<Button variant="ghost" size="sm" onClick={()=>saveAppearance(DEFAULT_APPEARANCE)}>Reset</Button>} />
