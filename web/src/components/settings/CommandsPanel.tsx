@@ -1,3 +1,4 @@
+import {SettingsFilter} from "./SettingsHeading";
 import {useEffect} from "react";
 import { useMemo, useState, useSyncExternalStore } from "react";
 import type { Setting } from "../../lib/settings";
@@ -55,12 +56,12 @@ export function CommandsPanel({
   return (
     <div className="settings-stack">
       <div className="settings-toolbar flex flex-wrap items-center gap-2">
-        <Input
+        <SettingsFilter
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder="Filter commands…"
           aria-label="Filter commands"
-          className="w-56 max-w-full"
+          
         />
         <Segmented value={prefs.mode} options={[{ value: "curated", label: "Curated" }, { value: "all", label: "All" }]}
           onChange={mode => setPalettePrefs({ mode: mode === "all" ? "all" : "curated" })} />

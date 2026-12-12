@@ -1,3 +1,4 @@
+import {SettingsFilter} from "@/components/settings/SettingsHeading";
 import {useSmoothWheel} from "@/lib/use-smooth-wheel";
 import {DesktopWindowControls,dragDesktopWindow} from "../components/DesktopWindowControls";
 import {PageTransition} from '../components/transitions/page-transition';
@@ -347,7 +348,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
             ) : panel === "tools" ? (
               <ToolsPanel settingsLoading={loading && !payload} settings={settings} chatKey={chat.loaded ? chat.key : null} onSave={save} onReset={reset} />
             ) : panel === "skills" ? (
-              <SkillsPanel openMarketplace={() => selectPanel("extensions")} cwd={info?.cwd ?? ""} settingsLoading={loading && !payload} settings={settings} onSave={save} onReset={reset} />
+              <SkillsPanel cwd={info?.cwd ?? ""} settingsLoading={loading && !payload} settings={settings} onSave={save} onReset={reset} />
             ) : panel === "mcp" ? (
               <McpPanel cwd={info?.cwd ?? ""} projectPath={info?.projectPath} onRestart={onRestart} />
             ) : panel === "commands" ? (
@@ -466,7 +467,7 @@ function ProvidersPanel({
 }) {
   const [filter,setFilter]=useState("");
   return (
-    <div className="settings-card-stack"><SettingsHeading title="Provider accounts" action={<Input value={filter} onChange={e=>setFilter(e.target.value)} aria-label="Filter providers" placeholder="Find a provider…" className="h-9 max-w-64 rounded-xl"/>} />
+    <div className="settings-card-stack"><SettingsHeading title="Provider accounts"/><div className="settings-toolbar"><SettingsFilter value={filter} onChange={e=>setFilter(e.target.value)} aria-label="Filter providers" placeholder="Find a provider…"/></div>
       <SkeletonReveal loading={loading} skeleton={<ProviderSkeleton/>} label="Loading provider accounts"><div className="settings-card-stack">
         {providers.filter(p=>`${p.name} ${p.id}`.toLowerCase().includes(filter.toLowerCase())).map((p) => (
           <ProviderAccounts key={p.id} provider={p} onCredentialsChanged={onCredentialsChanged} />

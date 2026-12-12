@@ -1,7 +1,8 @@
+import {SettingsFilter} from "./SettingsHeading";
 import { minimumDownloads, minimumStars, type Listing } from "../../../../shared/marketplace";
 import { PanelSkeleton } from "@/components/ui/loading-shapes";
 import { SlidingTabs } from "@/components/ui/sliding-tabs";
-import { Package, Download, ExternalLink } from "lucide-react";
+import { Package, Download, ExternalLink, RefreshCw } from "lucide-react";
 import { SettingsHeading } from "./SettingsHeading";
 import { useEffect, useState, useRef } from "react";
 import { get, post } from "@/lib/api";
@@ -171,15 +172,12 @@ export default function ExtensionsPanel({ cwd, projectPath, onRestart }: { cwd: 
     <Notice error={pending || config ? undefined : failure} text={notice}/>
     <div className="settings-toolbar flex flex-wrap items-center gap-3">
       <SlidingTabs value={view} onChange={setView} label="Marketplace" controls="package-library"
-        tabs={[{id:"browse",label:"Discover"},{id:"reviewed",label:"Installable"},{id:"installed",label:"Installed · "+packages.length}]}/>
+        tabs={[{id:"browse",label:gallery?"Discover · "+gallery.total.toLocaleString():"Discover"},{id:"reviewed",label:"Installable"},{id:"installed",label:"Installed · "+packages.length}]}/>
       {view==="browse" && <Input className="min-w-48 flex-1" aria-label="Search Pi packages" placeholder="Search Pi packages…" value={query} onChange={e=>setQuery(e.target.value)}/>}
     </div>
     <div id="package-library" className="settings-stack">
     {view==="browse"?<>
-      <div className="flex items-center justify-between gap-3">
-        <p className="settings-status" role="status">{gallery?gallery.total.toLocaleString()+" packages on npm":searchError?"Catalog unavailable":"Searching npm…"}</p>
-        <Button size="sm" variant="secondary" disabled={searching} onClick={()=>void search()}>Refresh</Button>
-      </div>
+      <span className="sr-only" role="status">{gallery?gallery.total+" results":"Searching npm…"}</span>
       <Notice error={searchError}/>
       {!gallery && searching && <PanelSkeleton panel="extensions"/>}
       <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr))]">

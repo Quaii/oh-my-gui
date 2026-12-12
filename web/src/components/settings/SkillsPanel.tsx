@@ -1,3 +1,5 @@
+import {toast} from "sonner";
+import {SettingsFilter} from "./SettingsHeading";
 import { PanelSkeleton } from "@/components/ui/loading-shapes";
 import { NativeSettingsSkeleton } from "@/components/ui/native-settings-skeleton";
 import { Select,SelectContent,SelectItem,SelectTrigger,SelectValue } from "@/components/ui/select";
@@ -27,14 +29,12 @@ interface SkillInfo {
 
 export function SkillsPanel({
   settings,
-  openMarketplace,
   cwd,
   settingsLoading=false,
   onSave,
   onReset,
 }: {
   settings: Setting[];
-  openMarketplace: () => void;
   cwd: string;
   settingsLoading?:boolean;
   onSave: (key: string, value: unknown) => void;
@@ -66,7 +66,7 @@ export function SkillsPanel({
       });
       if (controller.signal.aborted) return;
       setSkills(r.skills);
-      if(refresh&&report)setStatus(`Scan complete · ${r.skills.length} skills found at ${new Date().toLocaleTimeString()}`);
+      if(refresh&&report)toast.success(`Scan complete · ${r.skills.length} skills found`,{position:"top-center",duration:2600});
       setIgnored(Array.isArray(r.ignored) ? r.ignored.filter(v=>typeof v === "string") : []);
       setErr(null);
     } catch (e: any) {
@@ -133,14 +133,8 @@ export function SkillsPanel({
   return (
     <div className="settings-stack">
       <div className="flex flex-col gap-2">
-        <p className="settings-status self-end">
-          {busy ? "Discovering skills" : `${skills.length} skills · ${disabled.size} hidden`}
-        </p>
-        <div className="settings-toolbar flex flex-wrap items-center gap-3">
-          <div className="relative min-w-[200px] flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input value={q} onChange={event => setQ(event.target.value)} placeholder="Search skills" aria-label="Search skills" className="pl-9" />
-          </div>
+        <div className="settings-toolbar">
+          <SettingsFilter value={q} onChange={event=>setQ(event.target.value)} placeholder="Search skills" aria-label="Search skills"/>
           {(source!=="all" || new Set(skills.map(s=>s.source)).size>1) && <Select value={source} onValueChange={setSource}>
             <SelectTrigger aria-label="Skill source" className="w-40"><SelectValue /></SelectTrigger>
             <SelectContent>
@@ -156,11 +150,8 @@ export function SkillsPanel({
               <SelectItem value="hidden">Hidden</SelectItem>
             </SelectContent>
           </Select>
-          <Btn onClick={() => load(true)} disabled={busy}>
-            <RefreshCw className={`size-4 ${busy ? "animate-spin" : ""}`} />
-            {busy ? "Scanning" : "Rescan"}
-          </Btn>
-          <Button type="button" variant="outline" onClick={openMarketplace}><Plus className="size-4" /> Browse marketplace</Button>
+          <span className="settings-status">{skills.length} skills · {disabled.size} hidden</span>
+          <Button size="icon" title="Rescan skills" aria-label="Rescan skills" onClick={()=>load(true)} disabled={busy}><RefreshCw className={busy?"animate-spin":""}/></Button>
         </div>
       </div>
       {err && <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11.5px] text-rose-200">{err}</div>}

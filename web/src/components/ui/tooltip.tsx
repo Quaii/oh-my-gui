@@ -31,7 +31,7 @@ function TooltipTrigger({
 
 function TooltipContent({
   className,
-  sideOffset = 4,
+  sideOffset = 7,
   children,
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Content>) {
@@ -47,9 +47,7 @@ function TooltipContent({
         {...props}
       >
         {children}
-        <TooltipPrimitive.Arrow asChild width={16} height={6}>
-          <span data-slot="tooltip-tail" aria-hidden="true" />
-        </TooltipPrimitive.Arrow>
+
       </TooltipPrimitive.Content>
     </TooltipPrimitive.Portal>
   )

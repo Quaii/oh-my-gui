@@ -104,11 +104,11 @@ export function SettingsNavigation({panel,onSelect,collapsed,onToggle,onBack,loc
      const rect=viewport.getBoundingClientRect();
      const scale=rect.height/viewport.clientHeight || 1;
      const delta=Math.min(list.getBoundingClientRect().bottom-rect.bottom+12,trigger.getBoundingClientRect().top-rect.top-8);
-     if(delta>1)viewport.scrollBy({top:delta/scale,behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"});
+     if(delta>1)viewport.scrollBy({top:delta/scale,behavior:"instant"});
    };
-   const frame=requestAnimationFrame(reveal);
-   list.addEventListener("animationend",reveal);
-   return ()=>{cancelAnimationFrame(frame);list.removeEventListener("animationend",reveal);};
+   const observer=new ResizeObserver(reveal);
+   observer.observe(list);reveal();
+   return ()=>observer.disconnect();
  },[advancedOpen,collapsed]);
 
  function renderItem(item: PanelItem) {

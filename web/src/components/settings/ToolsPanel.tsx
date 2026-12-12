@@ -1,3 +1,4 @@
+import {SettingsFilter} from "./SettingsHeading";
 import { Check } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { ToolsSkeleton } from "@/components/ui/loading-shapes";
@@ -55,12 +56,12 @@ export function ToolsPanel({
   return (
     <div className="settings-stack">
       <div className="settings-toolbar flex flex-wrap items-center gap-3">
-        <Input
+        <SettingsFilter
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder="Search tools…"
           aria-label="Search tools"
-          className="min-w-52 flex-1 text-[13px]"
+          
         />
         <span className="settings-status">{tools.length} built-in tools{live ? ` · ${live.length} active in this session` : ""}</span>
       </div>

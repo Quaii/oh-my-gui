@@ -1,3 +1,4 @@
+import {SettingsFilter} from "./SettingsHeading";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,11 +30,11 @@ export function ChatModelVisibility({ models, hidden, onChange }: {
 
   return (
     <section className="settings-card-stack">
-      <SettingsHeading title="Chat model selector" description="Show or hide models in the chat picker." />
-      <div className="flex flex-wrap items-center gap-2">
-        <Input value={filter} onChange={event => setFilter(event.target.value)} placeholder="Filter models" aria-label="Filter chat models" className="w-56 max-w-full"/>
+      <SettingsHeading title="Chat models" description="Show or hide models in the chat picker." />
+      <div className="settings-toolbar">
+        <SettingsFilter value={filter} onChange={event => setFilter(event.target.value)} placeholder="Filter models" aria-label="Filter chat models" />
         <Button variant="ghost" size="sm" disabled={!hidden.length} onClick={() => save([])}>Show all models</Button>
-        {models.length > 0 && <span className="ml-auto text-xs text-muted-foreground">{visibleChatModels(models, hidden).length} of {models.length} shown</span>}
+        {models.length > 0 && <span className="settings-status">{visibleChatModels(models, hidden).length} of {models.length} shown</span>}
       </div>
       <Notice error={error}/>
       {filtered.length === 0 ? (

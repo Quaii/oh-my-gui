@@ -1,3 +1,8 @@
+import {Search} from "lucide-react";
+import {Input} from "@/components/ui/input";
+export function SettingsFilter(props:React.ComponentProps<typeof Input>){
+  return <div className="settings-filter"><Search aria-hidden/><Input {...props}/></div>;
+}
 import type { ReactNode } from "react";
 
 export function SettingsHeading({ title, description, action, level = "h2" }: {
