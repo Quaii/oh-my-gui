@@ -25,6 +25,7 @@ const advanced = {
 export const SETTINGS_GROUPS = [
   { section: "Application", items: [
     { id: "appearance", label: "Appearance", icon: Palette },
+    { id: "notifications", label: "Notifications", icon: MessagesSquare },
     { id: "usage", label: "Usage", icon: ChartNoAxesCombined },
     { id: "skills", label: "Skills", icon: Library },
     { id: "context-files", label: "Prompts & rules", icon: FileText },
@@ -38,11 +39,11 @@ export const SETTINGS_GROUPS = [
   ] },
   { section: "Agent", items: [
     { id: "presets", label: "Pi presets", icon: SlidersHorizontal },
-    { id: "interaction", label: "Interaction", icon: MousePointer2 },
+    { id: "interaction", label: "Agent behavior", icon: MousePointer2 },
     { id: "tools", label: "Tools", icon: Wrench },
     { id: "commands", label: "Commands", icon: Command },
-    { id: "context", label: "Context", icon: Library },
-    { id: "shell", label: "Shell", icon: Terminal },
+    { id: "context", label: "History & context", icon: Library },
+    { id: "shell", label: "Terminal & scripts", icon: Terminal },
   ] },
   { section: "System", items: [
     { id: "network", label: "Network", icon: Network },

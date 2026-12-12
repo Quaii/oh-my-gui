@@ -2,12 +2,12 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { AGENT_DIR } from "./sessions.ts";
 import { DEFAULT_CONTROL_CONFIG, type WebControlConfig } from "../../shared/control.ts";
-import { validateFeatures } from "../../shared/presets.ts";
+import { presets, validateFeatures } from "../../shared/presets.ts";
 
 export const CONTROL_PATH = process.env.OMP_WEB_CONTROL_PATH || path.join(AGENT_DIR, "web-control.json");
 export async function readControl(): Promise<WebControlConfig> {
-  try { return validateControl(JSON.parse(await fs.readFile(CONTROL_PATH, "utf8"))); }
-  catch (error: any) { if (error.code === "ENOENT") return structuredClone(DEFAULT_CONTROL_CONFIG); throw error; }
+  try { return {features: [...presets.Recommended], ...validateControl(JSON.parse(await fs.readFile(CONTROL_PATH, "utf8")))}; }
+  catch (error: any) { if (error.code === "ENOENT") return {...structuredClone(DEFAULT_CONTROL_CONFIG),features:[...presets.Recommended]}; throw error; }
 }
 export function validateControl(value: any): WebControlConfig {
   // Legacy OMP-era configs may still carry personas/defaultPersona; ignore them.

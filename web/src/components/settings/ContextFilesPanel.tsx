@@ -1,3 +1,5 @@
+import { Maximize2 } from "lucide-react";
+import { SettingsFilter } from "./SettingsHeading";
 import { PanelSkeleton } from "@/components/ui/loading-shapes";
 import { useEffect, useState } from "react";
 import { get, put } from "@/lib/api";
@@ -18,7 +20,12 @@ type ContextCatalog = {
   diagnostics: any[];
 };
 
-export default function ContextFilesPanel({ cwd, onRestart, chatKey }: { cwd: string; onRestart: () => void; chatKey?: string | null }) {
+export default function ContextFilesPanel({ cwd, onRestart, chatKey, flags, setFlags }: { flags:string[]; setFlags:(flags:string[])=>void; cwd: string; onRestart: () => void; chatKey?: string | null }) {
+  const [query,setQuery]=useState("");
+  const loadingOptions=[
+    {label:"Load personal and project rules",flags:["--no-context-files","-nc"]},
+    {label:"Load prompt templates",flags:["--no-prompt-templates","-np"]}
+  ];
   const [expanded,setExpanded]=useState(false);
   const { data, loading, error, setData } = useRemote(`/api/context?cwd=${encodeURIComponent(cwd)}`);
   const [catalog, setCatalog] = useState<ContextCatalog | null>(null);
@@ -59,19 +66,31 @@ export default function ContextFilesPanel({ cwd, onRestart, chatKey }: { cwd: st
   const saveButton=<Button disabled={busy||fileLoading||!id||!unsaved} onClick={save}>{busy?"Saving…":"Save file"}</Button>;
   return <section className="settings-stack"><Notice error={error || failure} text={notice} /><SkeletonReveal loading={loading} skeleton={<PanelSkeleton panel="context-files"/>} label="Loading context files"><div className="settings-card settings-card-stack">
     <h2 className="settings-heading-title">Rules and local prompts</h2>
+    <p className="text-sm text-muted-foreground">Personal files apply across projects. Project files apply only in the current folder. Restart the session to apply changes.</p>
+    {loadingOptions.map(option=><label key={option.label} className="flex items-center justify-between gap-4 text-sm">
+      {option.label}
+      <Switch checked={!flags.some(f=>option.flags.includes(f))} onCheckedChange={enabled=>{
+        const next=flags.filter(f=>!option.flags.includes(f));
+        setFlags(enabled?next:[...next,option.flags[0]]);
+      }}/>
+    </label>)}
+    <div className="settings-toolbar flex items-center gap-3">
+      <SettingsFilter aria-label="Filter rules and prompts" placeholder="Filter rules and prompts…" value={query} onChange={e=>setQuery(e.target.value)}/>
+      <Button size="icon" aria-label="Expand editor" title="Expand editor" disabled={fileLoading||!id} onClick={()=>setExpanded(true)}><Maximize2/></Button>
+    </div>
     <div className="max-h-60 overflow-y-auto">
-      {data?.files?.map((file:any)=><div key={file.id} className={"flex items-center gap-3 rounded-xl px-3 "+(file.id===id?"bg-secondary":"hover:bg-secondary/50")}>
+      {data?.files?.filter((file:any)=>file.name.toLowerCase().includes(query.trim().toLowerCase())).map((file:any)=><div key={file.id} className={"flex items-center gap-3 rounded-xl px-3 "+(file.id===id?"bg-secondary":"hover:bg-secondary/50")}>
         <button className="min-w-0 flex-1 truncate py-3 text-left text-sm" disabled={busy||fileLoading||unsaved}
           aria-pressed={file.id===id} onClick={()=>{setId(file.id);setNotice("");}}>
-          <span className="mr-3 inline-block w-14 text-xs text-muted-foreground">{file.scope==="user"?"User":"Project"}</span>
+          <span className="mr-3 inline-block w-16 text-xs text-muted-foreground">{file.scope==="user"?"Personal":"Project"}</span>
           {file.name}{!file.exists?" · Create":""}
         </button>
-        {file.template && <Switch aria-label={"Enable "+file.name} checked={file.enabled} disabled={busy||fileLoading||unsaved} onCheckedChange={v=>toggle(file,v)}/>}
+        {file.template && <Switch aria-label={"Enable "+file.name} checked={file.enabled} disabled={busy||fileLoading||unsaved||flags.some(f=>loadingOptions[1].flags.includes(f))} onCheckedChange={v=>toggle(file,v)}/>}
       </div>)}
     </div>
     <div className="flex items-center justify-between gap-3">
       <span className="truncate text-sm font-medium">{data?.files?.find((f:any)=>f.id===id)?.name}{unsaved?" · Unsaved changes":""}</span>
-      <Button variant="secondary" disabled={fileLoading||!id} onClick={()=>setExpanded(true)}>Expand editor</Button>
+
     </div>
     <SkeletonReveal loading={fileLoading} skeleton={<SettingsSkeleton rows={2}/>} label="Reading context file">{editor(false)}</SkeletonReveal>
     <div className="flex flex-wrap gap-2">{saveButton}{unsaved&&<Button variant="ghost" disabled={busy} onClick={()=>setText(original)}>Discard changes</Button>}<Button variant="outline" disabled={busy||unsaved} onClick={onRestart}>Restart session</Button></div>

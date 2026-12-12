@@ -62,10 +62,11 @@ const PAGE_DESCRIPTIONS: Partial<Record<PanelId, string>> = {
   "mcp": "Connect tools and services to your agent.",
   "tools": "Manage the built-in tools available to new sessions.",
   "presets": "Choose the built-in features Pi should load for new conversations.",
+  "notifications": "Choose when you want desktop alerts from Oh My GUI.",
   "interaction": "Set how Pi handles messages and interacts with your project.",
   "commands": "Choose which slash commands appear when you type / in chat.",
-  "context": "Manage conversation history, summaries and storage.",
-  "shell": "Choose the shell and commands Pi uses to run local tasks.",
+  "context": "Set how Pi summarizes long chats. The context limit comes from the model you choose.",
+  "shell": "Choose which shell runs local commands and how Pi starts it.",
   "extensions": "Browse Pi packages from npm and manage your installations.",
   "network": "Proxy, transport and timeout settings for provider requests.",
   "all": "Launch overrides take priority. Startup settings take effect after restarting the session."
@@ -140,6 +141,12 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
   const lastProviderStatus = useRef<string | undefined>(undefined);
   const providerView = useRef({ panel, key: chat.key, loaded: chat.loaded });
   providerView.current = { panel, key: chat.key, loaded: chat.loaded };
+  const [pendingReload,setPendingReload] = useState<string|null>(null);
+  useEffect(()=>{
+    if(pendingReload===null || chat.running || chat.state?.isStreaming) return;
+    setPendingReload(null);
+    if(chat.loaded && chat.key===pendingReload) onRestart();
+  },[pendingReload,chat.running,chat.loaded,chat.key,chat.state?.isStreaming,onRestart]);
   const [flagDraft, setFlagDraft] = useState(formatLaunchArgs(flags));
   const [cfg, setCfg] = useState<any>(config);
   const [raw, setRaw] = useState<string>(config?.text ?? "");
@@ -319,10 +326,11 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
             ) : panel === "usage" ? (<UsagePanel title={current} description={pageDescription} />
             ) : panel === "routing" ? (<RoutingPanel chatKey={chat.loaded ? chat.key : null} />
             ) : panel === "extensions" ? (<ExtensionsPanel cwd={info?.cwd || ""} projectPath={info?.projectPath} onRestart={onRestart} />
-            ) : panel === "context-files" ? (<ContextFilesPanel cwd={info?.cwd || ""} onRestart={onRestart} chatKey={chat.loaded ? chat.key : null} />
+            ) : panel === "context-files" ? (<ContextFilesPanel flags={flags} setFlags={next=>{setFlags(next);setFlagDraft(formatLaunchArgs(next))}} cwd={info?.cwd || ""} onRestart={onRestart} chatKey={chat.loaded ? chat.key : null} />
             ) : panel === "capabilities" ? (<CapabilitiesPanel chatKey={chat.loaded ? chat.key : null} />
             ) : panel === "models" ? (<div className="settings-stack"><ChatModelVisibility models={props.chatModels} hidden={props.hiddenChatModels} onChange={props.onChatModelsVisibilityChange}/><ModelRolesPanel settingsLoading={loading && !payload} chatKey={chat.loaded ? chat.key : null} settings={settings} onSave={save} /><ConfigList settings={tabSettings.filter(s=>s.key!=="modelRoles")} onSave={save} onReset={reset} /></div>
-            ) : panel === "presets" ? (<PresetSettings />
+            ) : panel === "notifications" ? (isDesktopHost() ? <DesktopNotificationSettings/> : <div className="settings-card">Notification controls are available in the desktop app.</div>
+            ) : panel === "presets" ? (<PresetSettings onApplied={()=>{if(chat.loaded)setPendingReload(chat.key)}} pending={pendingReload!==null} />
             ) : panel === "flags" ? (
               <FlagsPanel
                 flagDraft={flagDraft}
@@ -380,7 +388,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
             ) : tab ? (
               <div className="settings-stack">
                 {panel === "appearance" && <AppearancePanel />}
-                {panel === "interaction" && isDesktopHost() && <DesktopNotificationSettings />}
+
                 {panel === "appearance" ? <details className="harness-display-settings"><summary className="cursor-pointer py-3 text-[13px] text-muted-foreground">Harness display settings</summary>{preview ? <Empty>Available when a local Pi runtime is connected.</Empty> : <ConfigList settings={tabSettings} onSave={save} onReset={reset} hideAdvanced />}</details> : <ConfigList settings={tabSettings} onSave={save} onReset={reset} hideAdvanced />}
               </div>
             ) : (
@@ -397,9 +405,9 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
 
 /* ------------------------------------------------------------------ */
 
-function PresetSettings(){
-  const state=usePiPresets();
-  return <section className="settings-card settings-card-stack"><PiPresets state={state}/></section>;
+function PresetSettings({onApplied,pending}:{onApplied:()=>void;pending:boolean}){
+  const state=usePiPresets(onApplied);
+  return <section className="settings-card settings-card-stack"><PiPresets state={state}/>{pending && <p role="status">This session will reload when the current turn finishes.</p>}</section>;
 }
 
 function FlagsPanel({

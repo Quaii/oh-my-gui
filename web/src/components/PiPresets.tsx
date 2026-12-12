@@ -5,7 +5,7 @@ import { Switch } from "./ui/switch";
 import { featureKeys, features, presets, type Feature } from "../../../shared/presets";
 import type { WebControlConfig } from "../../../shared/control";
 
-export function usePiPresets() {
+export function usePiPresets(onApplied?:()=>void) {
   const [saved, setSaved] = useState<Feature[] | null>(null);
   const [selected, setSelected] = useState<Feature[]>([]);
   const [error, setError] = useState("");
@@ -15,8 +15,8 @@ export function usePiPresets() {
     let active = true;
     get<WebControlConfig>("/api/control").then(config => {
       if (!active) return;
-      setSelected(config.features ?? []);
-      setSaved(config.features ?? []);
+      setSelected(config.features ?? presets.Recommended);
+      setSaved(config.features ?? presets.Recommended);
     }).catch(error => { if (active) setError(error.message); });
     return () => { active = false; };
   }, []);
@@ -29,6 +29,7 @@ export function usePiPresets() {
       const result = await put<WebControlConfig>("/api/control", { features: selected });
       setSaved(result.features ?? []);
       setUpdated(true);
+      onApplied?.();
     } catch (error) {
       setError((error as Error).message);
       throw error;
@@ -65,7 +66,7 @@ export function PiPresets({ state, setup = false }: { state: ReturnType<typeof u
     </div>
     {!setup && <div className="flex flex-wrap items-center gap-3">
       <Button size="sm" disabled={busy || !state.dirty} onClick={() => void state.save().catch(() => {})}>{busy ? "Saving…" : "Save changes"}</Button>
-      <span className="text-xs text-muted-foreground" role="status">{state.updated && !state.dirty ? "Saved. Restart existing sessions to apply." : "Applies to new sessions in Oh My GUI."}</span>
+      <span className="text-xs text-muted-foreground" role="status">{state.updated && !state.dirty ? "Saved. New sessions will use these features." : "Applies to new sessions in Oh My GUI."}</span>
     </div>}
     {!setup && error && <p role="alert" className="text-xs text-destructive">{error}</p>}
   </div>;

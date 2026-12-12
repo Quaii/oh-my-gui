@@ -13,7 +13,7 @@
 .t-skel-skeleton {
   z-index: 1;
   opacity: 1;
-  filter: blur(0);
+  filter: none;
   transition:
     opacity var(--reveal-dur) var(--reveal-ease),
     filter  var(--reveal-dur) var(--reveal-ease);
@@ -32,7 +32,7 @@
 }
 .t-skel.is-revealed > .t-skel-content {
   opacity: 1;
-  filter: blur(0);
+  filter: none;
 }
 /* Snap-back when replaying: kill transitions so the reverse
    (revealed → skeleton) is instant. Drop `.is-resetting`
