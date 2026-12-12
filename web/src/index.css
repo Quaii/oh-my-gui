@@ -794,7 +794,8 @@
 [data-slot=dialog-overlay] { backdrop-filter:blur(6px); }
 .settings-main [data-slot=toggle-group-item][data-state=on] { background:color-mix(in srgb,var(--primary) 12%,transparent);color:var(--primary);border-color:transparent;box-shadow:none; }
 .settings-main [data-slot=switch] { cursor:pointer; }
-[data-slot=canvas-node][data-selected] { box-shadow:0 0 0 2px color-mix(in srgb,var(--foreground) 18%,transparent); }
+[data-slot=canvas-node] {border-radius:var(--radius-card);outline:none;}
+[data-slot=canvas-node]>[data-slot=card] {border-radius:inherit;overflow:hidden;}
 @media(max-width:640px){[data-slot=prompt-box-actions]{gap:0}.composer-chip{max-width:140px}.composer-chip>span.max-w-\[170px\]{max-width:92px}.settings-main>header{gap:var(--space-2);padding-inline:var(--space-3)}}
 .composer-fast-control[aria-pressed=true] {
   color:var(--foreground);
@@ -1012,7 +1013,7 @@ html,body,#root {margin:0;padding:0;border:0;border-radius:0;}
   gap: var(--space-content);
 }
 .settings-group > header { margin-block-end: var(--space-content); }
-.settings-main :is(.settings-card, .appearance-options, .icon-theme-card, .workspace-floating-surface, [data-slot="canvas-node"]) {
+.settings-main :is(.settings-card, .appearance-options, .icon-theme-card, .workspace-floating-surface) {
   background: var(--sidebar);
   backdrop-filter: none;
 }
@@ -1230,12 +1231,18 @@ html,body,#root {margin:0;padding:0;border:0;border-radius:0;}
 .home-empty-card,.home-list-empty {padding:var(--space-card);font-size:13px;color:var(--muted-foreground);}
 @media (prefers-reduced-motion:reduce) {.home-work-card,.home-list-row {transition:none;}}
 
+.color-picker-popover.anchored-menu {animation:none;overflow:hidden;}
+.workspace-color-picker .react-colorful {width:100%;height:auto;gap:var(--space-3);touch-action:none;}
+.workspace-color-picker .react-colorful__saturation {flex:none;width:100%;aspect-ratio:1;overflow:hidden;border:0;border-radius:var(--radius-item);}
+.workspace-color-picker :is(.react-colorful__hue,.react-colorful__alpha) {flex:0 0 16px;height:16px;border-radius:var(--radius-compact);}
+.workspace-color-picker .react-colorful__pointer {width:14px;height:14px;border:2px solid white;transition:none;pointer-events:none;}
+.workspace-color-picker .react-colorful__interactive:focus .react-colorful__pointer {transform:translate(-50%,-50%);}
 .color-picker-trigger {width:34px;height:34px;flex-shrink:0;border-radius:var(--radius-item);cursor:pointer;}
-.workspace-color-picker .react-colorful {width:100%;height:250px;gap:var(--space-4);}
-.workspace-color-picker .react-colorful__saturation {border-radius:var(--radius-floating);border:0;}
-.workspace-color-picker .react-colorful__hue,.workspace-color-picker .react-colorful__alpha {height:16px;flex-basis:16px;flex-shrink:0;border-radius:var(--radius-round);}
-.workspace-color-picker .react-colorful__last-control {border-radius:var(--radius-round);}
-.workspace-color-picker .react-colorful__pointer {width:16px;height:16px;border-width:2px;}
+
+
+
+
+
 .workspace-background-tint {position:absolute;inset:0;background:var(--background-tint,var(--background));opacity:var(--background-tint-opacity,0);pointer-events:none;}
 
 /* Cards are solid by default. Card glass and menu glass are independent preferences. */
@@ -1362,10 +1369,10 @@ html,body,#root {margin:0;padding:0;border:0;border-radius:0;}
 }
 .user-message>.message-actions {left:auto;right:0;}
 
-.workspace-color-picker .react-colorful {width:100%;height:auto;gap:var(--space-3);}
-.workspace-color-picker .react-colorful__saturation {flex:none;aspect-ratio:1;border-radius:var(--radius-item);}
-.workspace-color-picker .react-colorful__hue,.workspace-color-picker .react-colorful__alpha {height:14px;flex-basis:14px;border-radius:var(--radius-compact);}
-.workspace-color-picker .react-colorful__last-control {border-radius:var(--radius-compact);}
+
+
+
+
 .color-hex-input,.color-alpha-input {min-width:0;height:100%;background:transparent;border:0;border-radius:0;box-shadow:none;padding:0;outline:none;font-size:12px;color:var(--foreground);}
 .color-hex-input {flex:1;width:0;font-family:var(--workspace-code-font);}
 .color-alpha-input {width:28px;text-align:right;appearance:textfield;}
