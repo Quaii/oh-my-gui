@@ -29,8 +29,23 @@ export function validateAppearance(input: any): CustomAppearance {
  result.image = input.image || ""; return result;
 }
 export function getAppearance(): CustomAppearance {try{return validateAppearance(JSON.parse(localStorage.getItem(APPEARANCE_KEY)||"{}"));}catch{return {...DEFAULT_APPEARANCE};}}
+let appliedBackdrop="";
+let backdropQueue=Promise.resolve();
+function syncBackdrop(a:CustomAppearance){
+ if(typeof window==="undefined" || !("__OMG_ACRYLIC__" in window))return;
+ const blur=a.translucentSidebar ? a.sidebarBlur??24 : 0;
+ const action=blur===0?"backdrop-clear":blur<24?"backdrop-blur":"backdrop-acrylic";
+ if(action===appliedBackdrop)return;
+ appliedBackdrop=action;
+ backdropQueue=backdropQueue.then(async()=>{
+   if(action!==appliedBackdrop)return;
+   const res=await fetch("/api/desktop/window",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action})});
+   if(!res.ok)throw Error("Backdrop unavailable");
+ }).catch(()=>{if(action===appliedBackdrop)appliedBackdrop="";});
+}
 export function applyCustomAppearance() {
  const a=getAppearance(), root=document.documentElement;
+ syncBackdrop(a);
  const sidebar=APP_THEMES.find(t=>t.value===a.sidebarTheme);
  root.style.setProperty("--nav-opacity",String((a.sidebarOpacity??65))+"%");
  root.style.setProperty("--nav-blur",String(a.sidebarBlur??24)+"px");

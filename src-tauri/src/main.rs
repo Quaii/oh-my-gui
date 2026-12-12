@@ -257,6 +257,16 @@ fn start_backend(
                                     .store(true, Ordering::SeqCst);
                                 let _ = window.close();
                             }
+                            #[cfg(windows)]
+                            Some(mode @ ("backdrop-clear" | "backdrop-blur" | "backdrop-acrylic")) if !installer => {
+                                use tauri::window::{Effect, EffectsBuilder};
+                                // Remove the previous DWM material before changing composition APIs.
+                                let _ = window.set_effects(None);
+                                if mode != "backdrop-clear" {
+                                    let effect = if mode == "backdrop-blur" { Effect::Blur } else { Effect::Acrylic };
+                                    let _ = window.set_effects(EffectsBuilder::new().effect(effect).build());
+                                }
+                            }
                             Some("sync-state") => sync_window_state(&window),
                             _ => {}
                         }

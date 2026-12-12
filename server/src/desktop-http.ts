@@ -79,7 +79,7 @@ export function desktopWindowRequest(req: http.IncomingMessage, res: http.Server
   }
   if(process.env.OMP_DESKTOP_TOKEN && url.pathname==="/api/desktop/window" && req.method==="POST"){
     void readBody(req,1024).then(body=>{
-      if(!["hide","drag","minimize","toggle-maximize","close","close-confirmed","sync-state","ready"].includes(body.action) ||
+      if(!["hide","drag","minimize","toggle-maximize","close","close-confirmed","sync-state","ready","backdrop-clear","backdrop-blur","backdrop-acrylic"].includes(body.action) ||
         (body.action === 'ready' && !['installer','setup','workspace'].includes(body.mode))) {
         json(res,400,{error:"Invalid window action"});return;
       }
