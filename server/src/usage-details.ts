@@ -1,3 +1,4 @@
+import { sessionUsage } from "./sessions.ts";
 import { usagePricing } from "./usage-pricing.ts";
 import { calculateCost } from "@earendil-works/pi-ai";
 import { ModelRegistry } from "@earendil-works/pi-coding-agent";
@@ -61,23 +62,16 @@ export async function readUsageDetails(agentDir: string, timeZone = "UTC", now =
   let longestSessionMs = 0;
 
   for (const file of await sessionFiles(sessionsDir ?? path.join(agentDir, "sessions"), !sessionsDir)) {
-    let text: string;
-    try { text = await fs.readFile(file, "utf8"); } catch { continue; }
+    const records = await sessionUsage(file).catch(() => []);
     let sessionMs = 0;
-    for (const line of text.split("\n")) {
-      if (!line.trim()) continue;
-      let entry: any;
-      try { entry = JSON.parse(line); } catch { continue; }
-      const message = entry?.type === "message"
-        ? (["assistant", "toolResult"].includes(entry.message?.role) ? entry.message : null)
-        : (["usage", "compaction", "branch_summary"].includes(entry?.type) ? entry : null);
-      if (!message?.usage) continue;
+    for (const entry of records) {
+      const message = entry.message;
       const usage = message.usage;
       const stamp = num(message.timestamp) || Date.parse(entry.timestamp) || 0;
       if (!stamp) continue;
       const summary = entry.type === "compaction" ? "Context compaction" : entry.type === "branch_summary" ? "Branch summary" : "";
-      const provider = String(message.provider || entry.provider || (summary ? "Pi" : "Unattributed"));
-      const model = String(message.model || message.modelId || entry.modelId || summary || "Unattributed");
+      const provider = String(message.provider || (summary ? "Pi" : "Unattributed"));
+      const model = String(message.model || summary || "Unattributed");
       const input = num(usage.input), output = num(usage.output), cacheRead = num(usage.cacheRead), cacheWrite = num(usage.cacheWrite);
       const reported = usage.cost?.totalFromProvider === true && Number.isFinite(usage.cost.total);
       let cost = reported ? usage.cost.total : num(usage.cost) || num(usage.cost?.total) || ["input","output","cacheRead","cacheWrite"].reduce((sum,k)=>sum+num(usage.cost?.[k]),0);

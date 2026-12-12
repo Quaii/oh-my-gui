@@ -42,60 +42,125 @@ function textOf(content: unknown): string {
     .trim();
 }
 
-async function readJsonl(file: string, maxLines = 4000): Promise<any[]> {
-  const raw = await fs.readFile(file, "utf8");
-  const out: any[] = [];
-  let start = 0;
-  let lines = 0;
-  while (start < raw.length && lines < maxLines) {
-    const nl = raw.indexOf("\n", start);
-    const end = nl === -1 ? raw.length : nl;
-    const line = raw.slice(start, end).trim();
-    start = end + 1;
-    lines++;
-    if (!line) continue;
-    try {
-      out.push(JSON.parse(line));
-    } catch {}
+// Cache metadata and usage only. Never retain prompts, tool payloads or images here.
+type UsageRecord = {
+  type: string;
+  timestamp: string;
+  message: {
+    provider?: string; model?: string; timestamp?: number; durationMs?: number;
+    usage: any;
+  };
+};
+type IndexedSession = {
+  signature: string;
+  identity: string;
+  bytes: number;
+  boundary: Buffer;
+  summary: SessionSummary | null;
+  usage: UsageRecord[];
+};
+const summaries = new Map<string, IndexedSession>();
+const reading = new Map<string, Promise<IndexedSession>>();
+let cachedUsage = 0;
+
+async function indexFile(file: string): Promise<IndexedSession> {
+  const stat = await fs.stat(file);
+  const identity = `${stat.dev}:${stat.ino}:${stat.birthtimeMs}`;
+  const signature = `${identity}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`;
+  const previous = summaries.get(file);
+  if (previous?.signature === signature) return previous;
+
+  const handle = await fs.open(file, "r");
+  try {
+    let summary: SessionSummary | null = null;
+    let usage: UsageRecord[] = [];
+    let offset = 0;
+    // Pi appends complete JSON lines. On truncation, replacement, a partial
+    // last line or a changed boundary, fall back to a clean read.
+    if (previous && previous.identity === identity && previous.bytes < stat.size &&
+        previous.summary && previous.boundary.at(-1) === 10) {
+      const probe = Buffer.alloc(previous.boundary.length);
+      await handle.read(probe, 0, probe.length, previous.bytes - probe.length);
+      if (probe.equals(previous.boundary)) {
+        offset = previous.bytes;
+        summary = { ...previous.summary, updatedAt: stat.mtime.toISOString() };
+        usage = previous.usage.slice();
+      }
+    }
+    const boundary = Buffer.alloc(Math.min(128, stat.size));
+    await handle.read(boundary, 0, boundary.length, stat.size - boundary.length);
+    let tail = "";
+    if (stat.size > offset) {
+      const input = handle.createReadStream({ start: offset, end: stat.size - 1, autoClose: false, encoding: "utf8" });
+      for await (const chunk of input) {
+        const lines = (tail + chunk).split("\n");
+        tail = lines.pop()!;
+        for (const line of lines) consume(line);
+      }
+      if (tail) consume(tail);
+    }
+
+    function consume(line: string) {
+      if (!line) return;
+      let entry: any;
+      try { entry = JSON.parse(line); } catch { return; }
+      if (!entry || typeof entry !== "object") return;
+      if (entry.type === "session" && typeof entry.id === "string" && !summary) {
+        summary = {
+          path: file, id: entry.id, cwd: entry.cwd ?? "", name: entry.name,
+          createdAt: entry.timestamp ?? stat.birthtime.toISOString(), updatedAt: stat.mtime.toISOString(),
+          messageCount: 0, preview: "", parentSession: entry.parentSession, version: entry.version,
+        };
+      }
+      if (summary) {
+        if (["session_info", "session_info_changed"].includes(entry.type) && typeof entry.name === "string") summary.name = entry.name;
+        if (entry.type === "title" && typeof entry.title === "string" && entry.title.trim()) summary.name = entry.title;
+        if (entry.type === "message" && entry.message) {
+          summary.messageCount++;
+          if (!summary.preview && entry.message.role === "user" && !entry.message.synthetic) {
+            summary.preview = textOf(entry.message.content).slice(0, 200).replace(/\s+/g, " ").trim();
+          }
+        }
+      }
+      const message = entry.type === "message"
+        ? (["assistant", "toolResult"].includes(entry.message?.role) ? entry.message : null)
+        : (["usage", "compaction", "branch_summary"].includes(entry.type) ? entry : null);
+      if (message?.usage) usage.push({
+        type: entry.type, timestamp: entry.timestamp,
+        message: { timestamp: message.timestamp, provider: message.provider || entry.provider,
+          model: message.model || message.modelId || entry.modelId, durationMs: message.durationMs, usage: message.usage },
+      });
+    }
+    const result = { signature, identity, bytes: stat.size, boundary, summary, usage };
+    cachedUsage += usage.length - (previous?.usage.length ?? 0);
+    summaries.delete(file);
+    summaries.set(file, result);
+    while (summaries.size > 4096 || cachedUsage > 100_000) {
+      const oldest = summaries.keys().next().value!;
+      cachedUsage -= summaries.get(oldest)!.usage.length;
+      summaries.delete(oldest);
+    }
+    return result;
+  } finally {
+    await handle.close();
   }
-  return out;
+}
+
+function indexed(file: string) {
+  const current = reading.get(file);
+  if (current) return current;
+  const pending = indexFile(file).finally(() => reading.delete(file));
+  reading.set(file, pending);
+  return pending;
 }
 
 export async function readSession(file: string): Promise<SessionSummary | null> {
-  try {
-    const stat = await fs.stat(file);
-    const entries = await readJsonl(file);
-    if (!entries.length) return null;
-    const headerType = entries[0];
-    if (headerType?.type !== "session" || typeof headerType.id !== "string") return null;
-    let name: string | undefined = headerType?.name;
-    let preview = "";
-    let messageCount = 0;
-    for (const e of entries) {
-      if (e.type === "session_info" || e.type === "session_info_changed") {
-        if (typeof e.name === "string") name = e.name;
-      }
-      if (e.type === "title" && typeof e.title === "string" && e.title.trim()) name = e.title;
-      if (e.type === "message" && e.message) {
-        messageCount++;
-        if (!preview && e.message.role === "user" && !e.message.synthetic) preview = textOf(e.message.content).slice(0, 200);
-      }
-    }
-    return {
-      path: file,
-      id: headerType?.id ?? path.basename(file, ".jsonl"),
-      cwd: headerType?.cwd ?? "",
-      name,
-      createdAt: headerType?.timestamp ?? stat.birthtime.toISOString(),
-      updatedAt: stat.mtime.toISOString(),
-      messageCount,
-      preview: preview.replace(/\s+/g, " ").trim(),
-      parentSession: headerType?.parentSession,
-      version: headerType?.version,
-    };
-  } catch {
-    return null;
-  }
+  const result = await indexed(file).catch(() => null);
+  return result?.summary ? { ...result.summary } : null;
+}
+
+export async function sessionUsage(file: string) {
+  return (await indexed(file)).usage;
 }
 
 export async function listSessions(cwd?: string): Promise<SessionSummary[]> {
@@ -111,7 +176,14 @@ export async function listSessions(cwd?: string): Promise<SessionSummary[]> {
       }
     } catch {}
   }
-  const all = (await Promise.all(files.map(readSession))).filter(Boolean) as SessionSummary[];
+  const all: SessionSummary[] = [];
+  let cursor = 0;
+  await Promise.all(Array.from({ length: Math.min(files.length, 8) }, async () => {
+    while (cursor < files.length) {
+      const session = await readSession(files[cursor++]);
+      if (session) all.push(session);
+    }
+  }));
   const filtered = cwd ? all.filter((s) => normalize(s.cwd) === normalize(cwd)) : all;
   filtered.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
   return filtered;
