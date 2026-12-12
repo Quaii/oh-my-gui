@@ -50,13 +50,13 @@ export function applyCustomAppearance() {
  root.style.setProperty("--nav-opacity",String((a.sidebarOpacity??65))+"%");
  root.style.setProperty("--nav-blur",String(a.sidebarBlur??24)+"px");
  const navColors:Record<string,string|undefined>={
-   surface:a.sidebar||sidebar?.colors.sidebar,
+   surface:(!a.translucentSidebar && a.sidebar)||sidebar?.colors.sidebar,
    text:sidebar?.foreground,
    muted:sidebar?.subtle,
    active:sidebar?.colors.strong,
    tile:sidebar?.colors.tile,
  };
- if(a.sidebar){
+ if(!a.translucentSidebar && a.sidebar){
    const [r,g,b]=[1,3,5].map(i=>parseInt(a.sidebar!.slice(i,i+2),16)/255);
    const linear=(v:number)=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4;
    const dark=.2126*linear(r)+.7152*linear(g)+.0722*linear(b)<.18;

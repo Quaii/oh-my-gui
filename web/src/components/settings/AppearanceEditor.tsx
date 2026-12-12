@@ -52,12 +52,12 @@ export function AppearanceEditor() {
    <Row label="Palette" hint="Use the workspace theme or choose a separate palette for navigation.">
     <Choice label="Sidebar palette" value={a.sidebarTheme??"auto"} options={[["auto","Match workspace"],...APP_THEMES.map((t):[string,string]=>[t.value,t.label])]} onChange={value=>update({sidebarTheme:value==="auto"?undefined:value,sidebar:undefined})}/>
    </Row>
-   <Row label="Sidebar color" hint="Custom colors automatically adjust the text contrast.">
+   {!a.translucentSidebar && <Row label="Sidebar color" hint="Custom colors automatically adjust the text contrast.">
     <div className="flex items-center gap-3">
       {a.sidebar && <Button variant="ghost" size="sm" onClick={()=>update({sidebar:undefined})}>Reset</Button>}
       <ColorPicker label="Sidebar color" value={a.sidebar||sidebar.colors.sidebar} onChange={sidebar=>update({sidebar})}/>
     </div>
-   </Row>
+   </Row>}
    <Row label="Frosted sidebar" hint={acrylic?"Choose a Windows backdrop and adjust its tint separately.":"Blur the workspace background behind navigation."}><Switch checked={a.translucentSidebar} onCheckedChange={translucentSidebar=>update({translucentSidebar})} aria-label="Frosted sidebar"/></Row>
    {a.translucentSidebar && ([
      ["sidebarOpacity","Sidebar opacity",65,100,"%"],
@@ -72,6 +72,21 @@ export function AppearanceEditor() {
      </div>
    </Row>}
   </Section>
+  <Section title="Surfaces & layout" icon={<PanelsTopLeft className="size-4 text-muted-foreground"/>}>
+   <Row label="UI scale"><Choice label="UI scale" value={a.scale} options={[85,90,100,110,120].map(v=>[v,`${v}%`])} onChange={v=>update({scale:Number(v)})}/></Row>
+   <Row label="Corner radius"><Choice label="Corner radius" value={a.radius} options={[[8,"Subtle · 8 px"],[12,"Soft · 12 px"],[18,"Rounded · 18 px"],[24,"Generous · 24 px"]]} onChange={v=>update({radius:Number(v)})}/></Row>
+   <Row label="Shadow"><Choice label="Shadow" value={a.shadow} options={[["none","None"],["soft","Soft"],["deep","Deep"]]} onChange={v=>update({shadow:v as CustomAppearance["shadow"]})}/></Row>
+   <Row label="Frosted menus" hint="Blur behind menus and pop-outs. The main panel stays opaque."><Switch checked={a.glass} onCheckedChange={glass=>update({glass})} aria-label="Frosted glass"/></Row>
+   <Row label="Translucent cards" hint="Let the workspace background show through Home cards."><Switch checked={a.glassCards} onCheckedChange={glassCards=>update({glassCards})} aria-label="Translucent cards"/></Row>
+  </Section>
+  <details className="appearance-fold"><summary>Workspace & editor icons</summary><div className="settings-stack">
+  <section><h3 className="mb-3 flex items-center gap-2 text-sm font-semibold"><Shapes className="size-4 text-muted-foreground"/>Workspace icons</h3><div className="grid gap-3 sm:grid-cols-2" role="group" aria-label="Workspace icon theme">
+   {ICON_THEMES.map(set=><button key={set.value} aria-pressed={a.icons===set.value} onClick={()=>update({icons:set.value})} className="icon-theme-card"><span className="mb-5 flex items-center justify-between gap-3 text-muted-foreground">{ICON_PREVIEW_GLYPHS.map(glyph=>{const Icon=WORKSPACE_ICONS[set.value][glyph];return <Icon key={glyph} className="size-5" data-icon-set={set.value} aria-hidden="true"/>;})}</span><span className="flex items-center justify-between text-sm font-medium">{set.label}{a.icons===set.value&&<Check className="size-4 text-primary"/>}</span><span className="mt-1 block text-xs text-muted-foreground">{set.description}</span></button>)}
+
+  </div></section>
+  <section><h3 className="mb-3 flex items-center gap-2 text-sm font-semibold"><Shapes className="size-4 text-muted-foreground"/>Editor icons</h3><p className="mb-3 text-xs text-muted-foreground">File icons in the explorer, editor tabs, and changed files. Independent of workspace icons.</p><div className="grid gap-3 sm:grid-cols-3" role="group" aria-label="Editor icon theme">{FILE_ICON_THEMES.map(theme=><button key={theme.value} aria-pressed={a.fileIcons===theme.value} onClick={()=>update({fileIcons:theme.value})} className="icon-theme-card"><span className="mb-4 flex items-center gap-5" aria-hidden="true">{['index.tsx','README.md','package.json'].map(path=><FileIcon key={path} path={path} theme={theme.value}/>)}</span><span className="flex items-center justify-between text-sm font-medium">{theme.label}{a.fileIcons===theme.value&&<Check className="size-4 text-primary"/>}</span><span className="mt-1 block text-xs text-muted-foreground">{theme.description}</span></button>)}</div></section>
+  </div></details>
+  <details className="appearance-fold"><summary>Advanced</summary><div className="settings-stack">
   <SettingsHeading title="Customize this theme" description="Changes apply across this workspace and are saved on this device." action={<Button variant="ghost" size="sm" onClick={()=>saveAppearance(DEFAULT_APPEARANCE)}>Reset</Button>} />
   <Notice error={error}/>
   <Section title="Colors" icon={<Palette className="size-4 text-muted-foreground"/>}>
@@ -85,21 +100,10 @@ export function AppearanceEditor() {
    <Row label="Chat text size"><Choice label="Chat text size" value={a.chatSize} options={[12,13,14,15,16,18].map(v=>[v,`${v} px`])} onChange={v=>update({chatSize:Number(v)})}/></Row>
    <Row label="Chat line height"><Choice label="Chat line height" value={a.lineHeight} options={[1.4,1.5,1.6,1.7,1.8,2].map(v=>[v,`${v}×`])} onChange={v=>update({lineHeight:Number(v)})}/></Row>
   </Section>
-  <Section title="Surfaces & layout" icon={<PanelsTopLeft className="size-4 text-muted-foreground"/>}>
-   <Row label="UI scale"><Choice label="UI scale" value={a.scale} options={[85,90,100,110,120].map(v=>[v,`${v}%`])} onChange={v=>update({scale:Number(v)})}/></Row>
-   <Row label="Corner radius"><Choice label="Corner radius" value={a.radius} options={[[8,"Subtle · 8 px"],[12,"Soft · 12 px"],[18,"Rounded · 18 px"],[24,"Generous · 24 px"]]} onChange={v=>update({radius:Number(v)})}/></Row>
-   <Row label="Shadow"><Choice label="Shadow" value={a.shadow} options={[["none","None"],["soft","Soft"],["deep","Deep"]]} onChange={v=>update({shadow:v as CustomAppearance["shadow"]})}/></Row>
-   <Row label="Frosted menus" hint="Blur behind menus and pop-outs. The main panel stays opaque."><Switch checked={a.glass} onCheckedChange={glass=>update({glass})} aria-label="Frosted glass"/></Row>
-   <Row label="Translucent cards" hint="Let the workspace background show through Home cards."><Switch checked={a.glassCards} onCheckedChange={glassCards=>update({glassCards})} aria-label="Translucent cards"/></Row>
-  </Section>
-  <section><h3 className="mb-3 flex items-center gap-2 text-sm font-semibold"><Shapes className="size-4 text-muted-foreground"/>Workspace icons</h3><div className="grid gap-3 sm:grid-cols-2" role="group" aria-label="Workspace icon theme">
-   {ICON_THEMES.map(set=><button key={set.value} aria-pressed={a.icons===set.value} onClick={()=>update({icons:set.value})} className="icon-theme-card"><span className="mb-5 flex items-center justify-between gap-3 text-muted-foreground">{ICON_PREVIEW_GLYPHS.map(glyph=>{const Icon=WORKSPACE_ICONS[set.value][glyph];return <Icon key={glyph} className="size-5" data-icon-set={set.value} aria-hidden="true"/>;})}</span><span className="flex items-center justify-between text-sm font-medium">{set.label}{a.icons===set.value&&<Check className="size-4 text-primary"/>}</span><span className="mt-1 block text-xs text-muted-foreground">{set.description}</span></button>)}
-
-  </div></section>
-  <section><h3 className="mb-3 flex items-center gap-2 text-sm font-semibold"><Shapes className="size-4 text-muted-foreground"/>Editor icons</h3><p className="mb-3 text-xs text-muted-foreground">File icons in the explorer, editor tabs, and changed files. Independent of workspace icons.</p><div className="grid gap-3 sm:grid-cols-3" role="group" aria-label="Editor icon theme">{FILE_ICON_THEMES.map(theme=><button key={theme.value} aria-pressed={a.fileIcons===theme.value} onClick={()=>update({fileIcons:theme.value})} className="icon-theme-card"><span className="mb-4 flex items-center gap-5" aria-hidden="true">{['index.tsx','README.md','package.json'].map(path=><FileIcon key={path} path={path} theme={theme.value}/>)}</span><span className="flex items-center justify-between text-sm font-medium">{theme.label}{a.fileIcons===theme.value&&<Check className="size-4 text-primary"/>}</span><span className="mt-1 block text-xs text-muted-foreground">{theme.description}</span></button>)}</div></section>
   <Section title="Background image" icon={<ImageIcon className="size-4 text-muted-foreground"/>}><Row label="Custom image" hint="PNG, JPEG, or WebP up to 2 MB, stored on this device"><div className="flex justify-end gap-2"><Button variant="outline" size="sm" onClick={()=>image.current?.click()}>Choose image</Button>{a.image&&<Button variant="ghost" size="sm" onClick={()=>update({image:""})}>Remove</Button>}</div></Row>{a.image&&<img src={a.image} alt="Selected workspace background" className="m-4 h-32 w-[calc(100%-32px)] rounded-xl object-cover"/>}</Section>
   <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={()=>{const blob=new Blob([JSON.stringify({version:2,theme:getTheme(),background:getAmbience(),animated:localStorage.getItem("ompfe.ambience.motion")!=="0",appearance:a},null,2)],{type:"application/json"});const url=URL.createObjectURL(blob);const el=document.createElement("a");el.href=url;el.download="omp-theme.json";el.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}><Download className="size-4"/>Export theme</Button><Button variant="outline" onClick={()=>file.current?.click()}><Upload className="size-4"/>Import theme</Button></div>
   <input ref={file} type="file" accept="application/json,.json" className="hidden" onChange={async e=>{try{const f=e.target.files?.[0];if(f)await importTheme(f);}catch(e:any){setError(e.message);}e.target.value="";}}/>
   <input ref={image} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={async e=>{try{const f=e.target.files?.[0];if(!f)return;if(f.size>2_000_000)throw Error("Choose an image smaller than 2 MB");const reader=new FileReader();reader.onload=()=>update({image:String(reader.result)});reader.readAsDataURL(f);}catch(e:any){setError(e.message);}e.target.value="";}}/>
+  </div></details>
  </div>;
 }

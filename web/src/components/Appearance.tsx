@@ -18,8 +18,8 @@ type ClassicAmbience = "off" | "ember" | "ocean" | "aurora" | "dusk" | "moss" | 
 export type Ambience=ClassicAmbience|ReactBitsBackgroundId;
 import { palettes } from "../lib/shaders";
 export const BACKGROUND_PALETTES=palettes;
-export const BACKGROUND_OPTIONS: {value:Ambience;label:string}[] = [{value:"off",label:"Solid"},{value:"ember",label:"Ember"},{value:"ocean",label:"Tide"},{value:"aurora",label:"Aurora"},{value:"dusk",label:"Dusk"},{value:"moss",label:"Moss"},{value:"blush",label:"Blush"},{value:"silver",label:"Silver"},...REACT_BITS_BACKGROUNDS];
-const retiredBackgrounds = new Set(["rb-radar", "rb-ballpit", "rb-magic-rings", "rb-grid-distortion", "rb-orb"]);
+export const BACKGROUND_OPTIONS: {value:Ambience;label:string}[] = [{value:"off",label:"Solid"},...REACT_BITS_BACKGROUNDS.filter(o=>o.value!=="rb-grid-motion")];
+const retiredBackgrounds = new Set(["ember","ocean","aurora","dusk","moss","blush","silver","rb-grid-motion","rb-radar", "rb-ballpit", "rb-magic-rings", "rb-grid-distortion", "rb-orb"]);
 
 function knownBackground(value: unknown): Ambience | undefined {
   return BACKGROUND_OPTIONS.find(option => option.value === value)?.value;
@@ -75,7 +75,9 @@ export function AppearanceControls({expanded=false}:{expanded?:boolean}={}) {
 
         </div></ScrollArea>
       </div>
-      <section className="background-adjustments space-y-6"><h3 className="text-sm font-medium">Background controls</h3>
+      <section className={expanded?"background-workbench":""}>
+      {expanded && <div className="background-sample" style={{background:solid}}><WorkspaceBackground/></div>}
+      <div className="background-adjustments min-w-0 space-y-5"><h3 className="text-sm font-medium">Background controls</h3>
       <div className="flex items-center justify-between gap-3 text-[13px]">
         Main panel color
         <div className="flex items-center gap-3">
@@ -98,7 +100,7 @@ export function AppearanceControls({expanded=false}:{expanded?:boolean}={}) {
       </div>{([{key:"backgroundFade",label:"Background fade",max:100,unit:"%"},{key:"backgroundBlur",label:"Background blur",max:40,unit:"px"}] as const).map(control=><div className="space-y-3" key={control.key}><div className="flex items-center justify-between text-[13px]"><label id={control.key+"-label"}>{control.label}</label><output className="text-xs tabular-nums text-muted-foreground">{adjustment[control.key]}{control.unit}</output></div><Slider aria-label={control.label} aria-labelledby={control.key+"-label"} min={0} max={control.max} step={1} value={[adjustment[control.key]]} disabled={ambience==="off"&&!custom.image} onValueChange={([value])=>{setAdjustment(a=>({...a,[control.key]:value}));document.documentElement.style.setProperty(control.key==="backgroundBlur"?"--background-blur":"--background-mask",control.key==="backgroundBlur"?`${value}px`:value===0?"none":`linear-gradient(#000 ${100-value}%,transparent 100%)`);}} onValueCommit={([value])=>saveAppearance({...getAppearance(),[control.key]:value})}/></div>)}<div className="flex items-center justify-between gap-4"><div><p className="text-[13px]">Blur tint</p><p className="mt-1 text-xs text-muted-foreground">Color and opacity over the background</p></div><ColorPicker label="Background blur tint" value={custom.backgroundTint||custom.background||APP_THEMES.find(t=>t.value===theme)!.colors.panel} opacity={custom.backgroundTint?custom.backgroundTintOpacity:20} onChange={(backgroundTint,opacity)=>saveAppearance({...getAppearance(),backgroundTint,backgroundTintOpacity:opacity??20})}/></div></div>
 
       </>}
-      </section>
+      </div></section>
     </div>
   );
 }

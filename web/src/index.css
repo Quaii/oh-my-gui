@@ -1891,3 +1891,13 @@ input:disabled + .mcp-choice {opacity:.5}
 .settings-filter [data-slot=input],.settings-toolbar .settings-filter [data-slot=input] {background:transparent;backdrop-filter:none;padding-left:32px;height:100%;border:0;box-shadow:none;font-size:13px;width:100%}
 .settings-filter:focus-within {outline:2px solid color-mix(in srgb,var(--foreground) 15%,transparent)}
 .settings-nav [data-slot=scroll-area-viewport]{overflow-anchor:none}
+
+.background-workbench {display:grid;gap:var(--space-section);align-items:start}
+.background-sample {position:sticky;top:var(--toolbar-height);z-index:2;isolation:isolate;overflow:hidden;height:clamp(110px,22vh,200px);border-radius:var(--radius-panel)}
+.background-sample>.workspace-ambience {z-index:0}
+@container (min-width:42rem){.background-workbench{grid-template-columns:1fr 1.1fr}.background-sample{height:clamp(220px,40vh,380px)}}
+.appearance-fold>summary,.provider-presets>summary{display:flex;align-items:center;justify-content:space-between;cursor:pointer;font-weight:600;list-style:none;padding-block:12px}
+.appearance-fold>summary::after,.provider-presets>summary::after {content:"";width:8px;height:8px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);margin-right:6px;transition:transform .18s}
+.appearance-fold[open]>summary::after,.provider-presets[open]>summary::after{transform:rotate(45deg)}
+@media(prefers-reduced-motion:no-preference){.appearance-fold[open]>div,.provider-presets[open]>div{animation:settings-unfold .2s ease-out}}
+@keyframes settings-unfold{from{opacity:0;transform:translateY(-5px)}to{opacity:1;transform:none}}
