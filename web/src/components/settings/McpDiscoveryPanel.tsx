@@ -1,3 +1,4 @@
+import { McpSkeleton } from "../ui/loading-shapes";
 import { useEffect, useState } from "react";
 import { SettingsHeading } from "./SettingsHeading";
 import type { DiscoveredMcpServer, McpDiscovery, McpImportScope } from "../../../../shared/mcp-discovery";
@@ -62,7 +63,7 @@ export function McpDiscoveryPanel({
       description="Codex, Claude Code, and ZCode. Imports start disabled for review."
       action={<Button size="sm" variant="outline" onClick={() => { setResult(undefined); setRevision(value => value + 1); }} disabled={busy || (!data && !error)}>Refresh</Button>}
     />
-    {!data && !error && <p role="status" className="text-sm text-muted-foreground">Looking for MCP servers…</p>}
+    {!data && !error && <div role="status" aria-label="Looking for MCP servers"><McpSkeleton discovery/></div>}
     {data?.servers.length === 0 && <Empty>No servers found in the supported apps.</Empty>}
     {!!data?.servers.length && <div className="settings-group-body settings-card settings-card-list">
       {data.servers.map(server => {

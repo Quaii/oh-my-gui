@@ -1,5 +1,5 @@
 import { ModelsSkeleton,ListSkeleton,CustomProvidersSkeleton } from "@/components/ui/loading-shapes";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { del, put, post } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -39,6 +39,8 @@ const presets=[
   ["OpenRouter","openrouter","https://openrouter.ai/api/v1","openai-completions"]
 ];
 function Catalog({draft,change}:{draft:any;change:(models:any[])=>void}){
+  const mounted=useRef(false);
+  useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
   const [results,setResults]=useState<any[]>([]);
   const [query,setQuery]=useState("");
   const [busy,setBusy]=useState(false);
@@ -53,6 +55,7 @@ function Catalog({draft,change}:{draft:any;change:(models:any[])=>void}){
     try{
       const {id,originalId,baseUrl,api,auth,apiKey}=draft;
       const {models}=await post("/api/model-config/discover",{id,originalId,baseUrl:baseUrl.trim(),api,auth,apiKey});
+      if(!mounted.current)return;
       setResults(models);setLoaded(true);
       const additions=models.filter((m:any)=>!registered.has(m.id));
       if(!originalId && !draft.models.length && additions.length<=capacity)change(additions);
@@ -118,11 +121,11 @@ export function CustomProvidersPanel({ onRestart }: { onRestart: () => void }) {
         <Button key={id} size="sm" variant={draft.baseUrl===baseUrl?"secondary":"outline"} onClick={()=>connect({...newProvider(),id,baseUrl,api,auth:baseUrl.startsWith("https:")?"apiKey":"none"})}>
           <ProviderIcon provider={id}/>{label}
         </Button>)}</div>}
-      <label className="block space-y-2 text-[13px] font-medium">Provider ID<Input disabled={!!draft.originalId} value={draft.id} onChange={e => setDraft({ ...draft, id: e.target.value })} placeholder="local-studio" /></label>
+      <label className="block space-y-2 text-[13px] font-medium">Provider ID<Input disabled={!!draft.originalId} value={draft.id} onChange={e => connect({id:e.target.value})} placeholder="local-studio" /></label>
       <label className="block space-y-2 text-[13px] font-medium">Base URL<Input value={draft.baseUrl} onChange={e => connect({baseUrl:e.target.value})} placeholder="http://127.0.0.1:1234/v1" /></label>
       <div className="grid gap-4 sm:grid-cols-2"><div><Label className="mb-2">API protocol</Label><Select value={draft.api} onValueChange={api => connect({api})}><SelectTrigger aria-label="API protocol"><SelectValue /></SelectTrigger><SelectContent>{data?.apis.map((api: string) => <SelectItem key={api} value={api}>{api}</SelectItem>)}</SelectContent></Select></div><div><Label className="mb-2">Authentication</Label><Select value={draft.auth} onValueChange={auth => connect({auth,apiKey:""})}><SelectTrigger aria-label="Provider authentication"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">None — local endpoint</SelectItem><SelectItem value="apiKey">API key / environment variable</SelectItem></SelectContent></Select></div></div>
       {draft.auth === "apiKey" && <label className="block space-y-2 text-[13px] font-medium">API key or environment variable name<Input type="password" autoComplete="new-password" value={draft.apiKey} onChange={e => connect({apiKey:e.target.value})} placeholder={draft.apiKeyConfigured ? "Leave blank to keep the saved key" : "MY_PROVIDER_API_KEY"} /></label>}
-      <Catalog key={connection} draft={draft} change={models=>setDraft((current:any)=>current?{...current,models}:null)}/>
+      <Catalog key={connection} draft={draft} change={models=>setDraft((current:any)=>current && current.models===draft.models?{...current,models}:current)}/>
       <section><div className="mb-3 flex items-center justify-between"><Label>Selected models ({draft.models.length})</Label><Button disabled={draft.models.length>=100} variant="outline" size="sm" onClick={() => setDraft({ ...draft, models: [...draft.models, { id: "", name: "", contextWindow: 128000, maxTokens: 16384, reasoning: false, input: ["text"] }] })}><Plus className="size-3" />Add manually</Button></div>{draft.models.map((m: any, i: number) => <details key={i} className="mb-2 space-y-3 rounded-xl bg-secondary/50 p-3" ref={el=>{if(el&&!m.id)el.open=true;}}><summary className="cursor-pointer truncate text-sm">{m.name||m.id||"New model"}</summary><Input aria-label={`Model ${i + 1} ID`} value={m.id} onChange={e => setDraft({ ...draft, models: draft.models.map((x: any, j: number) => j === i ? { ...x, id: e.target.value, name: !x.name || x.name===x.id ? e.target.value : x.name } : x) })} placeholder="Model ID, e.g. qwen3-coder" /><Input aria-label="Display name" placeholder="Display name" value={m.name||""} onChange={e=>setDraft({...draft,models:draft.models.map((x:any,j:number)=>i===j?{...x,name:e.target.value}:x)})}/><div className="grid grid-cols-2 gap-3">{["contextWindow", "maxTokens"].map(k => <label key={k} className="text-xs text-muted-foreground">{k === "contextWindow" ? "Context window" : "Max output tokens"}<Input className="mt-1" type="number" min={1} placeholder="Pi default" value={m[k] || ""} onChange={e => setDraft({ ...draft, models: draft.models.map((x: any, j: number) => j === i ? { ...x, [k]: e.target.value ? Number(e.target.value) : undefined } : x) })} /></label>)}</div><label className="flex items-center justify-between text-xs">Supports thinking<Switch checked={!!m.reasoning} onCheckedChange={v => setDraft({ ...draft, models: draft.models.map((x: any, j: number) => j === i ? { ...x, reasoning: v } : x) })} aria-label={`Model ${i + 1} supports thinking`} /></label><Button variant="ghost" size="sm" onClick={() => setDraft({ ...draft, models: draft.models.filter((_: any, j: number) => j !== i) })}>Remove model</Button></details>)}</section>
       {!draft.originalId && data?.providers.some((p:any)=>p.id===draft.id.trim()) && <Notice error="This ID already exists. Edit the existing provider or choose a new ID."/>}
       {!hasModels && draft.originalId && <p className="text-xs text-muted-foreground">To remove the last model, remove the provider.</p>}

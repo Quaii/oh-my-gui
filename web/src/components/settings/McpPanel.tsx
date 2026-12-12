@@ -1,4 +1,4 @@
-import { ListSkeleton } from "@/components/ui/loading-shapes";
+import { McpSkeleton } from "@/components/ui/loading-shapes";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { get, put, post } from "../../lib/api";
 import { Btn, Empty, Group, Toggle } from "./Controls";
@@ -190,7 +190,7 @@ export function McpPanel({ cwd, projectPath, onRestart }: { cwd: string; project
       {note && <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-[11.5px] text-emerald-200">{note}</div>}
       {current?.error && <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11.5px] text-amber-200">{current.error}</div>}
 
-      <SkeletonReveal loading={!data && !err} skeleton={<ListSkeleton rows={4}/>} label="Loading MCP servers">
+      <SkeletonReveal loading={!data && !err} skeleton={<McpSkeleton/>} label="Loading MCP servers">
       {rawMode ? (
         <>
           <textarea
