@@ -373,10 +373,14 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       return true;
     }
     if ((p === "/api/provider-favicon" || p === "/api/browser-favicon") && req.method === "GET") {
-      const host = url.searchParams.get("host") ?? "";
-      const allowed = isProviderWebsiteHost(host) && (p === "/api/browser-favicon" ||
-        (await readModelConfig()).providers.some(provider => providerWebsiteHost(provider.baseUrl) === host));
-      const icon = allowed ? await providerFavicon(host) : undefined;
+      const provider = url.searchParams.get("provider")?.toLowerCase();
+      const sites = p === "/api/provider-favicon" ? (await readModelConfig()).providers : [];
+      const custom = sites.find(row=>row.id.toLowerCase()===provider);
+      const host = provider ? providerWebsiteHost(custom?.baseUrl) : url.searchParams.get("host");
+      const allowed = host && isProviderWebsiteHost(host) && (p === "/api/browser-favicon" ||
+        sites.some(row => providerWebsiteHost(row.baseUrl) === host));
+      let icon = host && allowed ? await providerFavicon(host) : undefined;
+      if (!icon && provider==="radius") icon=await providerFavicon("radius.pi.dev") ?? await providerFavicon("pi.dev");
       if (!icon) {
         res.writeHead(404, { "cache-control": "private, max-age=300" }).end();
       } else {
