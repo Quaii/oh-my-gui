@@ -3,7 +3,8 @@ import path from "node:path";
 import { DefaultPackageManager, SettingsManager, ProjectTrustStore, type ProgressEvent } from "@earendil-works/pi-coding-agent";
 import { AGENT_DIR } from "./sessions.ts";
 import { invalidateSettings } from "./settings.ts";
-import { verifyInstall } from "./marketplace.ts";
+import type { GalleryPackage, GalleryPage } from "../../shared/marketplace.ts";
+import { catalogRelease, verifyInstall } from "./marketplace.ts";
 import { invalidateSkills } from "./skills.ts";
 
 const trustStore = new ProjectTrustStore(AGENT_DIR);
@@ -62,7 +63,7 @@ export async function listPackages(cwd: string): Promise<PackageInfo[]> {
   })));
 }
 
-const SOURCE = /^(npm:[@a-zA-Z0-9][\w.@/-]*|git:[^\s]+|https?:\/\/[^\s]+|ssh:\/\/[^\s]+|\.{1,2}[\\/][^\s]+|[a-zA-Z]:[\\/][^\s]+|\/[^\s]+)$/;
+const SOURCE = /^(npm:[@a-zA-Z0-9][\w.@+/-]*|git:[^\s]+|https?:\/\/[^\s]+|ssh:\/\/[^\s]+|\.{1,2}[\\/][^\s]+|[a-zA-Z]:[\\/][^\s]+|\/[^\s]+)$/;
 
 function validateSource(source: string) {
   if (typeof source !== "string" || !source.trim() || source.length > 2000 || source.startsWith("-") || /[\0\r\n]/.test(source))
@@ -117,7 +118,7 @@ export function packageAction(body: any, cwd: string): Promise<PackageActionResu
           pkg.name === pick.name || pkg.source === "npm:" + pick.name || pkg.source.startsWith("npm:" + pick.name + "@")
         ));
         if (existing) throw new Error("This package is already configured. Check Installed packages first.");
-        await manager.installAndPersist(source, { local: scope === "project" });
+        await manager.installAndPersist(pick.source, { local: scope === "project" });
       } else {
         const removed = await manager.removeAndPersist(source, { local: scope === "project" });
         if (!removed) throw new Error("No configured package matches that source.");
@@ -163,23 +164,11 @@ export async function packageConfig(cwd: string, source: string, scope: "user" |
   return { path: file, exists: true, text: content };
 }
 
-export interface MarketplacePackage {
-  id: string;
-  name: string;
-  version: string;
-  description: string;
-  keywords: string[];
-  npmUrl: string;
-  repository?: string;
-  publishedAt?: string;
-  downloadsLastWeek: number | null;
-}
-
 /**
  * Live npm registry search restricted to the official `pi-package` keyword.
  * Defensive parsing and a hard timeout; the gallery is uncurated npm content.
  */
-export async function searchPackages(query: string, from = 0, size = 30): Promise<{ total: number; from: number; packages: MarketplacePackage[] }> {
+export async function searchPackages(query: string, from = 0, size = 30): Promise<GalleryPage> {
   const text = query.trim() ? `${query.trim().slice(0, 200)} keywords:pi-package` : "keywords:pi-package";
   const safeFrom = Number.isSafeInteger(from) && from >= 0 ? from : 0;
   const safeSize = Number.isSafeInteger(size) && size >= 1 && size <= 50 ? size : 30;
@@ -188,38 +177,33 @@ export async function searchPackages(query: string, from = 0, size = 30): Promis
   if (!response.ok) throw new Error(`npm registry search failed (${response.status})`);
   const data: any = await response.json().catch(() => null);
   const objects = Array.isArray(data?.objects) ? data.objects : [];
-  const packages: MarketplacePackage[] = objects.flatMap((entry: any) => {
+  const packages: GalleryPackage[] = objects.flatMap((entry: any) => {
     const pkg = entry?.package;
-    if (!pkg || typeof pkg.name !== "string" || !/^[@a-zA-Z0-9][\w.@/-]*$/.test(pkg.name)) return [];
-    const keywords = Array.isArray(pkg.keywords) ? pkg.keywords.filter((k: any) => typeof k === "string").slice(0, 20) : [];
-    if (!keywords.includes("pi-package")) return [];
-    const repository = typeof pkg.links?.repository === "string" ? pkg.links.repository : undefined;
+    if (!catalogRelease(pkg?.name, pkg?.version) || !Array.isArray(pkg.keywords) || !pkg.keywords.includes("pi-package")) return [];
     return [{
       id: pkg.name,
       name: pkg.name,
-      version: typeof pkg.version === "string" ? pkg.version : "",
+      version: pkg.version,
       description: typeof pkg.description === "string" ? pkg.description.slice(0, 500) : "",
-      keywords,
-      npmUrl: `https://www.npmjs.com/package/${encodeURIComponent(pkg.name)}`,
-      repository,
+      npmUrl: `https://www.npmjs.com/package/${pkg.name}`,
       publishedAt: typeof pkg.date === "string" ? pkg.date : undefined,
-      downloadsLastWeek: Number.isSafeInteger(entry.downloads?.weekly) && entry.downloads.weekly >= 0 ? entry.downloads.weekly : null,
+      downloadsLastMonth: Number.isSafeInteger(entry.downloads?.monthly) && entry.downloads.monthly >= 0 ? entry.downloads.monthly : null,
     }];
   });
   // Fall back to the public downloads API for missing data. Bulk lookups reject scoped
   // packages, so those get individual best-effort requests (capped per page).
   if (packages.length) {
-    const apply = (pkg: MarketplacePackage, count: unknown) => {
-      if (typeof count === "number" && Number.isFinite(count)) pkg.downloadsLastWeek = count;
+    const apply = (pkg: GalleryPackage, count: unknown) => {
+      if (typeof count === "number" && Number.isFinite(count)) pkg.downloadsLastMonth = count;
     };
-    const unscoped = packages.filter(pkg => pkg.downloadsLastWeek === null && !pkg.id.startsWith("@"));
-    const scoped = packages.filter(pkg => pkg.downloadsLastWeek === null && pkg.id.startsWith("@")).slice(0, 12);
+    const unscoped = packages.filter(pkg => pkg.downloadsLastMonth === null && !pkg.id.startsWith("@"));
+    const scoped = packages.filter(pkg => pkg.downloadsLastMonth === null && pkg.id.startsWith("@")).slice(0, 12);
     await Promise.all([
       (async () => {
         if (!unscoped.length) return;
         try {
           const names = unscoped.map(pkg => encodeURIComponent(pkg.id)).join(",");
-          const response = await fetch(`https://api.npmjs.org/downloads/point/last-week/${names}`, { signal: AbortSignal.timeout(10_000) });
+          const response = await fetch(`https://api.npmjs.org/downloads/point/last-month/${names}`, { signal: AbortSignal.timeout(10_000) });
           if (!response.ok) return;
           const data: any = await response.json().catch(() => null);
           for (const pkg of unscoped) apply(pkg, data?.[pkg.id]?.downloads ?? (unscoped.length === 1 ? data?.downloads : undefined));
@@ -227,7 +211,7 @@ export async function searchPackages(query: string, from = 0, size = 30): Promis
       })(),
       ...scoped.map(async pkg => {
         try {
-          const response = await fetch(`https://api.npmjs.org/downloads/point/last-week/${encodeURIComponent(pkg.id)}`, { signal: AbortSignal.timeout(10_000) });
+          const response = await fetch(`https://api.npmjs.org/downloads/point/last-month/${encodeURIComponent(pkg.id)}`, { signal: AbortSignal.timeout(10_000) });
           if (!response.ok) return;
           const data: any = await response.json().catch(() => null);
           apply(pkg, data?.downloads);

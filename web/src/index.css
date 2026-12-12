@@ -1901,3 +1901,27 @@ input:disabled + .mcp-choice {opacity:.5}
 @keyframes settings-unfold{from{opacity:0;transform:translateY(-5px)}to{opacity:1;transform:none}}
 
 .usage-dashboard :is(.recharts-tooltip-wrapper,.chart-tooltip) { animation:none!important;transition:none!important }
+
+.package-artwork {
+  position:relative;display:grid;place-items:center;aspect-ratio:2;overflow:hidden;
+  border-radius:var(--radius-control);background:var(--sidebar-accent);
+}
+.package-blueprint {
+  position:absolute;inset:0;display:grid;align-content:end;gap:7px;padding:7%;
+  --line:color-mix(in srgb,var(--foreground) 7%,transparent);
+  background-image:linear-gradient(to right,var(--line) 1px,transparent 1px),linear-gradient(var(--line) 1px,transparent 1px);
+  background-size:18px 18px;
+}
+.package-blueprint i {width:64%;height:2px;background:var(--primary);opacity:.65}
+.package-blueprint i+i {width:38%;background:var(--muted-foreground);opacity:.45}
+.package-blueprint i:last-child {width:51%}
+.package-artwork img {position:absolute;width:100%;height:100%;object-fit:contain;background:var(--sidebar-accent)}
+.package-open {
+  position:absolute;right:10px;bottom:10px;display:inline-flex;align-items:center;gap:6px;padding:7px 10px;
+  color:var(--foreground);font-size:12px;font-weight:500;border-radius:var(--radius-control);
+}
+@media (hover:hover) and (pointer:fine) {
+  .package-open {opacity:0}
+  .package-artwork:is(:hover,:focus-visible) .package-open {opacity:1}
+}
+@media (prefers-reduced-motion:no-preference) {.package-open {transition:opacity 160ms ease}}

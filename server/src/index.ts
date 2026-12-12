@@ -28,7 +28,7 @@ import { installSkill, listManageableSkills, openSkillFolder, removeSkill } from
 import { listBuiltinTools } from "./tools.ts";
 import { runSlash } from "./slash.ts";
 import { openSessionFile, readChatSnapshot } from "./snapshot.ts";
-import { marketplace } from "./marketplace.ts";
+import { packagePreviews } from "./marketplace.ts";
 import { readControl, writeControl, validateControl } from "./control.ts";
 import { discoverProviderModels, readModelConfig, removeProvider, saveProvider } from "./model-config.ts";
 import { usagePricing } from "./usage-pricing.ts";
@@ -391,8 +391,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       json(res, 200, await packageAction(body, project?.path || cwd || process.cwd()));
       return true;
     }
-    if (p === "/api/packages/marketplace" && req.method === "GET") {
-      json(res, 200, { listings: await marketplace(url.searchParams.get("refresh") === "1") });
+    if (p === "/api/packages/previews" && req.method === "GET") {
+      json(res, 200, await packagePreviews(url.searchParams.getAll("name")));
       return true;
     }
     if (p === "/api/packages/search" && req.method === "GET") {

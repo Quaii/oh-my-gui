@@ -1,14 +1,14 @@
 import {SettingsFilter} from "./SettingsHeading";
-import { minimumDownloads, minimumStars, type Listing } from "../../../../shared/marketplace";
+import type { GalleryPage, GalleryPackage } from "../../../../shared/marketplace";
+import { Skeleton } from "@/components/ui/skeleton";
 import { PanelSkeleton } from "@/components/ui/loading-shapes";
 import { SlidingTabs } from "@/components/ui/sliding-tabs";
-import { Package, Download, ExternalLink, RefreshCw } from "lucide-react";
+import { Download, ExternalLink, RefreshCw } from "lucide-react";
 import { SettingsHeading } from "./SettingsHeading";
 import { useEffect, useState, useRef } from "react";
 import { get, post } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { SkeletonReveal } from "@/components/ui/skeleton-reveal";
@@ -17,36 +17,54 @@ import { ConfigList } from "./ConfigList";
 import { fetchSettings, saveSetting, resetSetting, type Setting } from "@/lib/settings";
 
 type PackageInfo = { source: string; scope: "user" | "project"; filtered: boolean; installedPath?: string; name?: string; version?: string; description?: string; homepage?: string; repository?: string };
-type GalleryPackage = { id: string; name: string; version: string; description: string; keywords: string[]; npmUrl: string; repository?: string; publishedAt?: string; downloadsLastWeek: number | null };
-type Pending = { impact?: string; action: "install" | "remove"; target: string; label: string };
+type Pending = { action: "install" | "remove"; target: string; label: string };
 type Scope = "user" | "project";
 type ConfigDraft = { source: string; scope: Scope; path: string | null; text: string; exists: boolean };
 
 const npmNameOf = (source: string) => source.startsWith("npm:") ? source.slice(4).replace(/@[^@/]+$/, "") : null;
-const downloads = (count: number | null) => count === null ? "" : count >= 1000 ? `${(count / 1000).toFixed(count >= 10_000 ? 0 : 1)}k/wk` : `${count}/wk`;
+const monthly = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+const galleryGrid = "grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr))]";
 
-function PackageArtwork({pkg}:{pkg:Pick<GalleryPackage,"name"|"id"|"repository">}){
-  const [failed,setFailed]=useState(false);
-  const github=pkg.repository?.replace(/^git\+/,"").match(/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i);
-  const hue=Array.from(pkg.id).reduce((n,c)=>(n*31+c.charCodeAt(0))%360,0);
-  return <div aria-hidden className="relative grid aspect-[2/1] place-items-center overflow-hidden rounded-xl" style={{background:`radial-gradient(ellipse at 75% 110%,hsl(${hue} 55% 60%),transparent 65%),linear-gradient(120deg,hsl(${hue} 24% 14%),hsl(${hue+45} 38% 36%))`}}>
-    <span className="text-4xl font-semibold tracking-tight text-white/90">{pkg.name.split("/").pop()?.replace(/^pi-/,"").slice(0,2).toUpperCase()}</span>
-    {github&&!failed&&<img alt="" className="absolute inset-0 size-full object-cover" loading="lazy" referrerPolicy="no-referrer" src={`https://opengraph.githubassets.com/1/${github[1]}/${github[2]}`} onError={()=>setFailed(true)}/>}
-  </div>
+function age(date?: string) {
+  if (!date || !Number.isFinite(Date.parse(date))) return "";
+  const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(date)) / 60000));
+  for (const [step, unit] of [[525600, "y"], [43200, "mo"], [1440, "d"], [60, "h"], [1, "m"]] as const) {
+    if (minutes >= step) return Math.floor(minutes / step) + unit + " ago";
+  }
+  return "just now";
 }
+
+function PackageArtwork({ pkg }: { pkg: GalleryPackage }) {
+  const [failed, setFailed] = useState("");
+  return <a className="package-artwork" aria-label={"Open " + pkg.name + " on npm"} href={pkg.npmUrl} target="_blank" rel="noreferrer">
+    <span aria-hidden className="package-blueprint"><i/><i/><i/></span>
+    {pkg.preview && failed !== pkg.preview && <img alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"
+      src={pkg.preview} onError={() => setFailed(pkg.preview!)} />}
+    <span className="package-open"><ExternalLink className="size-4"/>Open</span>
+  </a>;
+}
+
+function GallerySkeleton() {
+  return <div className={galleryGrid}>{Array.from({ length: 6 }, (_, index) =>
+    <div key={index} className="settings-card flex flex-col gap-3">
+      <Skeleton className="aspect-[2/1] w-full rounded-xl"/>
+      <Skeleton className="h-5 w-3/5"/>
+      <Skeleton className="h-3 w-full"/><Skeleton className="h-3 w-4/5"/>
+      <div className="mt-4 flex items-center justify-between"><Skeleton className="h-3 w-2/5"/><Skeleton className="h-8 w-16"/></div>
+    </div>)}</div>;
+}
+
 export default function ExtensionsPanel({ cwd, projectPath, onRestart }: { cwd: string; projectPath?: string; onRestart: () => void }) {
   const [view,setView]=useState("browse");
   const sentinel=useRef<HTMLButtonElement>(null);
   const requestId=useRef(0);
   const installedList = useRemote<{ packages: PackageInfo[]; projectTrusted: boolean }>(`/api/plugins?cwd=${encodeURIComponent(cwd)}`);
   const [query, setQuery] = useState("");
-  const [gallery, setGallery] = useState<{ total: number; from: number; packages: GalleryPackage[] } | null>(null);
-  const [searching, setSearching] = useState(false);
+  const [gallery, setGallery] = useState<GalleryPage | null>(null);
+  const [searching, setSearching] = useState(true);
   const [searchError, setSearchError] = useState("");
   const [pending, setPending] = useState<Pending | null>(null);
   const [scope, setScope] = useState<Scope>("user");
-  const [catalogRefresh, setCatalogRefresh] = useState(0);
-  const shortlist = useRemote<{ listings: Listing[] }>("/api/packages/marketplace?refresh=" + (catalogRefresh ? "1" : "0") + "&v=" + catalogRefresh);
   const [searched, setSearched] = useState("");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
@@ -82,14 +100,28 @@ export default function ExtensionsPanel({ cwd, projectPath, onRestart }: { cwd: 
     return ()=>observer.disconnect();
   },[gallery,searching,searchError,view,query,searched]);
 
+  // Artwork is optional. Slow previews must never delay search or replace a new query.
+  const generation = useRef(0);
+  async function loadArtwork(packages: GalleryPackage[], page: number) {
+    const params = new URLSearchParams();
+    for (const pkg of packages) params.append("name", pkg.name);
+    const images = await get<Record<string, string>>("/api/packages/previews?" + params).catch(() => null);
+    if (!images || page !== generation.current || !Object.keys(images).length) return;
+    setGallery(current => current && ({ ...current, packages: current.packages.map(pkg =>
+      Object.hasOwn(images, pkg.name) ? { ...pkg, preview: images[pkg.name] } : pkg) }));
+  }
+
   async function search(from = 0) {
     const id=++requestId.current;
-    if (!from) { setGallery(null); setSearched(query); }
+    if (!from) { generation.current++; setGallery(null); setSearched(query); }
     setSearching(true);
     setSearchError("");
     try {
-      const result = await get<{ total: number; from: number; packages: GalleryPackage[] }>(`/api/packages/search?q=${encodeURIComponent(from ? searched : query)}&from=${from}`);
+      const result = await get<GalleryPage>(`/api/packages/search?q=${encodeURIComponent(from ? searched : query)}&from=${from}`);
       if(id!==requestId.current)return;
+      for (let i = 0; i < result.packages.length; i += 16) {
+        void loadArtwork(result.packages.slice(i, i + 16), generation.current);
+      }
       setGallery(previous => {
         if(!from || !previous)return result;
         const seen=new Set(previous.packages.map(pkg=>pkg.id));
@@ -161,19 +193,11 @@ export default function ExtensionsPanel({ cwd, projectPath, onRestart }: { cwd: 
 
   function catalogAction(pkg: GalleryPackage) {
     if (installedNames.has(pkg.id)) return <Badge variant="secondary">Configured</Badge>;
-    const item = shortlist.data?.listings.find(entry => entry.name === pkg.id && entry.version === pkg.version);
-    if (item) return installButton(item);
-    const status = pkg.downloadsLastWeek === null ? "Unverified" : pkg.downloadsLastWeek < minimumDownloads ? "Low adoption" : "Browse only";
-    return <Badge variant="outline">{status}</Badge>;
-  }
-
-  function installButton(item: Listing) {
-    if (installedNames.has(item.name)) return <Badge variant="secondary">Configured</Badge>;
-    return <Button variant="outline" size="sm" disabled={busy || installedList.loading || !!installedList.error || !!item.blocked}
+    return <Button variant="outline" size="sm" disabled={busy || installedList.loading || !!installedList.error}
       onClick={() => {
         setScope(projectPath && installedList.data?.projectTrusted ? "project" : "user");
         setFailure("");
-        setPending({ action: "install", target: `npm:${item.name}@${item.version}`, label: `${item.name}@${item.version}`, impact: item.impact });
+        setPending({ action: "install", target: `npm:${pkg.name}@${pkg.version}`, label: pkg.name });
       }}>Install</Button>;
   }
 
@@ -183,45 +207,34 @@ export default function ExtensionsPanel({ cwd, projectPath, onRestart }: { cwd: 
 
       {view==="browse" && <SettingsFilter aria-label="Search Pi packages" placeholder="Search Pi packages…" value={query} onChange={e=>setQuery(e.target.value)}/>}
       <SlidingTabs value={view} onChange={setView} label="Marketplace" controls="package-library"
-        tabs={[{id:"browse",label:gallery?"Discover · "+gallery.total.toLocaleString():"Discover"},{id:"reviewed",label:"Installable"},{id:"installed",label:"Installed · "+packages.length}]}/>
+        tabs={[{id:"browse",label:gallery?"Discover · "+gallery.total.toLocaleString():"Discover"},{id:"installed",label:"Installed · "+packages.length}]}/>
       {view==="browse" && <Button title="Refresh catalog" aria-label="Refresh catalog" size="icon" disabled={searching} onClick={()=>void search()}><RefreshCw className={searching?"animate-spin":""}/></Button>}
     </div>
+    {view==="browse" && <Notice error={installedList.error}/> }
     <div id="package-library" className="settings-stack">
     {view==="browse"?<>
       <span className="sr-only" role="status">{gallery?gallery.total+" results":"Searching npm…"}</span>
       <Notice error={searchError}/>
-      {!gallery && searching && <PanelSkeleton panel="extensions"/>}
-      <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr))]">
-        {gallery?.packages.map(pkg=><article key={pkg.id} className="settings-card flex min-w-0 flex-col gap-3"><PackageArtwork pkg={pkg}/>
-          <div className="flex items-center gap-3">
-            
-            <div className="min-w-0 flex-1">
-              <a className="block truncate text-sm font-semibold hover:underline" title={pkg.name} href={pkg.npmUrl} target="_blank" rel="noreferrer">{pkg.name}</a>
-              <p className="truncate text-xs text-muted-foreground">v{pkg.version}{pkg.publishedAt && " · "+new Date(pkg.publishedAt).toLocaleDateString()}</p>
+      <SkeletonReveal loading={!gallery && searching} skeleton={<GallerySkeleton/>} label="Loading Pi packages">
+        <div className={galleryGrid}>
+          {gallery?.packages.map(pkg => <article key={pkg.id} className="settings-card flex min-w-0 flex-col gap-3">
+            <PackageArtwork pkg={pkg}/>
+            <h3 className="truncate text-sm font-semibold" title={pkg.name}>{pkg.name}</h3>
+            <p title={pkg.description} className="line-clamp-3 break-words text-[13px] leading-relaxed text-muted-foreground">{pkg.description}</p>
+            <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-2">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                {pkg.downloadsLastMonth !== null && <span className="inline-flex items-center gap-1" title={pkg.downloadsLastMonth.toLocaleString() + " downloads last month"}>
+                  <Download className="size-3.5"/>{monthly.format(pkg.downloadsLastMonth)}/mo
+                </span>}
+                {age(pkg.publishedAt) && <time dateTime={pkg.publishedAt}>Updated {age(pkg.publishedAt)}</time>}
+              </div>
+              {catalogAction(pkg)}
             </div>
-            <a href={pkg.npmUrl} target="_blank" rel="noreferrer" aria-label={"Open "+pkg.name+" on npm"}><ExternalLink className="size-4"/></a>
-          </div>
-          <p title={pkg.description} className="line-clamp-3 break-words text-[13px] leading-relaxed text-muted-foreground">{pkg.description}</p>
-          <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-2">
-            <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><Download className="size-3.5"/>{downloads(pkg.downloadsLastWeek)||"No data"}</span>
-            {catalogAction(pkg)}
-          </div>
-        </article>)}
-      </div>
-      {gallery && !gallery.total && <p>No packages match your search.</p>}
+          </article>)}
+        </div>
+        {gallery && !gallery.packages.length && <p>No packages match your search.</p>}
+      </SkeletonReveal>
       {gallery && gallery.from+30<gallery.total && <Button ref={sentinel} variant="secondary" disabled={searching} onClick={()=>void search(gallery.from+30)}>{searching?"Loading…":searchError?"Retry":"Load more"}</Button>}
-    </>:view==="reviewed"?<>
-      <SettingsHeading title="Reviewed releases" description={`In-app installation requires a listed version, at least ${minimumDownloads.toLocaleString()} weekly downloads and ${minimumStars} repository stars. Review each package before installing.`} action={<Button variant="secondary" disabled={shortlist.loading} onClick={()=>setCatalogRefresh(v=>v+1)}>Refresh</Button>}/>
-      <Notice error={shortlist.error}/>
-      {shortlist.loading && <PanelSkeleton panel="extensions"/>}
-      <div className="grid gap-4 sm:grid-cols-2">{shortlist.data?.listings.map(item=><article className="settings-card flex flex-col gap-3" key={item.name}>
-        <PackageArtwork pkg={{id:item.name,name:item.name,repository:"https://github.com/"+item.repo}}/><h3 className="settings-heading-title">{item.title}</h3>
-        <a href={"https://github.com/"+item.repo} target="_blank" rel="noreferrer" className="break-all text-xs hover:underline">{item.name}@{item.version} · {item.license}</a>
-        <p className="text-sm">{item.description}</p>
-        <p className="text-xs leading-relaxed text-muted-foreground">{item.impact}</p>
-        {item.blocked && <p className="text-xs text-destructive">{item.blocked}</p>}
-        <div className="mt-auto flex items-center justify-between gap-2 text-xs"><span>{downloads(item.downloads)} · {item.stars??"—"} stars</span>{installButton(item)}</div>
-      </article>)}</div>
     </>:<>
     <section className="settings-card settings-card-stack">
       <SettingsHeading title="Installed packages" action={<div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" disabled={busy} onClick={() => void run("check-updates")}>Check updates</Button><Button variant="outline" size="sm" disabled={busy || !packages.length} onClick={() => void run("update")}>Update all</Button><Button variant="outline" size="sm" onClick={onRestart}>Reload session</Button></div>} />
@@ -255,8 +268,8 @@ export default function ExtensionsPanel({ cwd, projectPath, onRestart }: { cwd: 
       <DialogContent>
         <DialogHeader><DialogTitle>{isInstall ? "Install package?" : "Remove package?"}</DialogTitle><DialogDescription className="break-all">{pending?.label}</DialogDescription></DialogHeader>
         <Notice error={failure} />
-        {pending?.impact && <p className="text-sm">{pending.impact}</p>}
-        {isInstall && <p className="text-xs text-muted-foreground">This installs third-party code with Pi’s access to this device. It also affects the Pi CLI in the chosen scope.</p>}
+        {isInstall && <code className="select-text break-all text-xs">pi install npm:{pending?.label}{scope === "project" ? " -l" : ""}</code>}
+        {isInstall && <p className="text-xs text-muted-foreground">Only install packages you trust. Install scripts and extensions can run code on this device. It also affects the Pi CLI in the chosen scope.</p>}
         {isInstall && projectPath && <fieldset className="space-y-2 text-sm">
           <legend className="mb-2 text-xs text-muted-foreground">Install scope</legend>
           <label className="flex items-center gap-2"><input type="radio" name="package-scope" disabled={!installedList.data?.projectTrusted} checked={scope === "project"} onChange={() => setScope("project")} />This project {installedList.data?.projectTrusted ? "(.pi/settings.json)" : "(requires saved project trust)"}</label>

@@ -190,7 +190,7 @@ function mutateSkill<T>(operation: () => Promise<T>) {
   return next;
 }
 
-/** Legacy clients use the same shortlist and SDK trust checks as Marketplace. */
+/** Legacy clients use the same registry checks and SDK trust checks as Marketplace. */
 export function installSkill(spec: string, _allowScripts: boolean, project?: string) {
   const at = spec.lastIndexOf("@");
   const name = at > 0 ? spec.slice(0, at) : spec;

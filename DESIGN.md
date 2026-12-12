@@ -497,7 +497,9 @@ with narrow slices so they retain their proportions.
 The usage note has its own card. Published-price checks compare Pi's estimate with current
 public token rates and identify models without a comparable rate.
 
-Extensions show the Pi package gallery (live npm search), installed packages with metadata, and
+Marketplace shows publisher artwork or a grid placeholder, monthly downloads and relative update times.
+The external link appears over artwork on hover or keyboard focus and remains visible on touch.
+Discovery uses live npm search. Installed packages have metadata and
 per-package update/remove. Installing a package and choosing its scope are explicit actions; show
 install scope when a package can target a registered project. Extension-owned settings and guarded
 package config files are edited in place.

@@ -52,12 +52,14 @@ The SDK and four optional packages are locked in [server/package.json](server/pa
 | [Modern Web Guidance](https://pi.dev/packages/modern-web-guidance) 1.0.4 | Power User | The app runs pinned search and retrieval commands locally with telemetry off. It omits the package’s auto-triggering skill and its npx instructions. |
 | Plan mode, tool approvals and delegation | Pi SDK extension | Uses the GUI confirmation dialog. Delegation has no tools or automatic retries. Each run permits one task or two in Power User. Declined tasks consume the allowance. |
 | MCP and tool search | Pi built-ins | [Pi MCP Adapter](https://pi.dev/packages/pi-mcp-adapter) would replace native behavior and change MCP configuration. |
-| [Billion Context](https://pi.dev/packages/billion-context) | Browse only | Changes how context gets compressed and restored. Test long-session recall, cache use, recovery after interruption and cost per solved task before adopting. |
-| [Context Mode](https://pi.dev/packages/context-mode) | Browse only | Overlaps with existing context management. Its Elastic License 2.0 needs separate consideration for distribution. |
+| [Billion Context](https://pi.dev/packages/billion-context) | Review before use | Changes how context gets compressed and restored. Test long-session recall, cache use, recovery after interruption and cost per solved task before adopting. |
+| [Context Mode](https://pi.dev/packages/context-mode) | Review before use | Overlaps with existing context management. Its Elastic License 2.0 needs separate consideration for distribution. |
 
 ## Marketplace
 
-[Selected releases](shared/marketplace.ts) have explicit versions, licenses, repositories and impact notes. The server requires at least 1,000 weekly npm downloads and 100 GitHub repository stars. These are editorial defaults. Stars can be for an entire monorepo. They say little about an individual extension’s quality. The [server](server/src/marketplace.ts) also checks identity, package metadata, deprecation, repository status and installation scripts on the selected release. It blocks installation if evidence is missing. This check covers the top-level release. It does not audit every dependency or sandbox package code.
+All catalog entries offer installation. The [server](server/src/marketplace.ts) checks the selected npm name, exact version and `pi-package` keyword before handing the release to Pi. Popularity and inclusion in the catalog do not establish trust. Install scripts, dependencies and extensions may execute code on your machine. Review the package before confirming.
+
+Examples from the December review follow.
 
 - [Context7](https://pi.dev/packages/@upstash/context7-pi) 0.2.0 sends library questions to an external docs service.
 - [CC Safety Net](https://pi.dev/packages/cc-safety-net) 2.9.5 adds an independent check for destructive commands.
@@ -65,10 +67,10 @@ The SDK and four optional packages are locked in [server/package.json](server/pa
 - [Pi Subagents](https://pi.dev/packages/pi-subagents) 0.90.0 runs full child agents. Its background jobs, prompts and commands can spend beyond the bundled delegation limits. It stays out of all presets.
 - [Plannotator](https://pi.dev/packages/@plannotator/pi-extension) 0.29.29 uses a separate browser for visual review. Its command is `/plannotator-plan-mode`.
 
-Opening Marketplace requests public release statistics from npm and GitHub. Community search sends your search terms to npm. Pi persists installs for the chosen scope. Project installs require saved trust. Restart existing sessions after a change. Removing a package in Marketplace affects the Pi CLI in that scope. For other sources, use Pi’s own package management after independent review.
+Search terms go to npm. Pi receives package names for previews, and the webview loads available images from supported public hosts. Pi persists installs for the chosen scope. Project installs require saved trust. Restart existing sessions after a change. Removing a package in Marketplace affects the Pi CLI in that scope. For other sources, use Pi’s own package management after independent review.
 
 ## Compatibility and cost checks
 
-Run `npm test`, `npm run typecheck`, `npm run desktop:prepare` and `npm run desktop:check`. The [preset tests](server/tests/presets.test.ts) exercise SDK registration, planning, denial, local guide search, parallel delegation using an in-memory provider substitute, and usage. [Listing tests](server/tests/marketplace.test.ts) cover refusal when evidence changes. When adding a release, use a temporary home and agent directory, install its exact source, inspect the loaded tools and commands, remove it and verify the original settings. Exercise interactive flows in the GUI before promoting a package to a preset.
+Run `npm test`, `npm run typecheck`, `npm run desktop:prepare` and `npm run desktop:check`. The [preset tests](server/tests/presets.test.ts) exercise SDK registration, planning, denial, local guide search, parallel delegation using an in-memory provider substitute, and usage. [Listing tests](server/tests/marketplace.test.ts) cover registry identity, release selection and artwork filtering. When adding a release, use a temporary home and agent directory, install its exact source, inspect the loaded tools and commands, remove it and verify the original settings. Exercise interactive flows in the GUI before promoting a package to a preset.
 
 For a paid evaluation, pin the model, provider pricing, reasoning level and harness versions. Use the same 15–20 Terminal-Bench 2.0 tasks with three repetitions per configuration in isolated Harbor runs. Compare stock Pi, stock Oh My Pi, Essential and Power User. Record the task list, approvals policy, timeouts, spending ceiling, task outcomes, request count, input/output/cache tokens, elapsed time, retries and delegated calls. Divide total spend including failures by successful runs. Reconcile invoices with Pi usage, including child processes. A small subset cannot establish an official benchmark ranking.

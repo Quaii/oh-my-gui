@@ -1,45 +1,33 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { inspectPick, verifyInstall } from "../src/marketplace.ts";
-import { minimumDownloads, minimumStars, picks } from "../../shared/marketplace.ts";
+import { packagePreviews, verifyInstall } from "../src/marketplace.ts";
 
-test("the marketplace rejects unlisted releases before any install or metadata request", async () => {
-  for (const source of ["npm:pi-subagents", "npm:pi-subagents@latest", "npm:unknown@1.2.3", "git:example/repo", "npm:@upstash/context7-pi@0.0.1"]) {
-    await assert.rejects(verifyInstall(source), /shortlist/);
+test("the catalog accepts npm names and exact versions only", async () => {
+  for (const source of ["npm:pi-subagents@latest", "npm:../foo", "git:example/repo", "npm:@scope/name@1.2.3/extra", "npm:--help"]) {
+    await assert.rejects(verifyInstall(source), /Choose a Pi package/);
   }
 });
 
-test("install checks fresh package and repository evidence, including scoped npm packages", async t => {
-  const pick = picks[0];
-  const manifest = {
-    name: pick.name, version: pick.version, license: pick.license, keywords: ["pi-package"],
-    pi: { extensions: ["./index.ts"] }, repository: { url: "git+https://github.com/" + pick.repo + ".git" },
-    scripts: {} as Record<string, string>,
-  };
-  const stats = { package: pick.name, downloads: minimumDownloads };
-  const repo = { full_name: pick.repo, stargazers_count: minimumStars, archived: false };
-  let online = true;
+test("install checks fresh registry identity and pins the resolved Pi release", async t => {
+  const pkg = { name: "@scope/new-package", version: "1.2.3", keywords: ["pi-package"] };
   t.mock.method(globalThis, "fetch", async (input: string) => {
-    if (!online) throw new Error("Offline");
-    const url = new URL(input);
-    if (url.hostname === "api.github.com") return Response.json(repo);
-    assert.ok(url.pathname.includes(encodeURIComponent(pick.name)));
-    return Response.json(url.hostname === "api.npmjs.org" ? stats : manifest);
+    assert.equal(new URL(input).hostname, "registry.npmjs.org");
+    return Response.json(pkg);
   });
-  const source = "npm:" + pick.name + "@" + pick.version;
-  assert.equal((await verifyInstall(source)).blocked, null);
-  stats.downloads--;
-  await assert.rejects(verifyInstall(source), /minimum/);
-  stats.downloads++;
-  repo.stargazers_count--;
-  await assert.rejects(verifyInstall(source), /minimum/);
-  repo.stargazers_count++;
-  repo.archived = true;
-  await assert.rejects(verifyInstall(source), /review/);
-  repo.archived = false;
-  manifest.scripts.postinstall = "example";
-  await assert.rejects(verifyInstall(source), /review/);
-  online = false;
-  assert.equal((await inspectPick(pick)).stars, null);
-  await assert.rejects(verifyInstall(source), /verify/);
+  const source = "npm:@scope/new-package@1.2.3";
+  assert.equal((await verifyInstall(source)).source, source);
+  assert.equal((await verifyInstall("npm:@scope/new-package")).source, source);
+  await assert.rejects(verifyInstall("npm:other"), /does not match/);
+  await assert.rejects(verifyInstall("npm:@scope/new-package@1.0.0"), /does not match/);
+  pkg.keywords = [];
+  await assert.rejects(verifyInstall(source), /does not match/);
+});
+
+test("absent or unsupported previews leave the placeholder in place", async t => {
+  const url = "https://raw.githubusercontent.com/example/pkg/main/logo.png";
+  t.mock.method(globalThis, "fetch", async () => Response.json({ previews: [
+    { name: "one", media: { url } }, { name: "two", media: null },
+    { name: "three", media: { url: "https://localhost/picture.jpg" } },
+  ] }));
+  assert.deepEqual({ ...await packagePreviews(["one", "two", "three"]) }, { one: url });
 });
