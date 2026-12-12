@@ -29,7 +29,7 @@ import { runSlash } from "./slash.ts";
 import { openSessionFile, readChatSnapshot } from "./snapshot.ts";
 import { marketplace } from "./marketplace.ts";
 import { readControl, writeControl, validateControl } from "./control.ts";
-import { readModelConfig, removeProvider, saveProvider } from "./model-config.ts";
+import { discoverProviderModels, readModelConfig, removeProvider, saveProvider } from "./model-config.ts";
 import { usagePricing } from "./usage-pricing.ts";
 import { providerFavicon } from "./provider-favicon.ts";
 import { isProviderWebsiteHost, providerWebsiteHost } from "../../shared/provider-website.ts";
@@ -364,6 +364,11 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     }
     if (p === "/api/project") {
       json(res, 200, await projectActivity(url.searchParams.get("cwd") || process.cwd()));
+      return true;
+    }
+    if (p === "/api/model-config/discover" && req.method==="POST") {
+      try { json(res,200,await discoverProviderModels(await readBody(req,32768))); }
+      catch(error){json(res,400,{error:error instanceof Error?error.message:"Model discovery failed"});}
       return true;
     }
     if (p === "/api/model-config") {
