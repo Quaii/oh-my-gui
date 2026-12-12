@@ -8,6 +8,8 @@ type RouterCatalog = { data: Array<{ id: string; pricing?: {
 type ModelUsage = {
   provider: string;
   model: string;
+  unpricedRequests?: number;
+  totalRequests?: number;
   totalCost?: number | null;
   totalInputTokens?: number | null;
   totalOutputTokens?: number | null;
@@ -45,7 +47,7 @@ export function compareUsagePricing(usage: ModelUsage[], providers?: ProviderCat
     const direct = providers?.[provider]?.models?.[row.model]?.cost;
     const routerId = row.model.includes("/") ? row.model : `${provider}/${row.model}`;
     const routed = routerModels.get(routerId);
-    const result = { model: row.model, provider: row.provider, recorded: row.totalCost ?? null };
+    const result = { model: row.model, provider: row.provider, recorded: row.totalRequests && row.unpricedRequests === row.totalRequests ? null : row.totalCost ?? null };
     if (direct) {
       const reference = estimate(row, { input: rate(direct.input), output: rate(direct.output),
         cacheRead: rate(direct.cache_read), cacheWrite: rate(direct.cache_write) });

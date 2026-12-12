@@ -14,6 +14,8 @@ import type { usagePricing } from "../../../../server/src/usage-pricing";
 
 const number=(n:number)=>Number(n||0).toLocaleString(undefined,{maximumFractionDigits:2});
 const compact=(n:number)=>Intl.NumberFormat(undefined,{notation:"compact",maximumFractionDigits:2}).format(n);
+const displayCost=(row:any)=>row.totalRequests && row.unpricedRequests===row.totalRequests?"Unavailable":
+ (row.estimatedRequests?"~":"")+money(row.totalCost)+(row.unpricedRequests?" (partial)":"");
 const duration=(ms:number)=>ms>=3_600_000?`${Math.floor(ms/3_600_000)}h ${Math.floor(ms%3_600_000/60_000)}m`:ms>=60_000?`${Math.floor(ms/60_000)}m ${Math.floor(ms%60_000/1000)}s`:`${Math.round(ms/1000)}s`;
 type Metric="tokens"|"requests"|"cost";
 const chartDate = (stamp: number, daily: boolean) => new Date(stamp).toLocaleString([], daily
@@ -87,8 +89,8 @@ function UsagePricingCard({ timeZone, unpricedRequests }: { timeZone: string; un
       <div className="min-w-0 flex-[1_1_20rem]">
         <h2 className="settings-heading-title">About usage estimates</h2>
         <p className="settings-heading-description">
-          API-equivalent estimates from public price catalogs (models.dev, OpenRouter), rather than your subscription bill. Tokens include cache reads and writes. Streaks use {timeZone}.
-          {unpricedRequests ? ` ${unpricedRequests} requests have no catalog pricing.` : ""}
+          Pi session costs include estimates at current Pi rates (~) where recorded prices are missing. Your bill may differ. Tokens include cache reads and writes. Streaks use {timeZone}.
+          {unpricedRequests ? ` ${unpricedRequests} requests lack prices and are excluded from cost totals.` : ""}
         </p>
       </div>
       <Button variant="outline" size="sm" className="ms-auto" disabled={requested && loading} onClick={() => requested ? refresh() : setRequested(true)}>
@@ -171,7 +173,7 @@ export default function UsagePanel({ title, description }: { title: string; desc
           return <div key={modelKey(m)} className="flex flex-col justify-center gap-1.5">
             <div className="flex min-w-0 items-center justify-between gap-4 text-xs">
               <span className="flex min-w-0 items-center gap-2"><ProviderIcon provider={m.provider} className="size-4"/><span className="truncate" title={modelKey(m)}>{m.model}</span></span>
-              <span className="shrink-0 font-medium tabular-nums">{money(cost)}</span>
+              <span className="shrink-0 font-medium tabular-nums">{displayCost(m)}</span>
             </div>
             <div className="h-2 overflow-hidden rounded-full bg-secondary/65" role="meter" aria-label={`${m.model} API-equivalent cost`}
               aria-valuemin={0} aria-valuemax={maxCost||1} aria-valuenow={cost} aria-valuetext={money(cost)}>
@@ -181,9 +183,9 @@ export default function UsagePanel({ title, description }: { title: string; desc
         })}
       </ScrollArea>
      </section>
-     <section className="settings-card flex flex-col"><SettingsHeading title="General stats" /><dl className="usage-general-stats">{[["Requests",number(total.totalRequests)],["API-equivalent cost",money(total.totalCost)],["Cache read tokens",compact(total.totalCacheReadTokens)],["Active days",activity?number(activity.activeDays):"—"]].map(([label,value])=><div key={label} className="flex items-center justify-between gap-4 py-3"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="text-sm font-medium tabular-nums">{value}</dd></div>)}</dl></section>
+     <section className="settings-card flex flex-col"><SettingsHeading title="General stats" /><dl className="usage-general-stats">{[["Requests",number(total.totalRequests)],["API-equivalent cost",displayCost(total)],["Cache read tokens",compact(total.totalCacheReadTokens)],["Active days",activity?number(activity.activeDays):"—"]].map(([label,value])=><div key={label} className="flex items-center justify-between gap-4 py-3"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="text-sm font-medium tabular-nums">{value}</dd></div>)}</dl></section>
     </div>
-    <div className="settings-card settings-card-flush overflow-x-auto"><table className="w-full text-left text-[13px]"><thead className="bg-secondary/50 text-xs text-muted-foreground"><tr>{["Model","Requests","Input","Output","Cached","Cost"].map(h=><th className="p-4 font-medium" key={h}>{h}</th>)}</tr></thead><tbody>{models.map((m:any)=><tr key={modelKey(m)} className="border-t border-border"><td className="p-4"><span className="flex items-center gap-2"><ProviderIcon provider={m.provider}/><span>{m.model}<small className="block text-muted-foreground">{m.provider}</small></span></span></td><td className="p-4 tabular-nums">{number(m.totalRequests)}</td><td className="p-4 tabular-nums">{compact(m.totalInputTokens)}</td><td className="p-4 tabular-nums">{compact(m.totalOutputTokens)}</td><td className="p-4 tabular-nums">{compact(m.totalCacheReadTokens)}</td><td className="p-4 tabular-nums">{money(m.totalCost)}</td></tr>)}</tbody></table></div>
+    <div className="settings-card settings-card-flush overflow-x-auto"><table className="w-full text-left text-[13px]"><thead className="bg-secondary/50 text-xs text-muted-foreground"><tr>{["Model","Requests","Input","Output","Cached","Cost"].map(h=><th className="p-4 font-medium" key={h}>{h}</th>)}</tr></thead><tbody>{models.map((m:any)=><tr key={modelKey(m)} className="border-t border-border"><td className="p-4"><span className="flex items-center gap-2"><ProviderIcon provider={m.provider}/><span>{m.model}<small className="block text-muted-foreground">{m.provider}</small></span></span></td><td className="p-4 tabular-nums">{number(m.totalRequests)}</td><td className="p-4 tabular-nums">{compact(m.totalInputTokens)}</td><td className="p-4 tabular-nums">{compact(m.totalOutputTokens)}</td><td className="p-4 tabular-nums">{compact(m.totalCacheReadTokens)}</td><td className="p-4 tabular-nums">{displayCost(m)}</td></tr>)}</tbody></table></div>
     <UsagePricingCard timeZone={activity?.timeZone || tz} unpricedRequests={total.unpricedRequests} />
    </div>}
   </SkeletonReveal>

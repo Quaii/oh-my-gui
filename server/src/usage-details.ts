@@ -1,3 +1,6 @@
+import { calculateCost } from "@earendil-works/pi-ai";
+import { ModelRegistry } from "@earendil-works/pi-coding-agent";
+import { createModelRuntime } from "./providers.ts";
 import path from "node:path";
 import { promises as fs } from "node:fs";
 
@@ -17,9 +20,9 @@ export function activitySummary(days: DailyActivity[], now = Date.now(), timeZon
 
 type Totals = {
   totalRequests: number; totalInputTokens: number; totalOutputTokens: number;
-  totalCacheReadTokens: number; totalCacheWriteTokens: number; totalCost: number; unpricedRequests: number;
+  totalCacheReadTokens: number; totalCacheWriteTokens: number; totalCost: number; unpricedRequests: number; estimatedRequests: number;
 };
-const emptyTotals = (): Totals => ({ totalRequests: 0, totalInputTokens: 0, totalOutputTokens: 0, totalCacheReadTokens: 0, totalCacheWriteTokens: 0, totalCost: 0, unpricedRequests: 0 });
+const emptyTotals = (): Totals => ({ totalRequests: 0, totalInputTokens: 0, totalOutputTokens: 0, totalCacheReadTokens: 0, totalCacheWriteTokens: 0, totalCost: 0, unpricedRequests: 0, estimatedRequests: 0 });
 const num = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : 0;
 
 async function sessionFiles(dir: string, recursive: boolean): Promise<string[]> {
@@ -40,6 +43,13 @@ async function sessionFiles(dir: string, recursive: boolean): Promise<string[]> 
  */
 export async function readUsageDetails(agentDir: string, timeZone = "UTC", now = Date.now(), sessionsDir?: string) {
   try { new Intl.DateTimeFormat("en", { timeZone }); } catch { timeZone = "UTC"; }
+  // Match the exact Pi registration, including local model overrides. Only
+  // initialize the registry when a transcript actually needs pricing.
+  const loadRates = async () => {
+    const registry = new ModelRegistry(await createModelRuntime(agentDir));
+    return new Map(registry.getAll().map(m => [m.provider+"\0"+m.id, m] as const));
+  };
+  let rates: Awaited<ReturnType<typeof loadRates>> | undefined;
   const overall = emptyTotals();
   const byModel = new Map<string, Totals & { provider: string; model: string }>();
   const series = new Map<string, { timestamp: number; provider: string; model: string; tokens: number; requests: number; cost: number }>();
@@ -63,15 +73,27 @@ export async function readUsageDetails(agentDir: string, timeZone = "UTC", now =
       const usage = message.usage;
       const stamp = num(message.timestamp) || Date.parse(entry.timestamp) || 0;
       if (!stamp) continue;
-      const provider = String(message.provider ?? "unknown");
-      const model = String(message.model ?? "unknown");
+      const summary = entry.type === "compaction" ? "Context compaction" : entry.type === "branch_summary" ? "Branch summary" : "";
+      const provider = String(message.provider || entry.provider || (summary ? "Pi" : "Unattributed"));
+      const model = String(message.model || message.modelId || entry.modelId || summary || "Unattributed");
       const input = num(usage.input), output = num(usage.output), cacheRead = num(usage.cacheRead), cacheWrite = num(usage.cacheWrite);
-      const cost = num(usage.cost?.total);
+      let cost = num(usage.cost?.total) || ["input","output","cacheRead","cacheWrite"].reduce((sum,k)=>sum+num(usage.cost?.[k]),0);
+      let estimated = false;
+      const reported = usage.cost?.totalFromProvider === true && Number.isFinite(usage.cost.total);
+      if (!cost && !reported && !summary && model !== "Unattributed") {
+        rates ??= await loadRates().catch(() => new Map());
+        const match = rates?.get(provider+"\0"+model);
+        if (match?.cost) {
+          cost = num(calculateCost(match, {...usage,input,output,cacheRead,cacheWrite,cost:{}}).total);
+          estimated = cost > 0;
+        }
+      }
       const tokens = input + output + cacheRead + cacheWrite;
       const add = (t: Totals) => {
         t.totalRequests++; t.totalInputTokens += input; t.totalOutputTokens += output;
         t.totalCacheReadTokens += cacheRead; t.totalCacheWriteTokens += cacheWrite; t.totalCost += cost;
-        if (cost === 0) t.unpricedRequests++;
+        if (estimated) t.estimatedRequests++;
+        if (cost === 0 && !reported && tokens > 0) t.unpricedRequests++;
       };
       add(overall);
       const modelKey = `${provider}\u0000${model}`;
