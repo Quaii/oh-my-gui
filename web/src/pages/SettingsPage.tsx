@@ -17,7 +17,7 @@ import { Agent, AgentHeader, AgentContent, AgentInstructions, AgentTools, AgentT
 import { AppearancePanel } from "../components/settings/AppearancePanel";
 import { SharedWorkspaceBackground } from "../components/SharedWorkspaceBackground";
 import { RuntimePanel } from "../components/settings/RuntimePanel";
-import { AppVersion } from '../components/settings/UpdatesPanel';
+import UpdatesPanel, { AppVersion } from '../components/settings/UpdatesPanel';
 import { CustomProvidersPanel, ModelRolesPanel } from "../components/settings/ModelsPanel";
 import { ChatModelVisibility } from "../components/settings/ChatModelVisibility";
 import type { ChatPickerModel } from "../lib/model-visibility";
@@ -46,7 +46,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { ArrowLeft, RotateCcw, Search } from "lucide-react";
 
 const RoutingPanel = lazy(() => import("../components/settings/RoutingPanel"));
-const UpdatesPanel = lazy(() => import('../components/settings/UpdatesPanel'));
+
 const UsagePanel = lazy(() => import("../components/settings/UsagePanel"));
 const ExtensionsPanel = lazy(() => import("../components/settings/ExtensionsPanel"));
 const ContextFilesPanel = lazy(() => import("../components/settings/ContextFilesPanel"));

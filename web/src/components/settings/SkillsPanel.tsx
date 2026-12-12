@@ -150,7 +150,7 @@ export function SkillsPanel({
             <SelectTrigger aria-label="Skill visibility" className="w-36"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All skills</SelectItem>
-              <SelectItem value="visible">Enabled</SelectItem>
+              <SelectItem value="visible">Visible</SelectItem>
               <SelectItem value="hidden">Hidden</SelectItem>
             </SelectContent>
           </Select>

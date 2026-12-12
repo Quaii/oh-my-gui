@@ -262,6 +262,7 @@ export default function ExtensionsPanel({ cwd, projectPath, onRestart }: { cwd: 
           <label className="flex items-center gap-2"><input type="radio" name="package-scope" disabled={!installedList.data?.projectTrusted} checked={scope === "project"} onChange={() => setScope("project")} />This project {installedList.data?.projectTrusted ? "(.pi/settings.json)" : "(requires saved project trust)"}</label>
           <label className="flex items-center gap-2"><input type="radio" name="package-scope" checked={scope === "user"} onChange={() => setScope("user")} />All projects (~/.pi/agent/settings.json)</label>
         </fieldset>}
+        {isInstall && <p className="text-xs text-muted-foreground">Oh My GUI supports Pi dialogs, status text and text widgets. Custom terminal screens, key handlers and editor replacements require the Pi CLI.</p>}
         {!isInstall && <p className="text-xs text-muted-foreground">Removing deletes the package declaration and its installed files. Skills, prompts and themes it provided stop loading after a reload.</p>}
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={() => { setPending(null); setFailure(""); }}>Cancel</Button>

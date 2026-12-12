@@ -116,8 +116,7 @@ export function SettingRow({
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <Label className="setting-label text-foreground" title={setting.key}>{label}</Label>
-          {!complex && err && <span role="alert" className="text-xs text-destructive">{err}</span>}
-        {setting.explicit && (
+          {setting.explicit && (
             <span className="size-1.5 rounded-full bg-primary" title="set explicitly in settings.json" />
           )}
         </div>

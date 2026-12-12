@@ -132,11 +132,13 @@ export async function readSettings(force = false): Promise<SettingsPayload> {
 
   const settings: Setting[] = [];
   for (const [key, meta] of Object.entries(ui)) {
-    const explicit = key in flat;
+    const group = key.split(".").reduce<any>((node, part) => node?.[part], stored);
+    const grouped = meta.type === "object" && group && typeof group === "object" && !Array.isArray(group);
+    const explicit = !!grouped || key in flat;
     settings.push({
       key,
       type: meta.type ?? (explicit ? typeof flat[key] : "string"),
-      value: explicit ? flat[key] : meta.default,
+      value: grouped ? group : explicit ? flat[key] : meta.default,
       description: meta.description ?? "",
       ui: meta,
       explicit,
