@@ -2,6 +2,24 @@
 
 12 December 2026 · Windows x64 · Pi SDK 1.9.1 · [application snapshot 5a44990](https://github.com/Quaii/oh-my-gui/commit/5a44990)
 
+## Implementation follow-up · 0.2.0 development build
+
+The measurements and findings below describe the **earlier snapshot**. [The follow-up changes](https://github.com/Quaii/oh-my-gui/compare/ee0e9cf...f5165c3) address the following paths. The original measurements remain a baseline. No performance rerun or desktop soak has been performed on the new code.
+
+| Area | Behavior in the new build |
+| --- | --- |
+| Skills | Visibility uses the same local command-menu preference as Commands. It does not disable a skill in Pi. Global writes refuse legacy nested skill keys and incompatible parent types. If an earlier build lost custom paths, inspect a preserved backup before editing settings. There is no automatic backup restore. |
+| Long chats | Only nearby messages and the recent tail mount their full contents. Turn anchors retain measured heights. Ctrl/Cmd+F searches message text even for offscreen turns. Streaming displays incoming text in ordered batches without an additional word timer. Linear history uses a compact entry index. Edited branches still request alternate messages. |
+| Saved history | Summaries and usage share an in-memory index, with up to eight file readers per listing and limits of 4,096 files and 100,000 usage records. The index handles appended lines and rebuilds on truncation or changed boundaries. It does not cache full transcripts. |
+| Sessions | Home defers starting a chat. Persisted sessions with no viewers can retire after ten quiet minutes. Jobs, questions, queued work and open file workspaces have retention guards. Pi settlement drives completion. Local drafts can dispatch to their original chat while another is visible. The queue lives in the running app and does not survive a quit. |
+| Updates and settings | The host clears its startup guard. Update controls check pending work and unsaved editor changes. Writes are serialized. Choice editors use schema values and numeric alternatives. Session actions show loaded defaults, trusted project overrides and live values for selected settings. |
+| Pricing and effects | Session totals distinguish estimates, reported rates and missing coverage. The background workbench uses a static sample alongside the active renderer. Ghost Fibers targets 30 fps while focused and 10 fps while unfocused. |
+| Session actions | The branch button opens history, fork, clone, export, execution controls and Git review. A new worktree starts a fresh chat from committed HEAD in a sibling folder. Review requires a trusted registered Git root, lists untracked files by name and limits diff output to 4 MiB. Line notes stay local to the dialog. File restore offers a preview and checks disk state again before writing. |
+
+**Remaining boundaries.** The GUI warns about unsupported terminal-only extension interfaces. It does not emulate a full Pi terminal. Recurring automations remain a separate product proposal. Worktree creation does not copy an existing conversation or uncommitted changes. Performance budgets below remain targets pending fresh measurements on native hosts.
+
+## Original findings
+
 **Release recommendation — hold for the skill-path write and long-chat stalls.** A visibility toggle can overwrite saved skill directories. In a 1,000-message chat the host finished a synthetic reply in 3.17 seconds, but the last text took 25.04 seconds to reach the screen measurement. Eight simultaneous streams reached the host successfully in about 3.2 seconds. Prioritize the transcript and configuration path before changing the agent runtime.
 
 The only application change in this audit is the card fix. [Files changed](../web/src/components/FilesChanged.tsx) and [Compaction summary](../web/src/components/Message.tsx) now use the same [floating surface](../web/src/index.css#L1414) as [GitHub and Session](../web/src/components/RightRail.tsx). A later CSS rule had overridden the material. The Windows installer built successfully. Visual confirmation over a moving background is outstanding.

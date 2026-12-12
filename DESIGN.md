@@ -183,7 +183,7 @@ Home uses its own navigation selection and toolbar without the active chat's pro
 Continue work surfaces running chats first, then recent conversations with previews. The secondary
 column offers project chat shortcuts and recent conversations. Narrow layouts stack
 these sections and keep the page scrollable.
-Skills links to Marketplace for installation. Removal confirms before moving standalone skill folders
+Skill switches control local slash-menu visibility. They leave Pi skill directories and the agent’s access to skills unchanged. Removal confirms before moving standalone skill folders
 out of discovery. Marketplace separates bundled Pi presets, selected releases, community search and
 installed packages. Keep costs and external services visible before the scope confirmation. Setup
 uses the same preset buttons and per-tool switches. The composer shows Pi’s positive estimated cost
@@ -230,6 +230,10 @@ The hovered or focused tick takes the highlight while the preview is open. Selec
 the original user message. Long timelines scroll within the rail. The Latest control appears only
 when the transcript can scroll down.
 
+Long transcripts keep lightweight anchors for offscreen turns. Search uses the source messages,
+so jumping to an older result works even if its row has not mounted. Streamed text follows Pi
+without a second word-by-word delay. Keep file previews and checkpoints tied to their turn.
+
 Normal transcript siblings have 24px separation; continuation rows use 8px and note boundaries 12px.
 Avoid combining these margins with another wrapper's vertical padding. Assistant response actions
 reserve a row inside the message: the current row has a 36px minimum height and 8px top gap. It must
@@ -239,7 +243,8 @@ happens **in the original user bubble**, with clear cancel/save controls, not si
 Queued follow-ups sit above the composer in dispatch order. A grip appears on hover or keyboard
 focus for reordering. The pencil edits the selected follow-up in the composer while retaining the
 ordinary draft. Steer interrupts the current turn and sends the selected message. Stop pauses
-automatic delivery until Resume. The Full access permission indicator uses the warning color.
+automatic delivery until Resume. Changing chats keeps eligible follow-ups bound to their original
+Pi session. Label Pi-accepted messages separately. The Full access permission indicator uses the warning color.
 
 The composer stays at the bottom, including new-session screens. Welcome content aligns to the same
 column. Build/Explore/Review use the existing restrained floating tab treatment. Do not restore the

@@ -11,6 +11,10 @@
 
 ## Current Pi surface (tauri-pi)
 
+The 0.2 desktop session actions expose tree navigation, fork, clone, export, preferences,
+Git review and fresh worktree chats. The [implementation follow-up](docs/desktop-0.2-audit.md#implementation-follow-up--020-development-build)
+records their scope and the remaining verification work.
+
 The GUI now runs `@earendil-works/pi-coding-agent` 1.9.1 in-process. The authoritative command
 catalog is regenerated from the installed SDK into [server/data/rpc-commands.json](server/data/rpc-commands.json)
 (**33 commands**, sections from `docs/rpc-commands.md`, schemas from `rpc-types.d.ts`) via
