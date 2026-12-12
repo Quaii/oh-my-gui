@@ -122,6 +122,18 @@ function normalize(value: unknown) {
   return { config, type, blocked, needsSetup };
 }
 
+// Normalize equivalent defaults for comparison only. Keep the chosen source intact for import.
+function comparisonKey(config: McpServerConfig) {
+  if (config.type === "stdio") {
+    const localPath = (value?: string) => value && process.platform === "win32" && path.win32.isAbsolute(value)
+      ? path.win32.normalize(value).toLowerCase() : value;
+    return { ...config, args: config.args ?? [], command: localPath(config.command), cwd: localPath(config.cwd) };
+  }
+  const headers = Object.entries(config.headers ?? {}).map(([name, value]) => [name.toLowerCase(), value]);
+  headers.sort(([a], [b]) => a.localeCompare(b));
+  return { ...config, url: new URL(config.url!).href, headers };
+}
+
 async function scan(locations: Locations) {
   const { project } = locations;
   const native = await readMcp(project ?? "", { includeProject: !!project });
@@ -132,7 +144,6 @@ async function scan(locations: Locations) {
     ...(native.project.extra ?? []).flatMap(source => Object.keys(source.servers)),
   ]);
   const unreadable = new Set<string>();
-  const seen=new Map<string,unknown[]>();
   const candidates = await Promise.all(sources(locations).map(async source => {
     try {
       const stat = await fs.stat(source.file);
@@ -146,32 +157,45 @@ async function scan(locations: Locations) {
         // Tying the selection to the source entry makes changes require a fresh preview.
         const id = createHash("sha256").update(JSON.stringify([source.file, source.scope, name, value])).digest("hex");
         const preview = { id, name, source: source.source, file: source.file, scope: source.scope, transport: type, configured: existing.has(name), blocked, needsSetup };
-        return [{ preview, config, raw:blocked || needsSetup ? { source:value } : { normalized:config } }];
+        return [{ preview, config, raw: blocked || needsSetup ? { source: value } : { normalized: comparisonKey(config) } }];
       });
     } catch (error: any) {
       if (error.code !== "ENOENT" && error.code !== "ENOTDIR") unreadable.add(source.file);
       return [];
     }
   }));
-  // Compare normalized imports unless data was redacted, in which case require an exact source match.
-  const unique=candidates.flat().filter(({preview,raw})=>{
-    const key=preview.scope+"\\0"+preview.name;
-    const entries=seen.get(key)??[];
-    if(entries.some(entry=>isDeepStrictEqual(entry,raw)))return false;
-    entries.push(raw);seen.set(key,entries);return true;
-  }).map(({preview,config})=>({preview,config}));
-  return { candidates: unique, unreadable: [...unreadable].sort() };
+  // Redacted entries are equivalent only when their original records match.
+  const groups = new Map<string, (Candidate & { raw: unknown })[]>();
+  for (const candidate of candidates.flat()) {
+    const { scope, name } = candidate.preview;
+    const key = scope + ":" + name;
+    const group = groups.get(key) ?? [];
+    const match = group.find(item => isDeepStrictEqual(item.raw, candidate.raw));
+    if (match) {
+      const sources = new Set([...match.preview.source.split(", "), candidate.preview.source]);
+      match.preview.source = [...sources].join(", ");
+    } else {
+      group.push(candidate);
+      groups.set(key, group);
+    }
+  }
+  return { groups: [...groups.values()], unreadable: [...unreadable].sort() };
 }
 
 export async function discoverMcp(locations: Locations): Promise<McpDiscovery> {
-  const { candidates, unreadable } = await scan(locations);
-  return { servers: candidates.map(({ preview }) => preview), unreadable, projectAvailable: !!locations.project };
+  const { groups, unreadable } = await scan(locations);
+  const servers = groups.map(group => {
+    const rank = ({ preview }: Candidate) => preview.blocked ? 2 : preview.needsSetup ? 1 : 0;
+    const [first, ...others] = group.sort((a, b) => rank(a) - rank(b));
+    return others.length ? { ...first.preview, alternatives: others.map(item => item.preview) } : first.preview;
+  });
+  return { servers, unreadable, projectAvailable: !!locations.project };
 }
 
 export async function importMcp(locations: Locations, scope: McpImportScope, ids: string[]) {
   if (scope === "project" && !locations.project) throw Error("Open a registered project to import there.");
-  const { candidates } = await scan(locations);
-  const byId = new Map(candidates.map(item => [item.preview.id, item]));
+  const { groups } = await scan(locations);
+  const byId = new Map(groups.flat().map(item => [item.preview.id, item]));
   const entries: Record<string, McpServerConfig> = Object.create(null);
   const skipped: string[] = [];
   for (const id of new Set(ids)) {

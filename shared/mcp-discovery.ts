@@ -13,7 +13,7 @@ export interface DiscoveredMcpServer {
 }
 
 export interface McpDiscovery {
-  servers: DiscoveredMcpServer[];
+  servers: (DiscoveredMcpServer & { alternatives?: DiscoveredMcpServer[] })[];
   unreadable: string[];
   projectAvailable: boolean;
 }
