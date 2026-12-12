@@ -61,11 +61,12 @@ export function SkillsPanel({
     request.current = controller;
     setBusy(true);
     try {
-      const r = await api<{ skills: SkillInfo[]; ignored: string[] }>(`/api/skills?${query}${refresh ? "&refresh=1" : ""}`, {
+      const r = await api<{ skills: SkillInfo[]; ignored: string[] }>(`/api/skills?${query}${refresh ? "&refresh=1&scan="+Date.now()+"" : ""}`, {
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]),
       });
       if (controller.signal.aborted) return;
       setSkills(r.skills);
+      if(refresh)setStatus(`Scan complete · ${r.skills.length} skills found at ${new Date().toLocaleTimeString()}`);
       setIgnored(Array.isArray(r.ignored) ? r.ignored.filter(v=>typeof v === "string") : []);
       setErr(null);
     } catch (e: any) {
@@ -132,7 +133,7 @@ export function SkillsPanel({
   return (
     <div className="settings-stack">
       <div className="flex flex-col gap-2">
-        <p className="text-right text-xs text-muted-foreground">
+        <p className="settings-status self-end">
           {busy ? "Discovering skills" : `${skills.length} skills · ${disabled.size} hidden`}
         </p>
         <div className="settings-toolbar flex flex-wrap items-center gap-3">
@@ -165,7 +166,7 @@ export function SkillsPanel({
       {err && <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11.5px] text-rose-200">{err}</div>}
       <Notice error={folderError} text={status} />
 
-      <SkeletonReveal loading={busy} skeleton={<PanelSkeleton panel="skills"/>} label="Discovering installed skills">
+      <SkeletonReveal loading={busy && !skills.length} skeleton={<PanelSkeleton panel="skills"/>} label="Discovering installed skills">
       {filtered.length === 0 ? (
         <Empty>{skills.length ? "No skills match these filters." : err ? "Skill discovery could not be completed." : "No skills found."}</Empty>
       ) : (
@@ -176,7 +177,7 @@ export function SkillsPanel({
                 <div className="flex flex-wrap items-center gap-x-2">
                   <span className={`setting-label min-w-0 wrap-anywhere ${disabled.has(s.name) ? "text-muted-foreground" : "text-foreground"}`}>{s.name}</span>
                   <div className="flex min-w-0 items-center gap-1">
-                    {s.source && <Badge variant="secondary" className="min-w-0 text-[10px] font-normal"><span className="truncate">{s.source}</span></Badge>}
+                    {s.source && !/(^|:)user$/i.test(s.source) && <Badge variant="secondary" className="min-w-0 text-[10px] font-normal"><span className="truncate">{s.source}</span></Badge>}
                     {s.filePath && (
                       <Tooltip>
                         <TooltipTrigger asChild>

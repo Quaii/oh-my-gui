@@ -71,7 +71,7 @@ export function McpDiscoveryPanel({
         const checked = choices.some(choice => choice.id === server.id);
         const duplicate = !checked && names.has(server.name);
         return <label key={server.id} className="settings-card-row min-w-0 cursor-pointer border-b border-border py-3 last:border-0">
-          <input type="checkbox" className="size-4 shrink-0 accent-primary" checked={checked}
+          <input type="checkbox" className="size-4 shrink-0 accent-primary appearance-auto! outline outline-1 outline-muted-foreground rounded-sm" checked={checked}
             disabled={busy || !!reason || duplicate}
             onChange={event => setSelected(previous => event.target.checked ? [...previous, server.id] : previous.filter(id => id !== server.id))} />
           <span className="min-w-0 flex-1">

@@ -62,14 +62,15 @@ export function ToolsPanel({
           aria-label="Search tools"
           className="min-w-52 flex-1 text-[13px]"
         />
-        <span className="text-[11px] text-fog-500">{tools.length} built-in tools{live ? ` · ${live.length} active in this session` : ""}</span>
+        <span className="settings-status">{tools.length} built-in tools{live ? ` · ${live.length} active in this session` : ""}</span>
       </div>
 
       {err && <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11.5px] text-rose-200">{err}</div>}
 
       <SkeletonReveal loading={loading || settingsLoading} skeleton={<ToolsSkeleton/>} label="Loading available tools">
-        <Group title="Built-in tools">
-          <p className="pb-2 text-xs leading-relaxed text-muted-foreground">Pi enables these at startup via <code>defaultTools</code>. Running sessions pick changes up on their next turn or reload. Extension and MCP tools are managed by their packages and servers.</p>
+        <div className="settings-stack"><div><h2 className="settings-heading-title">Built-in tools</h2>
+          <p className="settings-heading-description">Choose which tools Pi starts with. Extensions and MCP servers manage their own tools.</p></div>
+          <section className="settings-card">
           {filtered.length === 0 ? (
             <Empty>No matching tools.</Empty>
           ) : (
@@ -77,7 +78,7 @@ export function ToolsPanel({
               const on = enabled.has(t.name);
               const active = live?.includes(t.name);
               return (
-                <div key={t.name} className="flex items-start gap-3 border-b border-border/50 py-4 last:border-0">
+                <div key={t.name} className="flex items-center gap-3 border-b border-border/50 py-4 last:border-0">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <span className="setting-label break-all text-foreground">{t.name}</span>
@@ -90,7 +91,7 @@ export function ToolsPanel({
               );
             })
           )}
-        </Group>
+        </section></div>
         {live && live.some(name => !tools.some(t => t.name === name)) && (
           <Group title="Also active in this session">
             <div className="grid gap-x-8 py-2 sm:grid-cols-2">
@@ -101,10 +102,10 @@ export function ToolsPanel({
           </Group>
         )}
       </SkeletonReveal>
-      <div className="pt-2">
+      {behavior.length>0 && <div className="pt-2">
         <div className="mb-2 text-[11px] font-medium uppercase tracking-wider text-fog-500">Tool behavior</div>
         {behavior.length>0&&<ConfigList settings={behavior} onSave={onSave} onReset={onReset} hideAdvanced />}
-      </div>
+      </div>}
     </div>
   );
 }

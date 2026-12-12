@@ -1,3 +1,4 @@
+import { SlidingTabs } from "@/components/ui/sliding-tabs";
 import { McpSkeleton } from "@/components/ui/loading-shapes";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { get, put, post } from "../../lib/api";
@@ -147,23 +148,15 @@ export function McpPanel({ cwd, projectPath, onRestart }: { cwd: string; project
   }
 
   return (
-    <fieldset className="settings-stack" disabled={busy}>
+    <fieldset id="mcp-servers" className="settings-stack" disabled={busy}>
       <div className="flex flex-wrap items-center gap-2">
-        <div className="flex gap-1 rounded-lg bg-ink-850 p-0.5">
-          {(["user", "project"] as const).map((s) => (
-            <button
-              key={s}
-              onClick={() => {
-                setScope(s);
-                setOpenName(null);
-              }}
-              className={`rounded-md px-2.5 py-1 text-[11.5px] ${scope === s ? "bg-ink-700 text-fog-100" : "text-fog-400 hover:text-fog-200"}`}
-            >
-              {s}
-            </button>
-          ))}
-        </div>
-        <span className="font-mono text-[10.5px] text-fog-500">{current?.path}</span>
+        <SlidingTabs tabs={[{id:"user",label:"User"},{id:"project",label:"Project"}]} label="Server scope" controls="mcp-servers" value={scope} onChange={v=>{
+          if(dirty || !data)return;
+          const next=v as "user"|"project";
+          setServers(data[next].servers??{});setRaw(JSON.stringify(data[next].servers??{},null,2));
+          setScope(next);setOpenName(null);setNote("");
+        }}/>
+        <span className="settings-status truncate font-mono">{current?.path}</span>
         <Btn onClick={refreshLive} disabled={liveBusy} title="ask the runtime for live server state (/mcp list)">
           {liveBusy ? "probing runtime…" : "live state"}
         </Btn>
@@ -180,9 +173,7 @@ export function McpPanel({ cwd, projectPath, onRestart }: { cwd: string; project
             + server
           </Btn>
           <Btn onClick={() => setRawMode((v) => !v)}>{rawMode ? "form" : "json"}</Btn>
-          <Btn tone="primary" onClick={save} disabled={!dirty}>
-            {dirty ? "save" : "saved"}
-          </Btn>
+          {dirty?<Btn tone="primary" onClick={save}>Save</Btn>:<span className="settings-status">Saved</span>}
         </div>
       </div>
 

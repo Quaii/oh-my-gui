@@ -48,6 +48,7 @@
 .t-skel-skeleton.is-pulsing > * {
   animation: t-skel-pulse var(--pulse-dur) ease-in-out var(--pulse-count);
 }
+.t-skel.is-revealed > .is-pulsing > * { animation-play-state: paused; }
 @keyframes t-skel-pulse {
   0%, 100% { opacity: 1; }
   50%      { opacity: var(--pulse-min); }

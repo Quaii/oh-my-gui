@@ -336,7 +336,7 @@ export function parseArgs(args: any): any {
 export function SummaryCard({ kind, text }: { kind: string; text: string }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="rounded-lg border border-dashed border-ink-600 bg-ink-850/40 px-3 py-2">
+    <div className="transcript-summary rounded-xl px-4 py-3">
       <button
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
