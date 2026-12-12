@@ -341,7 +341,7 @@ export function Composer(props: ComposerProps) {
         hasContent={images.length>0}
         status={running || submitting ? "streaming" : "idle"}
         onStop={onAbort}
-        efforts={thinkingLevels.slice(Math.max(0, thinkingLevels.indexOf(st?.thinkingLevel ?? "off"))).map((l) => ({ id: l, label: l }))}
+        efforts={thinkingLevels.length<2 ? [] : thinkingLevels.slice(Math.max(0, thinkingLevels.indexOf(st?.thinkingLevel ?? "Default"))).map((l) => ({ id: l, label: l }))}
         placeholder={editId ? "Edit queued message…" : running ? "Queue a follow-up…" : PLACEHOLDERS}
         hint={null}
         inputRef={taRef as any}
@@ -370,7 +370,7 @@ export function Composer(props: ComposerProps) {
 
             <ChatModelPicker className={chip} model={model} models={models} hidden={props.hiddenModels}
               onVisibilityChange={props.onModelVisibilityChange} onSelect={props.onModelChange} />
-            <DropdownMenu open={thinkOpen} onOpenChange={setThinkOpen}><DropdownMenuTrigger asChild><button className={chip} aria-label={`Thinking level: ${st?.thinkingLevel ?? "off"}`}><Brain className="size-3.5"/><span>{st?.thinkingLevel ?? "off"}</span><ChevronDown className="size-3"/></button></DropdownMenuTrigger><DropdownMenuContent side="top" align="start" className="w-52 rounded-2xl p-2"><DropdownMenuLabel className="px-3 pb-2 pt-1 text-xs font-medium text-muted-foreground">Thinking level</DropdownMenuLabel><DropdownMenuRadioGroup value={st?.thinkingLevel || "off"} onValueChange={props.onThinkingChange}>{thinkingLevels.map(level=><DropdownMenuRadioItem key={level} value={level} className="min-h-9 rounded-lg text-[13px] capitalize">{level}</DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu>
+            {thinkingLevels.length>1 && <DropdownMenu open={thinkOpen} onOpenChange={setThinkOpen}><DropdownMenuTrigger asChild><button className={chip} aria-label={`Thinking level: ${st?.thinkingLevel ?? "Default"}`}><Brain className="size-3.5"/><span>{st?.thinkingLevel ?? "Default"}</span><ChevronDown className="size-3"/></button></DropdownMenuTrigger><DropdownMenuContent side="top" align="start" className="w-52 rounded-2xl p-2"><DropdownMenuLabel className="px-3 pb-2 pt-1 text-xs font-medium text-muted-foreground">Thinking level</DropdownMenuLabel><DropdownMenuRadioGroup value={st?.thinkingLevel || ""} onValueChange={props.onThinkingChange}>{thinkingLevels.map(level=><DropdownMenuRadioItem key={level} value={level} className="min-h-9 rounded-lg text-[13px] capitalize">{level}</DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu>}
 
             <PermissionControl key={chat.key} chatKey={chat.key} sessionId={st?.sessionId} policy={st?.toolPolicy}
               running={running} projectTrusted={st?.projectTrusted} override={st?.trustOverride} onPendingChange={setPermissionsPending}/>

@@ -385,6 +385,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       const allowed = host && isProviderWebsiteHost(host) && (p === "/api/browser-favicon" ||
         sites.some(row => providerWebsiteHost(row.baseUrl) === host));
       let icon = host && allowed ? await providerFavicon(host) : undefined;
+      if (!icon && ["ant-ling","antlink"].includes(provider??"")) icon=await providerFavicon("ant-ling.com");
       if (!icon && provider==="radius") icon=await providerFavicon("radius.pi.dev") ?? await providerFavicon("pi.dev");
       if (!icon) {
         res.writeHead(404, { "cache-control": "private, max-age=300" }).end();

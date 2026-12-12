@@ -3,7 +3,7 @@ import {DesktopWindowControls,dragDesktopWindow} from "../components/DesktopWind
 import {PageTransition} from '../components/transitions/page-transition';
 import {transitionUpdate} from '../lib/motion';
 import {ErrorBoundary} from "../components/ErrorBoundary";
-import { SessionWorkflows } from '../components/settings/SessionWorkflows';
+import { PiPresets, usePiPresets } from "@/components/PiPresets";
 import { RuntimeOutput } from '../components/RuntimeOutput';
 import { ProviderAccounts, type LoginProvider } from '../components/settings/ProviderAccounts';
 import { parseLaunchArgs, formatLaunchArgs, validateGuiLaunchArgs } from '../../../shared/launch-args';
@@ -60,7 +60,12 @@ const PAGE_DESCRIPTIONS: Partial<Record<PanelId, string>> = {
   "skills": "Manage the skills available to Pi.",
   "mcp": "Connect tools and services to your agent.",
   "tools": "Manage the built-in tools available to new sessions.",
-  "session": "Controls for the current conversation.",
+  "presets": "Choose the built-in features Pi should load for new conversations.",
+  "interaction": "Set how Pi handles messages and interacts with your project.",
+  "commands": "Choose which slash commands appear when you type / in chat.",
+  "context": "Manage conversation history, summaries and storage.",
+  "shell": "Choose the shell and commands Pi uses to run local tasks.",
+  "extensions": "Browse Pi packages from npm and manage your installations.",
   "network": "Proxy, transport and timeout settings for provider requests.",
   "all": "Launch overrides take priority. Startup settings take effect after restarting the session."
 };
@@ -135,7 +140,6 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
   const lastProviderStatus = useRef<string | undefined>(undefined);
   const providerView = useRef({ panel, key: chat.key, loaded: chat.loaded });
   providerView.current = { panel, key: chat.key, loaded: chat.loaded };
-  const [nameDraft, setNameDraft] = useState("");
   const [flagDraft, setFlagDraft] = useState(formatLaunchArgs(flags));
   const [cfg, setCfg] = useState<any>(config);
   const [raw, setRaw] = useState<string>(config?.text ?? "");
@@ -237,7 +241,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
 
   const settings: Setting[] = payload?.settings ?? [];
   const tab = TAB_PANELS[panel];
-  const tabSettings = useMemo(() => (tab ? settings.filter((s) => s.ui?.tab === tab) : []), [settings, tab]);
+  const tabSettings = useMemo(() => (tab ? settings.filter((s) => s.ui?.tab === tab && !["compaction","retry","retry.provider","branchSummary"].includes(s.key)) : []), [settings, tab]);
   const searching = !preview && q.trim().length > 0;
   const current = ALL_ITEMS.find((i) => i.id === panel)?.label ?? "Settings";
   const pageDescription = searching ? undefined : PAGE_DESCRIPTIONS[panel];
@@ -332,8 +336,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
             ) : panel === "context-files" ? (<ContextFilesPanel cwd={info?.cwd || ""} onRestart={onRestart} chatKey={chat.loaded ? chat.key : null} />
             ) : panel === "capabilities" ? (<CapabilitiesPanel chatKey={chat.loaded ? chat.key : null} />
             ) : panel === "models" ? (<div className="settings-stack"><ChatModelVisibility models={props.chatModels} hidden={props.hiddenChatModels} onChange={props.onChatModelsVisibilityChange}/><ModelRolesPanel settingsLoading={loading && !payload} chatKey={chat.loaded ? chat.key : null} settings={settings} onSave={save} /><ConfigList settings={tabSettings.filter(s=>s.key!=="modelRoles")} onSave={save} onReset={reset} /></div>
-            ) : panel === "session" ? (
-              <div className="settings-stack"><SessionPanel st={st} chat={chat} thinkingLevels={props.thinkingLevels} cmd={cmd} nameDraft={nameDraft} setNameDraft={setNameDraft} /><details><summary className="cursor-pointer py-3 text-sm">Advanced session diagnostics</summary><SessionWorkflows key={chat.key} chat={chat} cmd={cmd} /></details></div>
+            ) : panel === "presets" ? (<PresetSettings />
             ) : panel === "flags" ? (
               <FlagsPanel
                 flagDraft={flagDraft}
@@ -364,7 +367,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
               <McpPanel cwd={info?.cwd ?? ""} projectPath={info?.projectPath} onRestart={onRestart} />
             ) : panel === "commands" ? (
               <CommandsPanel
-                commands={chat.commands ?? []}
+                commands={chat.commands ?? []} chatKey={chat.loaded?chat.key:null}
                 settings={settings}
                 onSave={save}
                 onReset={reset}
@@ -408,145 +411,9 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
 
 /* ------------------------------------------------------------------ */
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="setting-row settings-field">
-      <Label className="setting-label text-foreground">{label}</Label>
-      <div className="min-w-0 flex-1">{children}</div>
-    </div>
-  );
-}
-
-function Pill({on,onClick,label}:{on:boolean;onClick:()=>void;children:React.ReactNode;label?:string}){return <Switch checked={on} onCheckedChange={onClick} aria-label={label || "Toggle setting"}/>;}
-
-function SessionPanel({
-  st,
-  chat,
-  thinkingLevels,
-  cmd,
-  nameDraft,
-  setNameDraft,
-}: {
-  st: any;
-  chat: any;
-  thinkingLevels: string[];
-  cmd: (c: any) => Promise<any>;
-  nameDraft: string;
-  setNameDraft: (v: string) => void;
-}) {
-  return (
-    <div className="settings-stack">
-      <Group title="Model">
-        <Field label="Active model">
-          <div className="flex items-center gap-2">
-            <span className="font-mono text-[12.5px] text-fog-200">
-              {st?.model?.provider}/{st?.model?.id}
-            </span>
-            <Btn onClick={() => cmd({ type: "cycle_model" })}>cycle</Btn>
-          </div>
-        </Field>
-        <Field label="Thinking level">
-          <Select
-            value={st?.thinkingLevel ?? "off"}
-            onValueChange={(v) => cmd({ type: "set_thinking_level", level: v })}
-          >
-            <SelectTrigger size="sm" className="w-[150px] text-[12px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {thinkingLevels.map((l) => (
-                <SelectItem key={l} value={l} className="text-[12px]">
-                  {l}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Field>
-      </Group>
-
-      <Group title="Interaction">
-        <Field label="Steering mode">
-          <Select value={st?.steeringMode ?? "one-at-a-time"} onValueChange={(v) => cmd({ type: "set_steering_mode", mode: v })}>
-            <SelectTrigger size="sm" className="w-[170px] text-[12px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {["one-at-a-time", "all"].map((o) => (
-                <SelectItem key={o} value={o} className="text-[12px]">
-                  {o}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Field>
-        <Field label="Follow-up mode">
-          <Select value={st?.followUpMode ?? "one-at-a-time"} onValueChange={(v) => cmd({ type: "set_follow_up_mode", mode: v })}>
-            <SelectTrigger size="sm" className="w-[170px] text-[12px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {["one-at-a-time", "all"].map((o) => (
-                <SelectItem key={o} value={o} className="text-[12px]">
-                  {o}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Field>
-        <Field label="Auto compaction">
-          <Pill label="Auto compaction"
-            on={!!st?.autoCompactionEnabled}
-            onClick={() => cmd({ type: "set_auto_compaction", enabled: !st?.autoCompactionEnabled })}
-          >
-            {st?.autoCompactionEnabled ? "on" : "off"}
-          </Pill>
-        </Field>
-        <Field label="Auto retry">
-          <div className="flex gap-2"><Btn onClick={() => cmd({ type: "set_auto_retry", enabled: true })}>Enable</Btn><Btn onClick={() => cmd({ type: "set_auto_retry", enabled: false })}>Disable</Btn></div>
-        </Field>
-      </Group>
-
-      <details><summary className="cursor-pointer py-3 text-sm text-muted-foreground">Agent setup and project instructions</summary><Agent><AgentHeader name="Pi" model={st?.model?.id}/><AgentContent><AgentInstructions>{typeof st?.systemPrompt==="string"&&st.systemPrompt?st.systemPrompt:"The runtime has not reported a system prompt."}</AgentInstructions>{st?.activeToolNames?.length>0&&<AgentTools>{st.activeToolNames.map((name:string,i:number)=><AgentTool key={i} value={String(i)} tool={{description:name}}/>)}</AgentTools>}</AgentContent></Agent></details>
-      <Group title="Session">
-        <Field label="Name">
-          <div className="flex gap-2">
-            <Input
-              value={nameDraft}
-              onChange={(e) => setNameDraft(e.target.value)}
-              placeholder={chat.title ?? "unnamed"}
-              className="h-7 max-w-[280px] text-[12.5px]"
-            />
-            <Btn onClick={() => cmd({ type: "set_session_name", name: nameDraft || null })}>rename</Btn>
-          </div>
-        </Field>
-        <Field label="Actions">
-          <div className="flex flex-wrap gap-1.5">
-            <Btn onClick={() => cmd({ type: "compact" })}>compact now</Btn>
-            <Btn onClick={() => cmd({ type: "new_session" })}>new session</Btn>
-            <Btn onClick={async () => {
-              const messages = await cmd({ type: "get_fork_messages" });
-              const last = messages?.data?.messages?.at(-1);
-              if (!last?.entryId) { return; }
-              await cmd({ type: "fork", entryId: last.entryId });
-            }}>fork</Btn>
-            <Btn onClick={() => cmd({ type: "export_html" })}>export html</Btn>
-            <Btn tone="danger" onClick={() => cmd({ type: "abort" })}>
-              abort run
-            </Btn>
-          </div>
-        </Field>
-        <Field label="Session id">
-          <span className="font-mono text-[12px] text-muted-foreground">{st?.sessionId ?? "-"}</span>
-        </Field>
-        <Field label="Usage">
-          <span className="font-mono text-[12px] text-muted-foreground">
-            {st?.contextUsage?.tokens ?? st?.contextUsage?.used ?? "-"} / {st?.model?.contextWindow ?? "-"} tokens
-            {chat.tokensPerSecond ? ` · ${chat.tokensPerSecond} tok/s` : ""}
-          </span>
-        </Field>
-      </Group>
-    </div>
-  );
+function PresetSettings(){
+  const state=usePiPresets();
+  return <section className="settings-card settings-card-stack"><PiPresets state={state}/></section>;
 }
 
 function FlagsPanel({

@@ -73,7 +73,8 @@
   "steeringMode": {
     "id": "steeringMode",
     "type": "string",
-    "label": "Steering Mode",
+    "label": "While Pi is working",
+    "options": [{"value":"one-at-a-time","label":"One at a time"},{"value":"all","label":"Together"}],
     "tab": "interaction",
     "group": "Queue",
     "description": "How queued steering messages are delivered.",
@@ -86,7 +87,8 @@
   "followUpMode": {
     "id": "followUpMode",
     "type": "string",
-    "label": "Follow Up Mode",
+    "label": "After Pi finishes",
+    "options": [{"value":"one-at-a-time","label":"One at a time"},{"value":"all","label":"Together"}],
     "tab": "interaction",
     "group": "Queue",
     "description": "How queued follow-up messages are delivered.",
@@ -116,7 +118,7 @@
   "compaction.enabled": {
     "id": "compaction.enabled",
     "type": "boolean",
-    "label": "Enabled",
+    "label": "Auto-compaction",
     "tab": "context",
     "group": "Compaction",
     "description": "Enable automatic compaction.",
@@ -185,7 +187,7 @@
   "retry.enabled": {
     "id": "retry.enabled",
     "type": "boolean",
-    "label": "Enabled",
+    "label": "Auto-retry",
     "tab": "network",
     "group": "Retry",
     "description": "Enable automatic agent-level retry for transient failures.",

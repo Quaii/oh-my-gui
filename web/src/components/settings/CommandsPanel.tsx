@@ -1,3 +1,5 @@
+import {useEffect} from "react";
+import {post} from "@/lib/api";
 import { useMemo, useState, useSyncExternalStore } from "react";
 import type { Setting } from "../../lib/settings";
 import { getPalettePrefs, setPalettePrefs, subscribePalette, isInChatPalette } from "../../lib/settings";
@@ -7,18 +9,28 @@ import { Group, Segmented, Toggle } from "./Controls";
 import { ConfigList } from "./ConfigList";
 
 export function CommandsPanel({
-  commands,
+  commands:initialCommands,chatKey,
   settings,
   onSave,
   onReset,
   onRun,
 }: {
-  commands: any[];
+  commands: any[]; chatKey:string|null;
   settings: Setting[];
   onSave: (key: string, value: unknown) => void;
   onReset: (key: string) => void;
   onRun: (name: string) => void;
 }) {
+  const [fresh,setFresh]=useState<any[]|null>(null);
+  useEffect(()=>{
+    let active=true;
+    setFresh(null);
+    if(chatKey)void post("/api/cmd",{key:chatKey,cmd:{type:"get_commands"}}).then(r=>{
+      if(active && r.ok && Array.isArray(r.data?.commands))setFresh(r.data.commands);
+    }).catch(()=>{});
+    return ()=>{active=false;};
+  },[chatKey]);
+  const commands=fresh??initialCommands;
   const prefs = useSyncExternalStore(subscribePalette, getPalettePrefs, getPalettePrefs);
   const [q, setQ] = useState("");
 
@@ -52,7 +64,7 @@ export function CommandsPanel({
 
   return (
     <div className="settings-stack">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="settings-toolbar flex flex-wrap items-center gap-2">
         <Input
           value={q}
           onChange={(e) => setQ(e.target.value)}
@@ -65,7 +77,7 @@ export function CommandsPanel({
         <Button variant="ghost" size="sm" disabled={!Object.keys(prefs.overrides).length} onClick={() => setPalettePrefs({ overrides: {} })}>Reset overrides</Button>
       </div>
 
-      <p className="text-xs text-muted-foreground">Turn on a command to show it in the composer’s <code>/</code> menu. You can run commands from either list.</p>
+      <p className="text-xs text-muted-foreground">{chatKey?"Commands come from loaded extensions, prompts and skills. Hiding a command keeps it available here.":"Open a conversation to load its commands."}</p>
 
       <Group title="In composer">
         {inChat.length === 0 ? <p className="py-[var(--space-row)] text-xs text-muted-foreground">No matching commands.</p> : inChat.map((c) => row(c, true))}

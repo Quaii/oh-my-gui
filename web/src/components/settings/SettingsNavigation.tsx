@@ -26,6 +26,10 @@ export const SETTINGS_GROUPS = [
   { section: "Application", items: [
     { id: "appearance", label: "Appearance", icon: Palette },
     { id: "usage", label: "Usage", icon: ChartNoAxesCombined },
+    { id: "skills", label: "Skills", icon: Library },
+    { id: "context-files", label: "Prompts & rules", icon: FileText },
+    { id: "extensions", label: "Marketplace", icon: Puzzle },
+    { id: "mcp", label: "MCP servers", icon: Network },
   ] },
   { section: "Models & providers", items: [
     { id: "models", label: "Models", icon: Boxes },
@@ -33,18 +37,12 @@ export const SETTINGS_GROUPS = [
     { id: "routing", label: "Routing", icon: Workflow },
   ] },
   { section: "Agent", items: [
-    { id: "session", label: "Session", icon: MessagesSquare },
+    { id: "presets", label: "Pi presets", icon: SlidersHorizontal },
     { id: "interaction", label: "Interaction", icon: MousePointer2 },
     { id: "tools", label: "Tools", icon: Wrench },
     { id: "commands", label: "Commands", icon: Command },
     { id: "context", label: "Context", icon: Library },
     { id: "shell", label: "Shell", icon: Terminal },
-  ] },
-  { section: "Customize the agent", items: [
-    { id: "skills", label: "Skills", icon: Library },
-    { id: "context-files", label: "Prompts & rules", icon: FileText },
-    { id: "extensions", label: "Marketplace", icon: Puzzle },
-    { id: "mcp", label: "MCP servers", icon: Network },
   ] },
   { section: "System", items: [
     { id: "network", label: "Network", icon: Network },
@@ -59,6 +57,7 @@ export type SettingsPanelId = PanelItem["id"] | "flags";
 export const SETTINGS_ITEMS=SETTINGS_GROUPS.flatMap(g=>[...g.items]);
 export function savedSettingsPanel():SettingsPanelId {
   const saved = localStorage.getItem("ompfe.settings.panel");
+  if (saved === "session") return "interaction";
   if (saved === "flags") return "runtime";
   return SETTINGS_ITEMS.some(i => i.id === saved) ? saved as SettingsPanelId : "appearance";
 }
