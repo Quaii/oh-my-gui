@@ -1,8 +1,33 @@
 export type ReplyVersion={id:string;message:any;messages:any[];userText:string};
 /** Native sibling user entries are regenerated/edited versions at the same branch point. */
-export function replyVersions(entries:any[],timestamp:any):ReplyVersion[]{
- const byId=new Map(entries.map(e=>[e.id,e])),children=new Map<string,any[]>();for(const e of entries){const list=children.get(e.parentId)||[];list.push(e);children.set(e.parentId,list);}
- const current=entries.find(e=>e.type==='message'&&e.message?.role==='assistant'&&String(e.message.timestamp)===String(timestamp));if(!current)return [];
+export function indexVersions(entries: any[]) {
+  const byId = new Map<string, any>();
+  const assistants = new Map<string, any>();
+  const children = new Map<string, any[]>();
+  const users = new Set<string>();
+  let branched = false;
+  for (const entry of entries) {
+    byId.set(entry.id, entry);
+    const group = children.get(entry.parentId) ?? [];
+    group.push(entry);
+    children.set(entry.parentId, group);
+    if (entry.type !== "message") continue;
+    if (entry.message?.role === "user") {
+      if (users.has(entry.parentId)) branched = true;
+      users.add(entry.parentId);
+    } else if (entry.message?.role === "assistant") {
+      const key = String(entry.message.timestamp);
+      assistants.set(key, assistants.has(key) ? null : entry);
+    }
+  }
+  return { byId, children, assistants, branched };
+}
+
+export function replyVersions(entries: any[], timestamp: any, index = indexVersions(entries)): ReplyVersion[] {
+  const { byId, children, assistants, branched } = index;
+  if (!branched) return [];
+  const current = assistants.get(String(timestamp));
+  if (!current) return [];
  let user=current;const seen=new Set();while(user?.message?.role!=='user'){if(!user||seen.has(user.id))return [];seen.add(user.id);user=byId.get(user.parentId);}
  const siblings=(children.get(user.parentId)||[]).filter(e=>e.type==='message'&&e.message?.role==='user');if(siblings.length<2)return [];
  const versions:ReplyVersion[]=[];

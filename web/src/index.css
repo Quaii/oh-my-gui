@@ -776,6 +776,11 @@
 .settings-sidebar .settings-nav { border:0; background:transparent; }
 @media(max-width:767px){.settings-main{height:100%;margin:0;border-radius:0;border:0}}
 .transcript-message{contain:layout style;}
+.transcript-message.transcript-match {
+  outline: 2px solid var(--primary);
+  outline-offset: 6px;
+  border-radius: var(--radius);
+}
 /* Shared navigation and control hierarchy. */
 .settings-section-title { margin-top:var(--space-4); padding:0 var(--space-3) var(--space-control); font-size:15px; line-height:1.4; font-weight:650; color:var(--foreground); }
 .settings-sidebar .settings-nav button { margin-left:var(--space-4);width:calc(100% - var(--space-4));padding:var(--space-2) var(--space-3); }

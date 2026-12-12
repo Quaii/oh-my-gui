@@ -4,12 +4,14 @@ import {LayoutMotion} from './components/transitions/WorkspaceMotion';
 import {transitionUpdate} from './lib/motion';
 import {FileOpenContext} from "./lib/file-workspace";
 import {ProjectSuggestions}from"./components/ProjectSuggestions";
-import {replyVersions} from "./lib/message-versions";
+import { FindInChat } from "./components/FindInChat";
+import { TranscriptAnchor } from "./components/TranscriptAnchor";
+import {indexVersions, replyVersions} from "./lib/message-versions";
 import {MessageVersions} from "./components/MessageVersions";
 import {PromptSuggestions} from "./components/PromptSuggestions";
 import {projectForSession} from "../../shared/workspace";
 import {conversationSections,groupedTranscript} from "./lib/transcript";
-import { SettingsPage } from "./pages/SettingsPage";
+const SettingsPage = lazy(() => import("./pages/SettingsPage").then(page => ({ default: page.SettingsPage })));
 import { ChatSkeleton, HomeSkeleton, PanelSkeleton } from "@/components/ui/loading-shapes";
 import { conversationRestoreTargets } from "./lib/conversation-actions";
 import { FilesChanged } from "./components/FilesChanged";
@@ -46,6 +48,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Button } from "@/components/ui/button";
 import { ArrowDown, ArrowUpRight, Code2, ScanSearch, GitPullRequest } from "lucide-react";
 
+const SessionActions = lazy(() => import("./components/SessionActions").then(module => ({ default: module.SessionActions })));
 const FileWorkspace=lazy(()=>import("./components/FileWorkspace"));
 const LS_CWD = "ompfe.cwd";
 const LS_FLAGS = "ompfe.flags";
@@ -120,7 +123,9 @@ export default function App() {
     [chat.commands, paletteVersion]
   );
 
+  const lifecycleRevision = useRef(0);
   const setChat = useCallback((rec: any) => {
+    if (["agent_start", "agent_settled", "snapshot"].includes(rec.type)) lifecycleRevision.current++;
     dispatch((s) => chatReducer(s, rec));
   }, []);
 
@@ -181,6 +186,7 @@ export default function App() {
       const version = ++attachVersion.current;
       unsubRef.current?.();
       unsubRef.current = null;
+      stickRef.current = true;
       setConnected(false);
       setModels([]);
       setModelThinking(null);
@@ -189,8 +195,13 @@ export default function App() {
       dispatch({ ...initialChat, key, loaded: false });
       setActivePath(sessionPath ?? null);
       try {
-        await post("/api/bridge", { key, cwd:sessionCwd||cwd, sessionPath, args: flags });
+        const owner = await post("/api/bridge", { key, cwd:sessionCwd||cwd, sessionPath, args: flags });
         if (version !== attachVersion.current) return;
+        if (owner.key && owner.key !== key) {
+          key = owner.key;
+          keyRef.current = key;
+          dispatch(current => ({ ...current, key }));
+        }
         unsubRef.current = subscribeEvents(
           key,
           (rec) => {
@@ -218,28 +229,38 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (!boot || keyRef.current) return;
-    const last = boot.sessions?.[0];
-    attach(`s:${last?.path ?? "new-" + Date.now()}`, last?.path);
-  }, [boot, attach]);
+    // Home only needs summaries. Settings can request model and command metadata
+    // without loading a potentially huge previous conversation.
+    if (!boot || keyRef.current || (home && !inSettings)) return;
+    const recent = inSettings ? undefined : boot.sessions?.[0];
+    void attach(recent ? `s:${recent.path}` : `new:${Date.now()}`, recent?.path, boot.cwd);
+  }, [boot, attach, home, inSettings]);
 
   useEffect(()=>{if(connected){reconnects.current=0;setOffline(false);return;}if(!chat.loaded)return;const timer=window.setTimeout(()=>{setOffline(true);if(!chat.error && reconnects.current<2 && keyRef.current){reconnects.current++;void attach(keyRef.current,activePath || chat.state?.sessionFile || undefined);}},2000);return()=>clearTimeout(timer);},[connected,chat.loaded,chat.error,attach,activePath]);
 
-  const refreshState = useCallback(async () => {
+  const refreshState = useCallback(async (light = false) => {
     const key = keyRef.current;
     if (!key) return;
+    const revision = lifecycleRevision.current;
     const [st, s, cmds] = await Promise.all([
-      post("/api/cmd", { key, cmd: { type: "get_state" } }).catch(() => null),
+      post("/api/cmd", { key, cmd: { type: "get_state", light: true } }).catch(() => null),
       post("/api/cmd", { key, cmd: { type: "get_session_stats" } }).catch(() => null),
-      post("/api/cmd", { key, cmd: { type: "get_commands" } }).catch(() => null),
+      light ? null : post("/api/cmd", { key, cmd: { type: "get_commands" } }).catch(() => null),
     ]);
-    if (key !== keyRef.current) return;
-    if (st?.ok) dispatch((x) => ({ ...x, state: st.data }));
+    if (key !== keyRef.current || revision !== lifecycleRevision.current) return;
+    if (st?.ok) dispatch(x => {
+      if (x.state?.sessionId && st.data.sessionId !== x.state.sessionId) return x;
+      return { ...x, state: st.data };
+    });
     if (s?.ok) setStats(s.data);
     if (cmds?.ok) dispatch((x) => ({ ...x, commands: cmds.data?.commands ?? [] }));
   }, []);
 
-  useEffect(()=>{if(!chat.running||!chat.loaded)return;void refreshState();const timer=setInterval(refreshState,2500);return()=>clearInterval(timer);},[chat.running,chat.loaded,refreshState]);
+  useEffect(() => {
+    if ((!chat.running && chat.state?.isSettled !== false) || !chat.loaded) return;
+    const timer = setInterval(() => void refreshState(true), 5000);
+    return () => clearInterval(timer);
+  }, [chat.running, chat.loaded, chat.state?.isSettled, refreshState]);
 
   const refreshSessions = useCallback(async () => {
     const b = await get(`/api/bootstrap?cwd=${encodeURIComponent(cwd)}`).catch(() => null);
@@ -274,7 +295,7 @@ export default function App() {
   const onSend = useCallback(
     async (text: string, images: any[]) => {
       const key = keyRef.current;
-      if (!key || chat.running || chat.state?.isStreaming) return false;
+      if (!key || chat.running || chat.state?.isStreaming || chat.state?.isSettled === false) return false;
       const cmd: any = { type: "prompt", message: text };
       if (images.length) cmd.images = images.map((i) => ({ type: "image", data: i.data, mimeType: i.mimeType }));
       const r = await post("/api/cmd", { key, cmd }).catch((e) => ({ ok: false, error: String(e) }));
@@ -290,24 +311,40 @@ export default function App() {
       setTimeout(() => refreshState(), 400);
       return !!r.ok;
     },
-    [chat.running, chat.state?.isStreaming, refreshState, setChat]
+    [chat.running, chat.state?.isStreaming, chat.state?.isSettled, refreshState, setChat]
   );
 
-  const running = !!(chat.running || chat.state?.isStreaming);
+  const running = !!(chat.running || chat.state?.isStreaming || chat.state?.isSettled === false);
   const queueBridge = chat.key;
+  const ownerKey = queueOwner(queueBridge, chat.state);
+  const queueBridges = useRef(new Map<string, string>());
+  useEffect(() => {
+    if (queueBridge && ownerKey) queueBridges.current.set(ownerKey, queueBridge);
+  }, [ownerKey, queueBridge]);
   const deliverQueuedDraft = useCallback(async (owner: string, draft: QueuedDraft, interrupt: boolean, canSend: () => boolean): Promise<"sent" | "wait"> => {
-    const key = queueBridge;
-    if (!key) return "wait";
+    const key = queueBridges.current.get(owner);
+    if (!key) throw Error("Reopen the original chat to send this draft.");
     const result = await deliverComposerDraft({
       bridge: key, owner, draft, interrupt,
-      canSend: () => keyRef.current === key && canSend(),
+      canSend: () => (!interrupt || keyRef.current === key) && queueBridges.current.get(owner) === key && canSend(),
       call: cmd => post("/api/cmd", { key, cmd }),
     });
     if (result === "sent" && keyRef.current === key) void refreshState();
     return result;
-  }, [queueBridge, refreshState]);
+  }, [refreshState]);
   const composerQueue = useComposerQueue(queueOwner(queueBridge, chat.state), connected && chat.loaded && !running, deliverQueuedDraft);
   const pauseQueue = composerQueue.pause;
+  const retainedKeys = JSON.stringify([...new Set([
+    ...Object.keys(fileWorkspaces),
+    ...composerQueue.queuedOwners.map(owner => queueBridges.current.get(owner)).filter(Boolean),
+  ])]);
+  useEffect(() => {
+    if (retainedKeys === "[]") return;
+    const keep = () => void post("/api/bridge/retain", { keys: JSON.parse(retainedKeys) }).catch(() => {});
+    keep();
+    const timer = setInterval(keep, 60_000);
+    return () => clearInterval(timer);
+  }, [retainedKeys]);
 
   const onAbort = useCallback(async () => {
     const key = keyRef.current;
@@ -356,8 +393,6 @@ export default function App() {
     const t = setTimeout(async () => {
       const key = keyRef.current;
       if (!key) return;
-      const s = await post("/api/cmd", { key, cmd: { type: "get_session_stats" } }).catch(() => null);
-      if (s?.ok) setStats(s.data);
       refreshState();
       refreshSessions();
     }, 600);
@@ -390,7 +425,10 @@ export default function App() {
       stickRef.current = remaining() < 120;
       updateVisibility();
     };
-    const observer = new ResizeObserver(updateVisibility);
+    const observer = new ResizeObserver(() => {
+      if (stickRef.current) el.scrollTop = el.scrollHeight;
+      updateVisibility();
+    });
     observer.observe(el);
     observer.observe(content);
     updateVisibility();
@@ -490,8 +528,9 @@ export default function App() {
     if (activePath === s.path) {
       await sendCmd({ type: "set_session_name", name });
     } else {
-      await attach(`s:${s.path}`, s.path);
-      await new Promise((r) => setTimeout(r, 800));
+      const version = attachVersion.current + 1;
+      await attach(`s:${s.path}`, s.path, s.cwd);
+      if (version !== attachVersion.current) return;
       await sendCmd({ type: "set_session_name", name });
     }
     setTimeout(refreshSessions, 400);
@@ -502,9 +541,12 @@ export default function App() {
     localStorage.setItem(LS_CWD, next);
     setBoot(null);
     keyRef.current = null;
+    const version = attachVersion.current;
     get(`/api/bootstrap?cwd=${encodeURIComponent(next)}`)
-      .then((b) => setBoot(b))
-      .catch(() => {});
+      .then(b => { if (version === attachVersion.current) setBoot(b); })
+      .catch(error => {
+        if (version === attachVersion.current) setChat({ type: "snapshot_error", message: error.message });
+      });
   };
   const setFlags = (f: string[]) => {
     setFlagsState(f);
@@ -515,8 +557,10 @@ export default function App() {
     async (index: number) => {
       if(chat.running||chat.state?.isStreaming)return;
       const user=chat.messages.slice(0,index).findLast(m=>m.role==='user');if(!user)return;
-      const r=await post('/api/cmd',{key:keyRef.current,cmd:{type:'get_entries'}});if(!r.ok)return;
-      const entry=(r.data?.entries||[]).find((e:any)=>e.type==='message'&&e.message?.role==='user'&&String(e.message.timestamp)===String(user.timestamp));if(!entry)return;
+      const r=await post('/api/cmd',{key:keyRef.current,cmd:{type:'get_entries',transcriptIndex:true}});if(!r.ok)return;
+      const id = conversationRestoreTargets([user], r.data?.entries ?? []).get(0);
+      if (!id) return;
+      const entry = { id };
       const rewound=await sendCmd({type:'navigate_tree',entryId:entry.id,summarize:false});if(!rewound?.ok||rewound.data?.cancelled)return;
       await attach(keyRef.current!,activePath||undefined);
       const text=typeof user.content==='string'?user.content:(user.content||[]).filter((b:any)=>b.type==='text').map((b:any)=>b.text).join('\n');
@@ -528,8 +572,10 @@ export default function App() {
   async function editMessage(index:number,text:string){
     if(chat.running||chat.state?.isStreaming)return false;
     const user=chat.messages[index];if(user?.role!=='user')return false;
-    const response=await post('/api/cmd',{key:keyRef.current,cmd:{type:'get_entries'}});
-    const entry=(response.data?.entries||[]).find((e:any)=>e.type==='message'&&e.message?.role==='user'&&String(e.message.timestamp)===String(user.timestamp));if(!entry)return false;
+    const response=await post('/api/cmd',{key:keyRef.current,cmd:{type:'get_entries',transcriptIndex:true}});
+    const id = conversationRestoreTargets([user], response.data?.entries ?? []).get(0);
+    if (!id) return false;
+    const entry = { id };
     const rewound=await sendCmd({type:'navigate_tree',entryId:entry.id,summarize:false});if(!rewound?.ok||rewound.data?.cancelled)return false;
     await attach(keyRef.current!,activePath||undefined);
     return onSend(text,Array.isArray(user.content)?user.content.filter((b:any)=>b.type==='image'):[]);
@@ -561,9 +607,18 @@ export default function App() {
     return () => { request.abort(); clearTimeout(timer); };
   }, [sidebarReady, activePath, running]);
   const visibleMessages = chat.messages;
-  const renderedMessages=useMemo(()=>groupedTranscript(visibleMessages,chat.live,running),[visibleMessages,chat.live,running]);
-  const [entries,setEntries] = useState<any[]>([]);
-  useEffect(()=>{let active=true;if(!chat.loaded || running || !chat.key)return;post("/api/cmd",{key:chat.key,cmd:{type:"get_entries"}}).then(r=>{if(active)setEntries(r.ok?r.data?.entries || []:[])}).catch(()=>{if(active)setEntries([])});return()=>{active=false}},[chat.key,chat.loaded,running,chat.messages.length]);
+  const history = useMemo(() => groupedTranscript(visibleMessages), [visibleMessages]);
+  const [entries, setEntries] = useState<any[]>([]);
+  useEffect(() => { setEntries([]); }, [chat.key, chat.state?.sessionId]);
+  useEffect(() => {
+    if (!chat.loaded || running || !chat.key || !visibleMessages.length || home || inSettings) return;
+    let active = true;
+    post("/api/cmd", { key: chat.key, cmd: { type: "get_entries", transcriptIndex: true } })
+      .then(result => { if (active) setEntries(result.data?.entries ?? []); })
+      .catch(() => { if (active) setEntries([]); });
+    return () => { active = false; };
+  }, [chat.key, chat.loaded, chat.state?.sessionId, running, visibleMessages.length, home, inSettings]);
+  const versionIndex = useMemo(() => indexVersions(entries), [entries]);
   const restoreTargets = useMemo(() => conversationRestoreTargets(chat.messages, entries), [entries, chat.messages]);
   async function restoreMessage(index: number) {
     const entryId = restoreTargets.get(index);
@@ -571,6 +626,58 @@ export default function App() {
     const response = await sendCmd({ type: "navigate_tree", entryId, summarize: false });
     if (response?.ok && !response.data?.cancelled) await attach(keyRef.current!, activePath || undefined);
   }
+  function renderRow({ message, index, firstIndex, streaming, continuation }: (typeof history)[number],
+    working: boolean, pinned: boolean, tools: ChatState["tools"]) {
+    const classes = `transcript-message scroll-mt-24 ${continuation ? "is-continuation" : ""} ${message.role === "turnActivity" && !working ? "is-note" : ""}`;
+    return <TranscriptAnchor key={`${chat.key}-${firstIndex}`} id={`msg-${index}`} className={classes}
+      estimate={message.role === "user" ? 64 : 200} pinned={pinned} render={() => {
+        const assistant = message.role === "assistant";
+        const versions = assistant && !streaming && !working ? replyVersions(entries, message.timestamp, versionIndex) : [];
+        const files = changes.get(index);
+        const actions = {
+          onCopy: copy,
+          onRestore: !streaming && restoreTargets.has(index) ? () => void restoreMessage(index) : undefined,
+          restoreDisabled: running,
+          onRegenerate: assistant && !working ? () => regenerate(index) : undefined,
+          onEdit: message.role === "user" && !running ? (text: string) => editMessage(index, text) : undefined,
+        };
+        return <>
+          {versions.length > 1 ? (
+            <MessageVersions versions={versions} currentTimestamp={message.timestamp} currentMessage={message}
+              files={files} cwd={changedFilesCwd} projectRoot={changedFilesRoot}
+              onContinue={async id => {
+                const response = await sendCmd({ type: "navigate_tree", entryId: id, summarize: false });
+                if (response?.ok && !response.data?.cancelled) await attach(keyRef.current!, activePath || undefined);
+              }}
+              tools={tools} results={results} actions={actions}
+            />
+          ) : (
+            <>
+              <MessageRow message={message} streaming={streaming} running={working} tools={tools} results={results} actions={actions} />
+              {files && !working && <FilesChanged files={files} cwd={changedFilesCwd} projectRoot={changedFilesRoot} />}
+            </>
+          )}
+        </>;
+      }} />;
+  }
+
+  // Group only the unfinished turn on each delta. Keep earlier React elements
+  // stable so neither the observer anchors nor their children reconcile again.
+  const priorRows = useMemo(() => {
+    if (home || inSettings) return null;
+    return history.slice(0, -1).map((row, i) =>
+      renderRow(row, false, history.length <= 40 || i >= history.length - 10, chat.tools));
+  }, [history, chat.key, entries, running, results, changes, changedFilesCwd, changedFilesRoot,
+      activePath, regenerate, sendCmd, attach, home, inSettings]);
+  const tail = useMemo(() => {
+    if (home || inSettings) return null;
+    const start = history.at(-1)?.firstIndex ?? visibleMessages.length;
+    const rows = groupedTranscript(visibleMessages.slice(start), chat.live, running);
+    return rows.map((row, i) => renderRow({
+      ...row, index: row.index + start, firstIndex: row.firstIndex + start,
+    }, running && i === rows.length - 1, true, chat.tools));
+  }, [priorRows, chat.tools, chat.live, running, history, visibleMessages, home, inSettings]);
+
   const empty = chat.loaded && visibleMessages.length === 0 && !chat.live;
 
   const turnSections = useMemo(() => conversationSections(visibleMessages), [visibleMessages]);
@@ -583,7 +690,7 @@ export default function App() {
       {!inSettings&&<SharedWorkspaceBackground/>}
       <PageTransition id={inSettings?"settings":"workspace"} transition="fade" duration={180} className={`workspace-route flex h-full min-h-0 min-w-0 flex-1 ${fileRequest&&focusedEditor===chat.key&&!inSettings&&!home?"editor-focused":""}`}>
       {inSettings ? (
-        <SettingsPage
+        <Suspense fallback={<SettingsSkeleton/>}><SettingsPage
           onBack={closeSettings}
           sidebarCollapsed={sidebarCollapsed}
           onToggleSidebar={()=>transitionUpdate(()=>setSidebarCollapsed(v=>!v))}
@@ -601,7 +708,7 @@ export default function App() {
           chatModels={models}
           hiddenChatModels={hiddenChatModels}
           onChatModelsVisibilityChange={updateModelVisibility}
-        />
+        /></Suspense>
       ) : (
         <>
       <LayoutMotion><div className="sidebar-container hidden h-full shrink-0 overflow-hidden md:flex" style={{width:sidebarCollapsed?64:264}}>
@@ -694,6 +801,9 @@ export default function App() {
           running={running}
           notice={chat.notice}
           contextPercent={chat.state?.contextUsage?.percent}
+          actions={!home && chat.loaded && connected && <Suspense fallback={null}>
+            <SessionActions chat={chat} cmd={sendCmd} queued={!!composerQueue.items.length} onWorkspace={newProjectChat} />
+          </Suspense>}
           onOpenFiles={!home?()=>openFiles():undefined}
           filesOpen={!!fileRequest}
           showWorkspaceCards={!home&&!fileRequest}
@@ -704,6 +814,7 @@ export default function App() {
         />
 
         <div className="transcript-region relative min-h-0 flex-1">
+          {!home && chat.loaded && <FindInChat key={chat.key} rows={history}/>}
           <div ref={scrollRef} className="h-full overflow-y-auto">
           {home ? <SkeletonReveal loading={!boot} skeleton={<HomeSkeleton />} label="Loading workspace">
             <HomeOverview projects={boot?.control?.projects ?? []} sessions={boot?.allSessions ?? boot?.sessions ?? []}
@@ -722,39 +833,8 @@ export default function App() {
               )}
               <SkeletonReveal loading={!chat.loaded} skeleton={<ChatSkeleton/>} label="Loading conversation history">
               <div ref={transcriptListRef} className="transcript-list">
-                {renderedMessages.map(({ message, index, firstIndex, streaming, continuation }, position) => {
-                  const working = running && position === renderedMessages.length - 1;
-                  const assistant = message.role === "assistant";
-                  const versions = assistant && !streaming && !working ? replyVersions(entries, message.timestamp) : [];
-                  const files = changes.get(index);
-                  const actions = {
-                    onCopy: copy,
-                    onRestore: !streaming && restoreTargets.has(index) ? () => void restoreMessage(index) : undefined,
-                    restoreDisabled: running,
-                    onRegenerate: assistant && !working ? () => regenerate(index) : undefined,
-                    onEdit: message.role === "user" && !running ? (text: string) => editMessage(index, text) : undefined,
-                  };
-                  return (
-                    <div key={`msg-${firstIndex}`} id={`msg-${index}`} className={`transcript-message scroll-mt-24 ${continuation ? "is-continuation" : ""} ${message.role === "turnActivity" && !working ? "is-note" : ""}`}>
-                      {versions.length > 1 ? (
-                        <MessageVersions versions={versions} currentTimestamp={message.timestamp} currentMessage={message}
-                          files={files} cwd={changedFilesCwd} projectRoot={changedFilesRoot}
-                          onContinue={async id => {
-                            const response = await sendCmd({ type: "navigate_tree", entryId: id, summarize: false });
-                            if (response?.ok && !response.data?.cancelled) await attach(keyRef.current!, activePath || undefined);
-                          }}
-                          tools={chat.tools} results={results} actions={actions}
-                        />
-                      ) : (
-                        <>
-                          <MessageRow message={message} streaming={streaming} running={working} tools={chat.tools} results={results} actions={actions} />
-                          {files && !working && <FilesChanged files={files} cwd={changedFilesCwd} projectRoot={changedFilesRoot} />}
-                        </>
-                      )}
-                    </div>
-                  );
-                })}
-
+                {priorRows}
+                {tail}
                 <RuntimeOutput outputs={chat.outputs} links={chat.authLinks} />
               </div>
               </SkeletonReveal>

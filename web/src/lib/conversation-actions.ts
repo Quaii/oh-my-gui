@@ -12,12 +12,16 @@ export function pausedAdvisor(text: string): string | undefined {
 /** Match native entries without changing transcript indices or guessing a branch. */
 export function conversationRestoreTargets(messages: any[], entries: any[]): Map<number, string> {
   const targets = new Map<number, string>();
+  const lookup = new Map<string, string | null>();
+  for (const entry of entries) {
+    if (entry.type !== "message" || entry.message?.timestamp == null) continue;
+    const key = `${entry.message.role}:${entry.message.timestamp}`;
+    lookup.set(key, lookup.has(key) ? null : entry.id);
+  }
   messages.forEach((message, index) => {
-    if (!["user", "assistant"].includes(message.role) || message.timestamp == null) return;
-    const matches = entries.filter(entry => entry.type === "message" &&
-      entry.message?.role === message.role && entry.message.timestamp != null &&
-      String(entry.message.timestamp) === String(message.timestamp));
-    if (matches.length === 1 && typeof matches[0].id === "string") targets.set(index, matches[0].id);
+    if (message.role !== "user" && message.role !== "assistant") return;
+    const id = lookup.get(`${message.role}:${message.timestamp}`);
+    if (typeof id === "string") targets.set(index, id);
   });
   return targets;
 }
