@@ -28,7 +28,7 @@ function ToolbarSlot({ shown, width, children }: { shown: boolean; width: number
     </motion.div>
   );
 }
-export interface TopBarProps {home?:boolean;showWindowControls?:boolean;title:string;onOpenFiles?:()=>void;filesOpen?:boolean;showWorkspaceCards?:boolean;inProject?:boolean;onLeaveProject?:()=>void;cwd?:string;connected?:boolean;chatKey?:string;modelId?:string;provider?:string;running:boolean;notice?:string|null;contextPercent?:number;railOpen:boolean;onOpenSidebar:()=>void;onToggleRail:()=>void;inspector?:React.ReactNode;}
+export interface TopBarProps {actions?:ReactNode;home?:boolean;showWindowControls?:boolean;title:string;onOpenFiles?:()=>void;filesOpen?:boolean;showWorkspaceCards?:boolean;inProject?:boolean;onLeaveProject?:()=>void;cwd?:string;connected?:boolean;chatKey?:string;modelId?:string;provider?:string;running:boolean;notice?:string|null;contextPercent?:number;railOpen:boolean;onOpenSidebar:()=>void;onToggleRail:()=>void;inspector?:React.ReactNode;}
 export function TopBar(p:TopBarProps){return <header onMouseDown={dragDesktopWindow} className="workspace-header relative z-20 flex shrink-0 items-center"><Button variant="ghost" size="icon" aria-label="Open navigation" onClick={p.onOpenSidebar} className="floating-toolbar-button size-9 text-muted-foreground md:hidden"><Menu className="size-4"/></Button><div className="workspace-breadcrumb flex min-w-0 items-center gap-2 text-[13px]">
     {!p.home && p.inProject && <>
       <Folder className="hidden size-3.5 shrink-0 text-muted-foreground sm:block" />
@@ -51,6 +51,7 @@ export function TopBar(p:TopBarProps){return <header onMouseDown={dragDesktopWin
   </div>
  {!p.home && <PlanUsageMenu provider={p.provider} connected={p.connected} chatKey={p.chatKey}/>}
  <div className="workspace-header-actions ml-auto flex shrink-0 items-center">
+   {p.actions}
    {p.onOpenFiles&&<Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" aria-label="Open files" aria-pressed={!!p.filesOpen} onClick={p.onOpenFiles} className="floating-toolbar-button size-9 text-muted-foreground"><FolderOpen className="size-4"/></Button></TooltipTrigger><TooltipContent sideOffset={6}>Open files · {shortcutLabel('E',undefined,true)}</TooltipContent></Tooltip>}
    <ToolbarSlot shown={p.showWorkspaceCards!==false} width={36}><Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" aria-label="Workspace cards" aria-pressed={p.railOpen} onClick={p.onToggleRail} className="floating-toolbar-button size-9 text-muted-foreground"><Activity className="size-4"/></Button></TooltipTrigger><TooltipContent sideOffset={6}>Workspace cards</TooltipContent></Tooltip></ToolbarSlot>
    <ToolbarSlot shown={p.showWindowControls!==false&&hasCustomChrome()} width={108}><DesktopWindowControls/></ToolbarSlot>

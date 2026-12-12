@@ -18,10 +18,14 @@ type Command = (command: any) => Promise<any>;
 export function SessionWorkflows({
   chat,
   cmd,
+  queued,
 }: {
+  queued: boolean;
   chat: ChatState;
   cmd: Command;
 }) {
+  const [sources, setSources] = useState<any[]>([]);
+  const locked = queued || chat.running || chat.state?.isStreaming || !!chat.state?.pendingMessageCount;
   const [entries, setEntries] = useState<any[]>([]),
     [entryId, setEntryId] = useState("");
   const [label, setLabel] = useState("");
@@ -37,9 +41,15 @@ export function SessionWorkflows({
     setError("");
     setBusy(command.type);
     try {
-      const response = await cmd(command);
+      const response = await cmd({ ...command, expectedSession: chat.state?.sessionId });
       if (!response?.ok)
         throw new Error(response?.error || "Pi did not accept the command");
+      if (response.data?.cancelled) return;
+      if (["fork", "clone"].includes(command.type)) setSources([]);
+      if (["fork", "clone", "navigate_tree", "compact"].includes(command.type)) {
+        setEntries([]);
+        setEntryId("");
+      }
       receive?.(response.data);
       return response.data;
     } catch (e: any) {
@@ -65,6 +75,8 @@ export function SessionWorkflows({
         </p>
       )}
       <Group title="Branches and checkpoints">
+        <p className="text-xs text-muted-foreground">A fork keeps the original chat. Both conversations use the same files. Choose Git review for a separate working directory.</p>
+        {locked && <p className="text-xs text-muted-foreground">Finish the turn and queued messages before changing branches.</p>}
         <div className="space-y-3 py-4">
           <div className="flex flex-wrap gap-2">
             <Button
@@ -87,7 +99,7 @@ export function SessionWorkflows({
                 )
               }
             >
-              Append history
+              Load all entries
             </Button>
           </div>
           {entries.length > 0 && (
@@ -122,7 +134,7 @@ export function SessionWorkflows({
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={!entryId || !!busy}
+                  disabled={!entryId || !!busy || !!locked}
                   onClick={() => void run({ type: "navigate_tree", entryId, summarize, customInstructions: instructions || undefined })}
                 >
                   Continue here
@@ -130,15 +142,16 @@ export function SessionWorkflows({
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={!entryId || !!busy}
-                  onClick={() => void run({ type: "fork", entryId })}
+                  disabled={!entryId || !!busy || !!locked || entries.find(item => item.id === entryId)?.message?.role !== "user"}
+                  title="Choose a user message to fork before it"
+                  onClick={() => void run({ type: "fork", entryId }, () => setResult("Forked the conversation."))}
                 >
                   Fork here
                 </Button>
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={!entryId || !!busy}
+                  disabled={!entryId || !!busy || !!locked}
                   onClick={() => void run({ type: "set_label", entryId, label: label || undefined })}
                 >
                   Set label
@@ -146,7 +159,7 @@ export function SessionWorkflows({
                 <Button
                   size="sm"
                   variant="ghost"
-                  disabled={!!busy}
+                  disabled={!!busy || !!locked}
                   onClick={() => void run({ type: "clone" }, () => setResult("Cloned the active branch into a new session."))}
                 >
                   Clone session
@@ -165,7 +178,7 @@ export function SessionWorkflows({
             <Button
               size="sm"
               variant="outline"
-              disabled={!!busy}
+              disabled={!!busy || !!locked}
               onClick={() =>
                 void run({
                   type: "compact",
@@ -175,6 +188,16 @@ export function SessionWorkflows({
             >
               Compact with instructions
             </Button>
+            <Button size="sm" variant="ghost" disabled={!!busy} onClick={() =>
+              void run({ type: "export_html" }, data => {
+                if (!window.__OMP_DESKTOP__) {
+                  const anchor = document.createElement("a");
+                  anchor.href = data.downloadUrl;
+                  anchor.download = "conversation.html";
+                  anchor.click();
+                }
+                setResult("HTML saved to " + data.path);
+              })}>Export HTML</Button>
             <Button
               size="sm"
               variant="ghost"
@@ -187,6 +210,27 @@ export function SessionWorkflows({
               Copy last response
             </Button>
           </div>
+        </div>
+      </Group>
+      <Group title="Active settings">
+        <div className="grid gap-3 py-3 text-sm">
+          <p className="text-xs text-muted-foreground">Settings edits change your global defaults. Trusted projects can override them. Reload to apply changes to this chat.</p>
+          <Button size="sm" variant="outline" onClick={() => void run({ type: "get_session_preferences" }, setSources)}>Compare loaded settings</Button>
+          {!!sources.length && <div className="overflow-auto"><table className="w-full text-left text-xs">
+            <thead><tr>{["Setting", "Global", "Project", "Active"].map(name => <th className="p-2" key={name}>{name}</th>)}</tr></thead>
+            <tbody>{sources.map(row => <tr key={row.key}>{["key", "global", "project", "current"].map(column =>
+              <td className="p-2" key={column}>{String(row[column] ?? "—")}</td>)}</tr>)}</tbody>
+          </table></div>}
+          <p>Pi message delivery</p>
+          <p className="text-xs text-muted-foreground">Steering runs between tool calls. Follow-ups run after the agent finishes. Pi can take one message or all waiting messages at each opportunity. The editable composer queue sends one at a time.</p>
+          {(["steering", "follow_up"] as const).map(mode => <label key={mode} className="flex items-center justify-between gap-2">
+            {mode === "steering" ? "Steering" : "Follow-ups"}
+            <Select value={chat.state?.[mode === "steering" ? "steeringMode" : "followUpMode"] ?? "one-at-a-time"}
+              onValueChange={value => void run({type: `set_${mode}_mode`, mode: value}, () => setSources([]))}>
+              <SelectTrigger className="w-44"><SelectValue/></SelectTrigger>
+              <SelectContent><SelectItem value="one-at-a-time">One at a time</SelectItem><SelectItem value="all">All waiting</SelectItem></SelectContent>
+            </Select>
+          </label>)}
         </div>
       </Group>
       <Group title="Session execution">
@@ -232,7 +276,7 @@ export function SessionWorkflows({
           <div className="flex gap-2">
             <Button
               size="sm"
-              disabled={!shell.trim() || busy === "bash"}
+              disabled={!shell.trim() || !!busy || !!locked || chat.state?.toolPolicy?.mode === "readOnly" || !chat.state?.projectTrusted || chat.state?.toolPolicy?.planning}
               onClick={() =>
                 void run(
                   { type: "bash", command: shell, excludeFromContext: exclude },
@@ -259,7 +303,7 @@ export function SessionWorkflows({
             </pre>
           )}
           <p className="text-xs text-muted-foreground">
-            Cache warming, steering and follow-up delivery are Pi settings; manage them in All settings.
+            Commands run directly in the trusted working directory. File checkpoints do not cover shell changes.
           </p>
         </div>
       </Group>
