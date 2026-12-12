@@ -63,7 +63,10 @@ function setNested(target: Record<string, any>, key: string, value: unknown) {
   const parts = key.split(".");
   let node = target;
   for (const part of parts.slice(0, -1)) {
-    if (!node[part] || typeof node[part] !== "object" || Array.isArray(node[part])) node[part] = {};
+    if (Object.hasOwn(node, part) && (!node[part] || typeof node[part] !== "object" || Array.isArray(node[part]))) {
+      throw new Error(`Cannot save ${key} inside an existing non-object setting.`);
+    }
+    if (!Object.hasOwn(node, part)) node[part] = {};
     node = node[part];
   }
   node[parts[parts.length - 1]] = value;
@@ -187,10 +190,23 @@ function validateValue(key: string, value: unknown, meta: (SettingUi & { type?: 
   if (type === "string" && typeof value !== "string") throw new Error(`${key} must be text`);
 }
 
-export async function setSetting(key: string, value: unknown): Promise<{ ok: boolean; message: string }> {
+// Serialize read-modify-write operations, including resets, across windows.
+let pendingWrite = Promise.resolve();
+function writeSetting<T>(operation: () => Promise<T>): Promise<T> {
+  const result = pendingWrite.then(operation);
+  pendingWrite = result.then(() => undefined, () => undefined);
+  return result;
+}
+
+export function setSetting(key: string, value: unknown) {
+  return writeSetting(() => saveValue(key, value));
+}
+
+async function saveValue(key: string, value: unknown): Promise<{ ok: boolean; message: string }> {
   if (!key || key.includes("\0") || key.split(".").some(part => !part || part === "__proto__" || part === "constructor" || part === "prototype")) {
     throw new Error("Invalid setting key");
   }
+  if (key.startsWith("skills.")) throw new Error("Pi stores skill directories as a list. Reload Settings to continue.");
   const meta = loadUiMeta()[key];
   validateValue(key, value, meta);
   const data = await readGlobalFile();
@@ -199,7 +215,11 @@ export async function setSetting(key: string, value: unknown): Promise<{ ok: boo
   return { ok: true, message: `Saved ${key}. Running pi sessions pick up most changes on their next turn or reload.` };
 }
 
-export async function resetSetting(key: string): Promise<{ ok: boolean; message: string }> {
+export function resetSetting(key: string) {
+  return writeSetting(() => clearValue(key));
+}
+
+async function clearValue(key: string): Promise<{ ok: boolean; message: string }> {
   const data = await readGlobalFile();
   if (!removeNested(data, key)) return { ok: true, message: `${key} already uses its default.` };
   await writeGlobalFile(data);

@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { api, post } from "../../lib/api";
 import { Btn, Empty } from "./Controls";
 import { ConfigList } from "./ConfigList";
-import type { Setting } from "../../lib/settings";
+import { getPalettePrefs, setPalettePrefs, subscribePalette, type Setting } from "../../lib/settings";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
@@ -41,7 +41,11 @@ export function SkillsPanel({
   onReset: (key: string) => void;
 }) {
   const [skills, setSkills] = useState<SkillInfo[]>([]);
-  const [ignored, setIgnored] = useState<string[]>([]);
+  const [palette, setPalette] = useState(getPalettePrefs);
+  useEffect(() => subscribePalette(() => setPalette(getPalettePrefs())), []);
+  const ignored = useMemo(() => skills.filter(skill =>
+    palette.overrides[`skill:${skill.name}`] === false
+  ).map(skill => skill.name), [skills, palette]);
   const [q, setQ] = useState("");
   const [source,setSource]=useState("all");
   const [visibility,setVisibility]=useState("all");
@@ -61,13 +65,12 @@ export function SkillsPanel({
     request.current = controller;
     setBusy(true);
     try {
-      const r = await api<{ skills: SkillInfo[]; ignored: string[] }>(`/api/skills?${query}${refresh ? "&refresh=1&scan="+Date.now() : ""}`, {
+      const r = await api<{ skills: SkillInfo[] }>(`/api/skills?${query}${refresh ? "&refresh=1&scan="+Date.now() : ""}`, {
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]),
       });
       if (controller.signal.aborted) return;
       setSkills(r.skills);
       if(refresh&&report)toast.success(`Scan complete · ${r.skills.length} skills found`,{position:"top-center",duration:2600});
-      setIgnored(Array.isArray(r.ignored) ? r.ignored.filter(v=>typeof v === "string") : []);
       setErr(null);
     } catch (e: any) {
       if (!controller.signal.aborted) setErr(String(e?.message ?? e));
@@ -89,14 +92,14 @@ export function SkillsPanel({
     return [...list].filter(s=>(source==="all" || (s.source || "unknown")===source) && (visibility==="all" || (visibility==="hidden")===ignored.includes(s.name))).sort((a, b) => a.name.localeCompare(b.name));
   }, [skills, q, source, visibility, ignored]);
 
-  const savedIgnored=settings.find(s=>s.key==="skills.ignoredSkills")?.value;
-  useEffect(()=>{if(Array.isArray(savedIgnored))setIgnored(savedIgnored as string[]);},[savedIgnored]);
   const disabled = new Set(ignored);
 
   function toggle(skill: SkillInfo) {
-    const next = disabled.has(skill.name) ? ignored.filter((n) => n !== skill.name) : [...ignored, skill.name];
-    setIgnored(next);
-    onSave("skills.ignoredSkills", next);
+    const overrides = { ...getPalettePrefs().overrides };
+    const key = `skill:${skill.name}`;
+    if (disabled.has(skill.name)) delete overrides[key];
+    else overrides[key] = false;
+    setPalettePrefs({ overrides });
   }
 
   async function openFolder({ name, filePath }: SkillInfo) {
@@ -128,11 +131,12 @@ export function SkillsPanel({
     }
   }
 
-  const discoveryKeys = settings.filter((s) => s.key.startsWith("skills.") && s.key !== "skills.ignoredSkills");
+  const discoveryKeys = settings.filter((s) => s.key === "skills" || s.key === "enableSkillCommands");
 
   return (
     <div className="settings-stack">
       <div className="flex flex-col gap-2">
+        <p className="setting-description">Switches show or hide skills in the command menu. Pi can still use hidden skills.</p>
         <div className="settings-toolbar">
           <SettingsFilter value={q} onChange={event=>setQ(event.target.value)} placeholder="Search skills" aria-label="Search skills"/>
           {(source!=="all" || new Set(skills.map(s=>s.source)).size>1) && <Select value={source} onValueChange={setSource}>
@@ -200,7 +204,7 @@ export function SkillsPanel({
                   </TooltipTrigger>
                   <TooltipContent>Remove skill</TooltipContent>
                 </Tooltip>}
-                <Switch checked={!disabled.has(s.name)} onCheckedChange={() => toggle(s)} aria-label={`Enable ${s.name}`} />
+                <Switch checked={!disabled.has(s.name)} onCheckedChange={() => toggle(s)} aria-label={`Show ${s.name} in the command menu`} />
               </div>
             </div>
           ))}

@@ -9,6 +9,7 @@ export interface SettingUi {
   env?: string;
   rpcDefault?: boolean;
   values?: string[];
+  numberOk?: boolean;
   options?: { value: string; label: string }[];
 }
 

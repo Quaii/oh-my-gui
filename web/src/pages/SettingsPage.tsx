@@ -207,19 +207,19 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
 
   const save = useCallback(async (key: string, value: unknown) => {
     setErr(null);
-    setPayload((p) =>
-      p ? { ...p, settings: p.settings.map((s) => (s.key === key ? { ...s, value, explicit: true } : s)) } : p
-    );
     try {
-      const r = await saveSetting(key, value);
-      if (!r.ok) {
-        setErr(r.message);
-        setPayload(await fetchSettings(true));
-      } else {
-        setNote(null);
-      }
-    } catch (e: any) {
-      setErr(String(e?.message ?? e));
+      const result = await saveSetting(key, value);
+      if (!result.ok) throw new Error(result.message);
+      setPayload(current => current && ({ ...current, settings: current.settings.map(setting =>
+        setting.key === key ? { ...setting, value, explicit: true } : setting
+      ) }));
+      setNote(null);
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : String(error));
+      // Reset the local draft of just the failed control.
+      setPayload(current => current && ({ ...current, settings: current.settings.map(setting =>
+        setting.key === key ? { ...setting } : setting
+      ) }));
     }
   }, []);
 

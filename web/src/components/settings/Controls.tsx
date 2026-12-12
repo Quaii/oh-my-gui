@@ -83,12 +83,12 @@ export function SettingRow({
   useEffect(() => {
     setText(toText(setting.value));
     setErr(null);
-  }, [setting.value, setting.key]);
+  }, [setting]);
 
   const commitText = () => {
     const raw = text.trim();
     try {
-      if (setting.type === "number") {
+      if (setting.type === "number" || setting.ui?.numberOk && !setting.ui.values?.includes(raw)) {
         if (raw === "") return setErr(null);
         const n = Number(raw);
         if (!Number.isFinite(n)) throw new Error("not a number");
@@ -116,7 +116,8 @@ export function SettingRow({
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <Label className="setting-label text-foreground" title={setting.key}>{label}</Label>
-          {setting.explicit && (
+          {!complex && err && <span role="alert" className="text-xs text-destructive">{err}</span>}
+        {setting.explicit && (
             <span className="size-1.5 rounded-full bg-primary" title="set explicitly in settings.json" />
           )}
         </div>
@@ -127,7 +128,17 @@ export function SettingRow({
       <div className="setting-control flex min-w-0 flex-wrap items-center gap-2">
         {setting.type === "boolean" ? (
           <Toggle value={!!setting.value} onChange={onSave} label={label} />
-        ) : setting.type === "enum" && enumOptions(setting).length > 0 ? (
+        ) : setting.ui?.numberOk ? (
+          <>
+            <Input aria-label={label} list={`choices-${setting.key}`} value={text}
+              onChange={event => setText(event.target.value)} onBlur={commitText}
+              onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }}
+              className="h-9 w-40 text-[13px]" />
+            <datalist id={`choices-${setting.key}`}>
+              {enumOptions(setting).map(option => <option key={option.value} value={option.value} />)}
+            </datalist>
+          </>
+        ) : enumOptions(setting).length > 0 ? (
           enumOptions(setting).length <= 3 ? (
             <Segmented value={String(setting.value ?? "")} options={enumOptions(setting)} onChange={onSave} />
           ) : (
@@ -188,6 +199,7 @@ export function SettingRow({
             className="h-9 w-56 max-w-full text-[13px]"
           />
         )}
+        {!complex && err && <span role="alert" className="text-xs text-destructive">{err}</span>}
         {setting.explicit && (
           <Button
             variant="ghost"

@@ -723,9 +723,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
         ? projectForSession({ cwd: path.resolve(cwd) }, (await readControl()).projects)?.path
         : undefined;
       if (!skillAction) {
-        const [skills, settings] = await Promise.all([listManageableSkills(project, url.searchParams.get("refresh") === "1"), readSettings()]);
-        const ignored = (settings.settings.find(s => s.key === "skills.ignoredSkills")?.value as string[] | undefined) ?? [];
-        json(res, 200, { skills, ignored });
+        const skills = await listManageableSkills(project, url.searchParams.get("refresh") === "1");
+        json(res, 200, { skills });
         return true;
       }
       const body = await readBody(req, 16_384);

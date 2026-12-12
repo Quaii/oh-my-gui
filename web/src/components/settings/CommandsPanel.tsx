@@ -35,7 +35,7 @@ export function CommandsPanel({
     setPalettePrefs({ overrides: { ...prefs.overrides, [name]: !isInChatPalette(name, prefs) } });
   };
 
-  const sourceKeys = settings.filter((s) => s.key.startsWith("commands.") || s.key === "skills.enableSkillCommands");
+  const sourceKeys = settings.filter((s) => s.key.startsWith("commands.") || s.key === "enableSkillCommands");
 
   const row = (c: any, on: boolean) => (
     <div key={c.name} className="flex items-center gap-[var(--space-content)] border-b border-border py-[var(--space-row)] last:border-b-0">
