@@ -1,3 +1,4 @@
+import { hasQueuedDrafts } from "../lib/use-composer-queue";
 import { useEffect, useRef, useState } from "react";
 import {
   Dialog,
@@ -34,11 +35,11 @@ export function DesktopLifecycle() {
       }
       try {
         if (controller.signal.aborted) return;
-        const unsaved = hasPendingEditorChanges();
+        const unsaved = hasPendingEditorChanges() || hasQueuedDrafts();
         if (running === 0 && !unsaved) await post("/api/desktop/window", { action: "close-confirmed" });
         else setWarning({ running, unsaved });
       } catch {
-        setWarning({ running, unsaved: hasPendingEditorChanges() });
+        setWarning({ running, unsaved: hasPendingEditorChanges() || hasQueuedDrafts() });
         setError("The window action failed. Please retry.");
       } finally {
         checking = false;
@@ -82,7 +83,7 @@ export function DesktopLifecycle() {
                     ? `Quitting will stop ${running} running session${running === 1 ? "" : "s"}.`
                     : !warning?.unsaved && "Quitting closes the app."}
                 {running !== 0 && warning?.unsaved && " "}
-                {warning?.unsaved && "Unsaved editor changes will be lost."}
+                {warning?.unsaved && "Queued messages and unsaved editor changes will be lost."}
               </p>
               <p>
                 {minimize

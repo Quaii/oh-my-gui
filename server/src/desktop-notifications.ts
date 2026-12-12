@@ -3,20 +3,24 @@ import { randomUUID } from "node:crypto";
 export type AgentNotification = "turn-complete" | "question";
 
 export class AgentNotificationEvents {
-  private turnNotified = false;
+  private active = false;
+  private failed = false;
 
   accept(record: Record<string, unknown>): AgentNotification | undefined {
-    if (record.type === "agent_start") this.turnNotified = false;
-    if (
-      record.type === "prompt_result" &&
-      record.agentInvoked === true &&
-      record.status === "completed" &&
-      !this.turnNotified
-    ) {
-      this.turnNotified = true;
-      return "turn-complete";
+    if (record.type === "agent_start") {
+      this.active = true;
+      this.failed = false;
     }
-    if (record.type === "extension_ui_request" && record.method === "ask" &&
+    if (record.type === "message_end") {
+      const message = record.message as { role?: string; stopReason?: string } | undefined;
+      if (message?.role === "assistant") this.failed = ["error", "aborted"].includes(message.stopReason ?? "");
+    }
+    if (record.type === "agent_settled") {
+      const complete = this.active && !record.aborted && !this.failed;
+      this.active = false;
+      if (complete) return "turn-complete";
+    }
+    if (record.type === "extension_ui_request" && ["ask", "select", "confirm", "input", "editor"].includes(String(record.method)) &&
       typeof record.id === "string" && record.id) {
       return "question";
     }

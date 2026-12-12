@@ -58,6 +58,9 @@ export function QueuedMessages({ queue, running }: { queue: ComposerQueue; runni
   if (!queue.items.length) return null;
   return (
     <section className="composer-queue" aria-label="Queued messages">
+      {!queue.paused && <div className="composer-queue-status" role="status">
+        {queue.sendingId ? "Sending to Pi…" : "Queued for this chat · Sends even if you switch chats"}
+      </div>}
       {queue.paused && <div className="composer-queue-status">
         <p role={queue.error ? "alert" : "status"}>{queue.error || "Queue paused"}</p>
         <Button variant="ghost" size="xs" onClick={queue.resume}>{queue.error ? "Retry" : "Resume"}</Button>

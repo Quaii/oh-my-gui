@@ -1,3 +1,5 @@
+import { hasPendingEditorChanges } from "./editor-session";
+import { hasQueuedDrafts } from "./use-composer-queue";
 import { useEffect, useState } from "react";
 import { get, post } from "./api";
 
@@ -55,6 +57,9 @@ export function useUpdateStatus() {
   async function action(action: string, automatic = false) {
     setError("");
     try {
+      if (action === "install" && (hasPendingEditorChanges() || hasQueuedDrafts())) {
+        throw new Error("Save editor changes and finish or remove queued messages before updating.");
+      }
       const value = await post<UpdateStatus>("/api/desktop/updates", {
         action,
         automatic,

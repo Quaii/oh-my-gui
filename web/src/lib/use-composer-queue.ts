@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { moveQueuedDraft, reorderQueuedDrafts, type DraftImage, type QueuedDraft } from "./composer-queue";
 
+let queuedDrafts = 0;
+export function hasQueuedDrafts() { return queuedDrafts > 0; }
+
 const emptyQueue = { items: [] as QueuedDraft[], editing: null as QueuedDraft | null, paused: false, error: "" };
 type QueueState = typeof emptyQueue;
 type Delivery = (key: string, draft: QueuedDraft, interrupt: boolean, canSend: () => boolean) => Promise<"sent" | "wait">;
@@ -45,6 +48,28 @@ export function useComposerQueue(key: string | null, ready: boolean, deliver: De
     }
   }, [deliver, update]);
 
+  const queuedOwners = Object.keys(queues).filter(owner => queues[owner].items.length > 0);
+  const total = queuedOwners.reduce((sum, owner) => sum + queues[owner].items.length, 0);
+  useEffect(() => {
+    queuedDrafts = total;
+    return () => { queuedDrafts = 0; };
+  }, [total]);
+
+  // Drain inactive chats, too. Each draft is checked against its original Pi
+  // session ID immediately before delivery. Rotate so a busy agent cannot starve others.
+  const cursor = useRef(0);
+  useEffect(() => {
+    if (delivery || !total) return;
+    const available = queuedOwners.filter(owner => owner !== key && !queues[owner].paused &&
+      !queues[owner].editing && reordering !== owner);
+    if (!available.length) return;
+    const timer = window.setTimeout(() => {
+      const owner = available[cursor.current++ % available.length];
+      void send(owner, queues[owner].items[0], false);
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [key, queues, total, delivery, reordering, retry, send]);
+
   const next = queue.items[0];
   useEffect(() => {
     if (!key || !ready || !next || delivery || queue.paused || queue.editing || reordering === key) return;
@@ -66,6 +91,7 @@ export function useComposerQueue(key: string | null, ready: boolean, deliver: De
   const sendingId = delivery?.key === key ? delivery?.id : undefined;
   return {
     ...queue,
+    queuedOwners,
     sendingId,
     add(text: string, images: DraftImage[]) {
       if (!key) return false;

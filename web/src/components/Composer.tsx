@@ -313,6 +313,9 @@ export function Composer(props: ComposerProps) {
 
       {st && st.tasks?.length > 0 && <SessionTasks key={st.sessionId} tasks={st.tasks} />}
       {chat.statuses.plan && <div role="status" className="px-3 py-1 text-xs text-muted-foreground">{chat.statuses.plan} · Send /plan to exit</div>}
+      {!!chat.state?.pendingMessageCount && <div className="composer-queue-status" role="status">
+        {chat.state.pendingMessageCount} pending in Pi
+      </div>}
       <QueuedMessages queue={queue} running={running} />
       {editId && <div className="queued-edit-actions">
         <span>Editing queued message</span>

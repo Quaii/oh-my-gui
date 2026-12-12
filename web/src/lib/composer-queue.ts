@@ -39,7 +39,7 @@ export async function deliverComposerDraft({
   call: (command: Record<string, unknown>) => Promise<{
     ok: boolean;
     error?: string;
-    data?: { sessionId?: string; sessionFile?: string; isStreaming?: boolean; isCompacting?: boolean; pendingMessageCount?: number };
+    data?: { sessionId?: string; sessionFile?: string; isStreaming?: boolean; isSettled?: boolean; isCompacting?: boolean; pendingMessageCount?: number };
   }>;
 }): Promise<"sent" | "wait"> {
   if (!canSend()) return "wait";
@@ -48,7 +48,7 @@ export async function deliverComposerDraft({
   if (!canSend()) return "wait";
   const state = status.data;
   if (queueOwner(bridge, state) !== owner) throw Error("The queued message belongs to a different chat.");
-  if (!interrupt && (state.isStreaming || state.isCompacting || (state.pendingMessageCount ?? 0) > 0)) return "wait";
+  if (!interrupt && (state.isSettled === false || state.isStreaming || state.isCompacting || (state.pendingMessageCount ?? 0) > 0)) return "wait";
   const images = draft.images.map(({ data, mimeType }) => ({ type: "image", data, mimeType }));
   if (interrupt) {
     // Pi has no abort_and_prompt: stop the run, wait for idle, then send the draft.

@@ -8,7 +8,7 @@ import type { SessionSummary } from "./sessions.ts";
 export async function overviewWork(sessions: SessionSummary[], live: { state: any }[]) {
   const results = sessions.map(session => {
     const state = live.find(l => l.state?.sessionFile === session.path)?.state;
-    const running = !!state?.isStreaming || state?.backgroundJobs > 0;
+    const running = state?.isSettled === false || !!state?.isStreaming || state?.backgroundJobs > 0;
     if (!running) return null;
     return { session, title: session.name || session.preview || "", running };
   });

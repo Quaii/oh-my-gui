@@ -179,7 +179,7 @@ export function chatReducer(s: ChatState, rec: AnyRec): ChatState {
         live: null,
         tools: {},
         title: st?.sessionName ?? s.title,
-        running: !!st?.isStreaming,
+        running: !!st?.isStreaming || st?.isSettled === false,
         error: null,
         ...(changed ? { outputs: [], authLinks: [], statuses: {}, widgets: {}, editorUpdate: null } : {}),
       };
@@ -191,10 +191,10 @@ export function chatReducer(s: ChatState, rec: AnyRec): ChatState {
     case "agent_start":
       return { ...s, running: true, error: null };
     case "agent_end":
-      if (rec.yielded === false) return s;
-      return { ...s, running: false, state: s.state && { ...s.state, isStreaming: false } };
+      // Pi may still retry or compact before the authoritative settled event.
+      return s;
     case "agent_settled":
-      return { ...s, running: false, live: null, state: s.state && { ...s.state, isStreaming: false } };
+      return { ...s, running: false, live: null, state: s.state && { ...s.state, isStreaming: false, isSettled: true, isCompacting: false, isRetrying: false } };
     case "message_start": {
       const m = rec.message ?? {};
       if (m.role === "assistant") return { ...s, live: m, running: true };
