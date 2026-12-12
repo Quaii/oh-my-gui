@@ -40,7 +40,8 @@ intentional product treatments with their own selectors; they are not all govern
 Do not make ordinary cards brighter to contrast with the background, or enable glass globally as a fix.
 
 The shared `.workspace-floating-surface` treatment is background mixed at 58% with transparent,
-28px backdrop blur and saturation 1.1. It normally has a 12px
+28px backdrop blur and saturation 1.1. Changed files and compaction summaries use this same class
+as the GitHub and Session cards, without a separate sidebar tint. It normally has a 12px
 radius; the editor card explicitly uses 14px. General menu glass uses its own 24px blur treatment;
 tooltips, project dialogs and some controls have explicit overrides. Shared tooltips use a rounded
 bubble with a curved tail in the same material. Reuse the owning class for these treatments.
