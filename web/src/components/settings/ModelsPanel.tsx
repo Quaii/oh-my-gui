@@ -26,15 +26,15 @@ export function ModelRolesPanel({ chatKey, settings, settingsLoading=false, onSa
   const parse = (selector: string) => { const match = selector.match(/:(inherit|off|minimal|low|medium|high|xhigh|max)$/); const base = match ? selector.slice(0, -match[0].length) : selector; const slash = base.indexOf("/"); return { provider: slash >= 0 ? base.slice(0, slash) : "", modelId: slash >= 0 ? base.slice(slash + 1) : "", thinking: match?.[1] || "inherit" }; };
   const value = parse(roles.smol || "");
   const setSmol = (next: string) => { const rolesNext = { ...roles }; if (next) rolesNext.smol = next; else delete rolesNext.smol; setRoles(rolesNext); setSaved(false); };
-  return <section className="settings-card-stack"><SettingsHeading title="Model for GUI workflows" description="Pi has no native model roles. The GUI uses a small model for follow-up suggestions; classifier routing picks its own model in Routing." /><Notice error={error} text={saved ? "Saved. New suggestion requests use this model." : ""} /><SkeletonReveal loading={loading || settingsLoading} skeleton={<ModelsSkeleton/>} label="Loading available models"><div className="settings-stack"><div className="settings-card settings-card-list divide-y divide-border"><div className="grid gap-3 py-4 lg:grid-cols-[100px_minmax(0,1fr)_128px]"><Label>Smol</Label><div className="flex min-w-0 gap-2"><div className="min-w-0 flex-1"><ModelPicker models={data?.models || []} {...value} label="Smol model for suggestions" onChange={(provider, modelId) => setSmol(`${provider}/${modelId}${value.thinking === "inherit" ? "" : ":" + value.thinking}`)} /></div>{roles.smol && <Button variant="ghost" size="sm" onClick={() => setSmol("")}>Reset</Button>}</div><ThinkingPicker value={value.thinking} label="Smol thinking level" onChange={thinking => { if (!value.modelId) return; setSmol(`${value.provider}/${value.modelId}${thinking === "inherit" ? "" : ":" + thinking}`); }} /></div></div><Button className="self-start" disabled={busy} onClick={async () => { setBusy(true); try { await onSave("modelRoles", roles); setSaved(true); } finally { setBusy(false); } }}>{busy ? "Saving…" : "Save"}</Button></div></SkeletonReveal></section>;
+  return <section className="settings-card-stack"><SettingsHeading title="Follow-up suggestions" description="Choose the model that suggests what to ask next. This leaves your chat model unchanged." /><Notice error={error} text={saved ? "Saved. New suggestion requests use this model." : ""} /><SkeletonReveal loading={loading || settingsLoading} skeleton={<ModelsSkeleton/>} label="Loading available models"><div className="settings-stack"><div className="settings-card settings-card-list divide-y divide-border"><div className="grid gap-3 py-4 lg:grid-cols-[100px_minmax(0,1fr)_128px]"><Label>Model</Label><div className="flex min-w-0 gap-2"><div className="min-w-0 flex-1"><ModelPicker models={data?.models || []} {...value} label="Suggestion model" onChange={(provider, modelId) => setSmol(`${provider}/${modelId}${value.thinking === "inherit" ? "" : ":" + value.thinking}`)} /></div>{roles.smol && <Button variant="ghost" size="sm" onClick={() => setSmol("")}>Reset</Button>}</div><ThinkingPicker value={value.thinking} label="Suggestion thinking level" onChange={thinking => { if (!value.modelId) return; setSmol(`${value.provider}/${value.modelId}${thinking === "inherit" ? "" : ":" + thinking}`); }} /></div></div><Button className="self-start" disabled={busy} onClick={async () => { setBusy(true); try { await onSave("modelRoles", roles); setSaved(true); } finally { setBusy(false); } }}>{busy ? "Saving…" : "Save"}</Button></div></SkeletonReveal></section>;
 }
 
 const newProvider = () => ({ id: "", originalId: "", baseUrl: "", api: "openai-completions", auth: "apiKey", apiKey: "", apiKeyConfigured: false, models: [] as any[] });
 const providerName=(name:string)=>name.trim().replace(/\s+/g,"-");
 const protocols=[
  ["OpenAI compatible","openai-completions","openai"],
- ["Anthropic","anthropic-messages","anthropic"],
- ["Google Gemini","google-generative-ai","google"]
+ ["Anthropic compatible","anthropic-messages","anthropic"],
+ ["Gemini compatible","google-generative-ai","google"]
 ];
 const presets=[
   ["LM Studio","lm-studio","http://127.0.0.1:1234/v1","openai-completions"],
@@ -57,16 +57,15 @@ function Catalog({draft,change}:{draft:any;change:(models:any[],automatic?:boole
   const available=matches.filter(m=>!registered.has(m.id));
   const capacity=100-draft.models.length;
   const timer=useRef<number|undefined>(undefined);
-  // Connection edits remount this catalog. Never auto-use a stored credential.
+  // Connection edits remount this catalog. Saved keys are resolved by the server only for the original URL and protocol.
   useEffect(()=>{
-    if(draft.originalId && !draft.apiKey)return;
+
     if(!["openai-completions","openai-responses","anthropic-messages","google-generative-ai","mistral-conversations"].includes(draft.api))return;
-    if(!URL.canParse(draft.baseUrl))return;
-    const url=new URL(draft.baseUrl);
-    if(!url.hostname.includes(".") && !["localhost","[::1]"].includes(url.hostname))return;
+    let url:URL;try{url=new URL(draft.baseUrl)}catch{return;}
+    if(!["https:","http:"].includes(url.protocol))return;
     const key=draft.apiKey?.trim();
     if(key && (/^[A-Z][A-Z0-9_]*$/.test(key)||key.startsWith("!")))return;
-    timer.current=window.setTimeout(()=>void load(true),650);
+    timer.current=window.setTimeout(()=>void load(true),450);
     return ()=>window.clearTimeout(timer.current);
   },[]);
   async function load(automatic=false){
@@ -74,20 +73,21 @@ function Catalog({draft,change}:{draft:any;change:(models:any[],automatic?:boole
     setBusy(true);setError("");setQuery("");
     try{
       const {id,originalId,baseUrl,api,auth,apiKey}=draft;
-      const publicLookup=automatic && !apiKey?.trim() && auth==="apiKey";
+      const publicLookup=automatic && !draft.apiKeyConfigured && !apiKey?.trim() && auth==="apiKey";
       const {models}=await post("/api/model-config/discover",{id,originalId,baseUrl:baseUrl.trim(),api,auth:publicLookup?'none':auth,apiKey});
       if(!mounted.current)return;
       setResults(models);setLoaded(true);
       const additions=models.filter((m:any)=>!registered.has(m.id));
       if(!originalId && !draft.models.length && additions.length<=capacity)change(additions,true);
-    }catch(e){if(!mounted.current || (automatic && draft.auth==="apiKey" && !draft.apiKey?.trim()))return;setError(e instanceof Error?e.message:"Unable to load models.");}
+    }catch(e){if(!mounted.current)return;
+      if(automatic && draft.auth==="apiKey" && !draft.apiKey?.trim() && !draft.apiKeyConfigured){setError("No public catalog. Enter your API key to connect.");return;}setError(e instanceof Error?e.message:"Unable to load models.");}
     finally{setBusy(false);}
   }
   return <section className="space-y-3 rounded-xl bg-secondary/50 p-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><h3 className="text-sm font-medium">Model catalog</h3>
-        <p className="text-xs text-muted-foreground">{loaded?results.length+" available · "+draft.models.length+" selected":"Fetch models and their published limits from this endpoint."}</p></div>
-      <Button size="sm" variant="outline" disabled={busy||!draft.baseUrl} onClick={()=>void load()}>{busy?"Connecting…":loaded?"Refresh":"Find models"}</Button>
+        <p className="text-xs text-muted-foreground">{loaded?results.length+" available · "+draft.models.length+" selected":"Models load automatically when you enter the endpoint and any required key."}</p></div>
+      {busy?<span role="status" className="text-xs">Loading models…</span>:(loaded||error||draft.apiKeyConfigured)&&<Button size="sm" variant="outline" onClick={()=>void load()}>{loaded?"Refresh":"Retry"}</Button>}
     </div>
     <Notice error={error}/>
     {loaded && <>
@@ -116,7 +116,7 @@ export function CustomProvidersPanel({ onRestart }: { onRestart: () => void }) {
   const autoModels=useRef(new Set<any>());
   const connect=(patch:any)=>{
     const next={...draft,...patch};
-    if(patch.baseUrl!==undefined && draft.baseUrl && patch.baseUrl!==draft.baseUrl){
+    if(patch.baseUrl!==undefined && patch.baseUrl!==draft.baseUrl && (draft.apiKeyConfigured || draft.apiKey && draft.baseUrl)){
       next.apiKey="";next.apiKeyConfigured=false;
     }
     if(!draft.originalId && !patch.models)next.models=draft.models.filter((m:any)=>!autoModels.current.has(m));
@@ -151,7 +151,7 @@ export function CustomProvidersPanel({ onRestart }: { onRestart: () => void }) {
       <div className="grid gap-2 sm:grid-cols-3">{protocols.map(([label,api,icon])=>
         <Button key={api} variant={draft.api===api || (icon==="openai" && draft.api==="openai-responses")?"default":"outline"}
           onClick={()=>connect({api})}><ProviderIcon provider={icon}/>{label}</Button>)}</div>
-      <details><summary className="cursor-pointer text-sm text-muted-foreground">Use a provider preset</summary>
+      <details className="provider-presets"><summary className="cursor-pointer text-sm text-muted-foreground">Use a provider preset</summary>
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">{presets.map(([label,id,baseUrl,api])=>
         <Button key={id} size="sm" variant={draft.baseUrl===baseUrl?"secondary":"outline"} onClick={()=>connect({...newProvider(),id,baseUrl,api,auth:baseUrl.startsWith("https:")?"apiKey":"none"})}>
           <ProviderIcon provider={id}/>{label}

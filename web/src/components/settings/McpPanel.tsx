@@ -149,7 +149,7 @@ export function McpPanel({ cwd, projectPath, onRestart }: { cwd: string; project
 
   return (
     <fieldset id="mcp-servers" className="settings-stack" disabled={busy}>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="settings-toolbar">
         <SlidingTabs tabs={[{id:"user",label:"User"},{id:"project",label:"Project"}]} label="Server scope" controls="mcp-servers" value={scope} onChange={v=>{
           if(dirty){setErr("Save your changes before switching scope.");return;}
           if(!data)return;
@@ -158,9 +158,9 @@ export function McpPanel({ cwd, projectPath, onRestart }: { cwd: string; project
           setServers(data[next].servers??{});setRaw(JSON.stringify(data[next].servers??{},null,2));
           setScope(next);setOpenName(null);setNote(null);
         }}/>
-        <span className="settings-status truncate font-mono">{current?.path}</span>
+        <span className="settings-status min-w-0 flex-1 truncate" title={current?.path}>{scope==="user"?"All projects":"Current project"}</span>
         <Btn onClick={refreshLive} disabled={liveBusy} title="ask the runtime for live server state (/mcp list)">
-          {liveBusy ? "probing runtime…" : "live state"}
+          {liveBusy ? "probing runtime…" : "Live status"}
         </Btn>
         <div className="ml-auto flex items-center gap-2">
           <Btn
@@ -172,9 +172,9 @@ export function McpPanel({ cwd, projectPath, onRestart }: { cwd: string; project
               setOpenName(name);
             }}
           >
-            + server
+            Add server
           </Btn>
-          <Btn onClick={() => setRawMode((v) => !v)}>{rawMode ? "form" : "json"}</Btn>
+          <Btn onClick={() => setRawMode((v) => !v)}>{rawMode ? "Form" : "JSON"}</Btn>
           {dirty?<Btn tone="primary" onClick={save}>Save</Btn>:<span className="settings-status">Saved</span>}
         </div>
       </div>

@@ -30,10 +30,10 @@ export function McpDiscoveryPanel({
     setError("");
     setSelected([]);
     api<McpDiscovery>(`/api/mcp/discover?cwd=${encodeURIComponent(cwd)}`, { signal: request.signal })
-      .then(value => { if (!request.signal.aborted) setData(value); })
+      .then(value => { if (!request.signal.aborted) setData({...value,servers:value.servers.filter(row=>row.scope===scope && !row.configured)}); })
       .catch(error => { if (!request.signal.aborted) setError(error.message); });
     return () => request.abort();
-  }, [cwd, revision]);
+  }, [cwd, revision,scope]);
 
   function unavailable(server: DiscoveredMcpServer) {
     if (server.configured) return "Already configured";
@@ -74,14 +74,14 @@ export function McpDiscoveryPanel({
           <input type="checkbox" className="sr-only" checked={checked}
             disabled={busy || !!reason || duplicate}
             onChange={event => setSelected(previous => event.target.checked ? [...previous, server.id] : previous.filter(id => id !== server.id))} />
-          <span aria-hidden className="mcp-choice"/>
+          <span aria-hidden className="mcp-choice order-last"/>
           <span className="min-w-0 flex-1">
             <span className="block break-words text-sm font-medium">{server.name}</span>
             <span className="block text-xs text-muted-foreground" title={server.file}>
               {server.source} · {server.scope === "project" ? "Project" : "User"} · {server.transport.toUpperCase()}
             </span>
             {(reason || duplicate || server.needsSetup) && <span className="block text-xs text-muted-foreground">
-              {reason || (duplicate ? "Another entry with this name is selected" : "Needs credentials or additional setup")}
+              {reason || (duplicate ? "Different configuration with the same name. Select one source." : "Needs credentials or additional setup")}
             </span>}
           </span>
         </label>;

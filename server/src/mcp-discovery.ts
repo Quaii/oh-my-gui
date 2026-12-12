@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import os from "node:os";
@@ -131,6 +132,7 @@ async function scan(locations: Locations) {
     ...(native.project.extra ?? []).flatMap(source => Object.keys(source.servers)),
   ]);
   const unreadable = new Set<string>();
+  const seen=new Map<string,unknown[]>();
   const candidates = await Promise.all(sources(locations).map(async source => {
     try {
       const stat = await fs.stat(source.file);
@@ -138,20 +140,27 @@ async function scan(locations: Locations) {
       const raw = await fs.readFile(source.file, "utf8");
       const text = raw.replace(/^\uFEFF/, "");
       const document = record(source.source === "Codex" ? parseToml(text) : JSON.parse(text));
-      return Object.entries(record(source.servers(document))).flatMap(([name, value]): Candidate[] => {
+      return Object.entries(record(source.servers(document))).flatMap(([name, value]): (Candidate & {raw:unknown})[] => {
         if (name.length > 100 || !importedName.test(name) || ["__proto__", "constructor", "prototype"].includes(name)) return [];
         const { config, type, blocked, needsSetup } = normalize(value);
         // Tying the selection to the source entry makes changes require a fresh preview.
         const id = createHash("sha256").update(JSON.stringify([source.file, source.scope, name, value])).digest("hex");
         const preview = { id, name, source: source.source, file: source.file, scope: source.scope, transport: type, configured: existing.has(name), blocked, needsSetup };
-        return [{ preview, config }];
+        return [{ preview, config, raw:value }];
       });
     } catch (error: any) {
       if (error.code !== "ENOENT" && error.code !== "ENOTDIR") unreadable.add(source.file);
       return [];
     }
   }));
-  return { candidates: candidates.flat(), unreadable: [...unreadable].sort() };
+  // Compare complete source entries before redaction so different credentials never collapse.
+  const unique=candidates.flat().filter(({preview,raw})=>{
+    const key=preview.scope+"\\0"+preview.name;
+    const entries=seen.get(key)??[];
+    if(entries.some(entry=>isDeepStrictEqual(entry,raw)))return false;
+    entries.push(raw);seen.set(key,entries);return true;
+  }).map(({preview,config})=>({preview,config}));
+  return { candidates: unique, unreadable: [...unreadable].sort() };
 }
 
 export async function discoverMcp(locations: Locations): Promise<McpDiscovery> {

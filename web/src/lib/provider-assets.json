@@ -1,4 +1,5 @@
 {
+  "ant-ling": {"src":"/provider-icons/ling-color.svg"},
   "anthropic": {
     "src": "/provider-icons/anthropic.svg",
     "mono": true

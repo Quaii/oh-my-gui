@@ -25,6 +25,15 @@ type ConfigDraft = { source: string; scope: Scope; path: string | null; text: st
 const npmNameOf = (source: string) => source.startsWith("npm:") ? source.slice(4).replace(/@[^@/]+$/, "") : null;
 const downloads = (count: number | null) => count === null ? "" : count >= 1000 ? `${(count / 1000).toFixed(count >= 10_000 ? 0 : 1)}k/wk` : `${count}/wk`;
 
+function PackageArtwork({pkg}:{pkg:Pick<GalleryPackage,"name"|"id"|"repository">}){
+  const [failed,setFailed]=useState(false);
+  const github=pkg.repository?.match(/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i);
+  const hue=Array.from(pkg.id).reduce((n,c)=>(n*31+c.charCodeAt(0))%360,0);
+  return <div aria-hidden className="relative grid aspect-[2/1] place-items-center overflow-hidden rounded-xl" style={{background:`radial-gradient(ellipse at 75% 110%,hsl(${hue} 55% 60%),transparent 65%),linear-gradient(120deg,hsl(${hue} 24% 14%),hsl(${hue+45} 38% 36%))`}}>
+    <span className="text-4xl font-semibold tracking-tight text-white/90">{pkg.name.split("/").pop()?.replace(/^pi-/,"").slice(0,2).toUpperCase()}</span>
+    {github&&!failed&&<img alt="" className="absolute inset-0 size-full object-cover" loading="lazy" referrerPolicy="no-referrer" src={`https://opengraph.githubassets.com/1/${github[1]}/${github[2]}`} onError={()=>setFailed(true)}/>}
+  </div>
+}
 export default function ExtensionsPanel({ cwd, projectPath, onRestart }: { cwd: string; projectPath?: string; onRestart: () => void }) {
   const [view,setView]=useState("browse");
   const sentinel=useRef<HTMLButtonElement>(null);
@@ -171,9 +180,11 @@ export default function ExtensionsPanel({ cwd, projectPath, onRestart }: { cwd: 
   return <div className="settings-stack">
     <Notice error={pending || config ? undefined : failure} text={notice}/>
     <div className="settings-toolbar flex flex-wrap items-center gap-3">
+
+      {view==="browse" && <SettingsFilter aria-label="Search Pi packages" placeholder="Search Pi packages…" value={query} onChange={e=>setQuery(e.target.value)}/>}
       <SlidingTabs value={view} onChange={setView} label="Marketplace" controls="package-library"
         tabs={[{id:"browse",label:gallery?"Discover · "+gallery.total.toLocaleString():"Discover"},{id:"reviewed",label:"Installable"},{id:"installed",label:"Installed · "+packages.length}]}/>
-      {view==="browse" && <Input className="min-w-48 flex-1" aria-label="Search Pi packages" placeholder="Search Pi packages…" value={query} onChange={e=>setQuery(e.target.value)}/>}
+      {view==="browse" && <Button title="Refresh catalog" aria-label="Refresh catalog" size="icon" disabled={searching} onClick={()=>void search()}><RefreshCw className={searching?"animate-spin":""}/></Button>}
     </div>
     <div id="package-library" className="settings-stack">
     {view==="browse"?<>
@@ -181,9 +192,9 @@ export default function ExtensionsPanel({ cwd, projectPath, onRestart }: { cwd: 
       <Notice error={searchError}/>
       {!gallery && searching && <PanelSkeleton panel="extensions"/>}
       <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr))]">
-        {gallery?.packages.map(pkg=><article key={pkg.id} className="settings-card flex min-w-0 flex-col gap-3">
+        {gallery?.packages.map(pkg=><article key={pkg.id} className="settings-card flex min-w-0 flex-col gap-3"><PackageArtwork pkg={pkg}/>
           <div className="flex items-center gap-3">
-            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-secondary"><Package className="size-5"/></span>
+            
             <div className="min-w-0 flex-1">
               <a className="block truncate text-sm font-semibold hover:underline" title={pkg.name} href={pkg.npmUrl} target="_blank" rel="noreferrer">{pkg.name}</a>
               <p className="truncate text-xs text-muted-foreground">v{pkg.version}{pkg.publishedAt && " · "+new Date(pkg.publishedAt).toLocaleDateString()}</p>
@@ -204,7 +215,7 @@ export default function ExtensionsPanel({ cwd, projectPath, onRestart }: { cwd: 
       <Notice error={shortlist.error}/>
       {shortlist.loading && <PanelSkeleton panel="extensions"/>}
       <div className="grid gap-4 sm:grid-cols-2">{shortlist.data?.listings.map(item=><article className="settings-card flex flex-col gap-3" key={item.name}>
-        <h3 className="settings-heading-title">{item.title}</h3>
+        <PackageArtwork pkg={{id:item.name,name:item.name,repository:"https://github.com/"+item.repo}}/><h3 className="settings-heading-title">{item.title}</h3>
         <a href={"https://github.com/"+item.repo} target="_blank" rel="noreferrer" className="break-all text-xs hover:underline">{item.name}@{item.version} · {item.license}</a>
         <p className="text-sm">{item.description}</p>
         <p className="text-xs leading-relaxed text-muted-foreground">{item.impact}</p>
