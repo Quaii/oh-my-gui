@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oh My GUI</title>
+<style>
+  :root { --background:#0b0b0b; --foreground:#f3f3f3; --sidebar:#181818; --muted:#aaaeb2; --accent:#bfcbd4; font: 14px/1.5 "Segoe UI", sans-serif; background:var(--background); color:var(--foreground); }
+  body { box-sizing: border-box; margin: 0; height: 100vh; display: flex; flex-direction: column; padding: 24px 28px; }
+  header { display: flex; align-items: center; gap: 8px; font-weight: 600; -webkit-app-region: drag; }
+  h1 { margin: 20px 0 6px; font-size: 21px; line-height: 1.25; letter-spacing: -.4px; }
+  p { color: var(--muted); margin: 0 0 14px; }
+  details { min-height: 0; overflow: auto; font-size: 13px; }
+  summary { cursor: pointer; width: fit-content; }
+  pre { margin: 6px 0 0; padding: 10px 12px; background: var(--sidebar); border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 Consolas, monospace; }
+  footer { margin-top: auto; padding-top: 12px; align-self: end; }
+  button { background: var(--accent); color: var(--background); padding: 7px 20px; font: inherit; font-weight: 600; border: 0; border-radius: 10px; cursor: pointer; }
+  button:hover { opacity: .85; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>
+<header><svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true"><path d="M6 9v14M12.5 5v22M19 9v14M25.5 12v8" stroke="var(--accent)" stroke-width="3.5" stroke-linecap="round"/></svg>Oh My GUI</header>
+<h1></h1>
+<p role="alert"></p>
+<details><summary>Technical details</summary><pre></pre></details>
+<footer><button autofocus>Close</button></footer>
+<script>
+  const [title, help, detail, colors] = window.startupFailure || [
+    "Oh My GUI couldn’t start", "Reopen the app or run the Windows installer again.", ""
+  ];
+  if (colors?.length === 5 && colors.every(color => /^#[0-9a-f]{6}$/i.test(color))) {
+    ["background","foreground","sidebar","muted","accent"].forEach((key, index) =>
+      document.documentElement.style.setProperty("--" + key, colors[index]));
+  }
+  document.querySelector("h1").textContent = title;
+  document.querySelector("p").textContent = help;
+  document.querySelector("pre").textContent = detail;
+  document.querySelector("details").hidden = !detail;
+  const dismiss = () => location.replace("/dismiss");
+  document.querySelector("button").onclick = dismiss;
+  document.addEventListener("keydown", event => { if (event.key === "Escape") dismiss(); });
+</script>
+</html>

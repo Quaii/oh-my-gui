@@ -127,7 +127,7 @@ function NativeDialog({
               </span>
             )}
           </DialogTitle>
-          <DialogDescription className="whitespace-pre-wrap text-xs">
+          <DialogDescription className="max-h-[38vh] overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] text-xs">
             {d.message ||
               (d.method === "ask"
                 ? "Choose an option or write your own answer."

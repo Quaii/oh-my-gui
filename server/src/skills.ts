@@ -2,12 +2,10 @@ import { normalizeSkills } from "../../shared/skills.ts";
 import { execFile, spawn } from "node:child_process";
 import { statSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rmdir, stat } from "node:fs/promises";
-import { promisify } from "node:util";
 import os from "node:os";
 import path from "node:path";
 import { loadSkillsFromDir } from "@earendil-works/pi-coding-agent";
 
-import { PI_BINARY, piArgs } from "./pi.ts";
 import { AGENT_DIR } from "./sessions.ts";
 
 export interface SkillInfo {
@@ -19,7 +17,6 @@ export interface SkillInfo {
   hide?: boolean;
 }
 
-const run = promisify(execFile);
 const npmName = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 const npmVersion = /^[~^]?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 let cache: { at: number; cwd: string; skills: SkillInfo[] } | null = null;
@@ -148,7 +145,7 @@ async function canonicalLocalSkill(removal: SkillRemoval, filePath: string) {
 function removalForSkill(skill: SkillInfo, roots: string[]): SkillRemoval | undefined {
   const file = skill.filePath;
   if (!file || !path.isAbsolute(file) || path.basename(file).toUpperCase() !== "SKILL.MD") return;
-  if (skill.source === "package") return; // Package skills are managed through Settings → Packages.
+  if (skill.source === "package") return; // Package skills are managed through Settings → Marketplace.
   const directory = path.dirname(file);
   const root = roots.find(candidate => !path.relative(candidate, path.dirname(directory)));
   if (root) return { kind: "local", directory, root };
@@ -193,7 +190,7 @@ function mutateSkill<T>(operation: () => Promise<T>) {
   return next;
 }
 
-/** Install a Pi package that provides skills (npm source). Scripts follow pi's own install policy. */
+/** Legacy clients use the same shortlist and SDK trust checks as Marketplace. */
 export function installSkill(spec: string, _allowScripts: boolean, project?: string) {
   const at = spec.lastIndexOf("@");
   const name = at > 0 ? spec.slice(0, at) : spec;
@@ -201,17 +198,10 @@ export function installSkill(spec: string, _allowScripts: boolean, project?: str
   if (!npmName.test(name) || spec.length > 180 || (version !== undefined && !npmVersion.test(version))) {
     throw Error("Enter an npm package such as name, @scope/name or @scope/name@1.0.0.");
   }
-  const source = `npm:${spec}`;
   return mutateSkill(async () => {
-    try {
-      const { stdout } = await run(PI_BINARY, piArgs(["install", source, ...(project ? ["--local"] : [])]), {
-        cwd: project ?? os.homedir(), timeout: 120_000, windowsHide: true, maxBuffer: 16 * 1024 * 1024,
-      });
-      return stdout;
-    } catch (error) {
-      const failure = error as Error & { stderr?: string; killed?: boolean };
-      throw Error(failure.killed ? "The package install timed out." : failure.stderr?.trim().slice(0, 2000) || failure.message);
-    }
+    const { packageAction } = await import("./packages.ts");
+    const result = await packageAction({ action: "install", target: "npm:" + spec, scope: project ? "project" : "user" }, project ?? os.homedir());
+    return result.output;
   });
 }
 
@@ -221,7 +211,7 @@ export function removeSkill(name: string, filePath: string, project?: string) {
     const skills = await listSkills(true, cwd);
     const selected = skills.find(skill => skill.name === name && skill.filePath === filePath);
     const removal = selected && removalForSkill(selected, localRoots(cwd));
-    if (!removal) throw Error("This skill cannot be removed here. Package skills are managed in Settings → Packages; rescan local skills and check the source.");
+    if (!removal) throw Error("This skill cannot be removed here. Package skills are managed in Settings → Marketplace, rescan local skills and check the source.");
     return { archivedPath: await archiveLocalSkill(filePath, removal.root) };
   });
 }

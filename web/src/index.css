@@ -826,7 +826,7 @@
 [data-glass=true] [data-slot=popover-content], [data-glass=true] [data-slot=dropdown-menu-content], [data-glass=true] [data-slot=select-content], [data-glass=true] [data-slot=dialog-content], [data-glass=true] .composer-menus { background:color-mix(in srgb,var(--background) 86%,transparent);backdrop-filter:blur(28px) saturate(1.1);box-shadow:0 12px 36px #0004; }
 [data-glass=true] [data-slot=popover-content]>aside>section { background:color-mix(in srgb,var(--background) 86%,transparent);backdrop-filter:blur(28px) saturate(1.1); }
 [data-glass=true] [data-slot=popover-content] [data-slot=command] { background:transparent; }
-.project-dialog [data-slot=tabs-trigger][data-state=active] { background:color-mix(in srgb,var(--foreground) 9%,var(--background));color:var(--foreground);border:0;box-shadow:0 1px 3px #0002; }
+:is(.project-dialog,.session-controls) [data-slot=tabs-trigger][data-state=active] { background:color-mix(in srgb,var(--foreground) 9%,var(--background));color:var(--foreground);border:0;box-shadow:0 1px 3px #0002; }
 .project-dialog [data-slot=input] { background:color-mix(in srgb,var(--foreground) 5%,transparent);border-color:color-mix(in srgb,var(--foreground) 9%,transparent);box-shadow:none; }
 .workspace-main.is-empty .transcript-region { overflow:visible; }
 .workspace-main.is-empty .transcript-region>div { height:auto;overflow:visible; }
@@ -865,6 +865,9 @@ code,pre,.font-mono {font-family:var(--workspace-code-font,var(--font-mono));}
 [data-glass=true] :is(.anchored-menu,[data-slot=dialog-content],.composer-menus) {
  background:color-mix(in srgb,var(--background) 64%,transparent);backdrop-filter:blur(24px) saturate(1.25);isolation:isolate;
 }
+[data-glass=true] .anchored-menu.permission-menu {
+  background: color-mix(in srgb, var(--background) 96%, transparent);
+}
 [data-glass=true] [data-slot=dialog-content] [data-slot=command],
 [data-glass=true] [data-slot=popover-content]>aside>section {background:transparent;backdrop-filter:none;}
 [data-glass=true] [data-slot=dialog-overlay] {background:#0003;backdrop-filter:blur(3px);}
@@ -897,8 +900,10 @@ svg[data-icon-set=bootstrap] {scale:.88;}
 .settings-main [data-slot=toggle-group] {gap:var(--space-1);padding:var(--space-1);border:0;border-radius:var(--radius-control);background:var(--secondary);}
 .settings-main [data-slot=toggle-group-item] {min-height:32px;border:0;border-radius:var(--radius-item)!important;box-shadow:none;}
 .settings-main [data-slot=toggle-group-item][data-state=on] {background:var(--background);color:var(--foreground);box-shadow:0 1px 3px #0001;}
-.project-dialog [data-slot=tabs-list] {height:48px;padding:var(--space-1);}
-.project-dialog [data-slot=tabs-trigger] {height:40px;}
+:is(.project-dialog,.session-controls) [data-slot=tabs-list] {height:48px;padding:var(--space-1);}
+:is(.project-dialog,.session-controls) [data-slot=tabs-trigger] {height:40px;}
+.session-controls .session-job-input {background:var(--sidebar);}
+.session-controls .session-job-input textarea {font:inherit;font-size:14px;}
 .omp-skeleton-reveal:not(.is-revealed)>.t-skel-content {position:absolute;visibility:hidden;}
 /* Only the main panel is inset. Navigation always reaches the workspace edges. */
 html,body,#root {margin:0;padding:0;border:0;border-radius:0;}
@@ -1371,6 +1376,7 @@ html,body,#root {margin:0;padding:0;border:0;border-radius:0;}
 .transcript-region button[aria-label='Jump to latest'] {bottom:calc(var(--composer-height,190px) + 12px);}
 /* Dialogs use menu glass; cards keep their independent, solid default. */
 [data-glass=true] [data-slot=dialog-content].project-dialog {background:color-mix(in srgb,var(--background) 58%,transparent);backdrop-filter:blur(28px) saturate(1.1);}
+[data-glass=true] [data-slot=dialog-content].session-controls {background:color-mix(in srgb,var(--background) 92%,transparent);backdrop-filter:blur(28px) saturate(1.1);}
 .settings-floating-toolbar .restart-session-button {width:var(--control-height);gap:0;padding:0 calc((var(--control-height) - 14px) / 2);justify-content:flex-start;overflow:hidden;transition:width 220ms cubic-bezier(.22,1,.36,1);}
 .restart-session-button>span {max-width:0;opacity:0;white-space:nowrap;transition:opacity 150ms,max-width 220ms,margin 220ms;}
 .settings-floating-toolbar .restart-session-button:hover,.settings-floating-toolbar .restart-session-button:focus-visible {width:146px;}
@@ -1750,7 +1756,7 @@ html[data-desktop-setup=true],html[data-desktop-setup=true] body{overflow:hidden
 .desktop-installer section>p {margin-top:var(--space-2);}
 .desktop-installer-progress {margin-top:var(--space-3);padding:var(--space-3);}
 .desktop-installer-progress p {margin-top:var(--space-1);}
-.desktop-installer-error {display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);margin-top:var(--space-2);font-size:12px;line-height:16px;color:var(--destructive);}
+.desktop-installer-error {display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);margin-top:var(--space-2);font-size:12px;line-height:16px;color:var(--primary);}
 .desktop-installer>footer {margin-top:auto;padding-top:var(--space-3);}
 .desktop-update-notice{position:fixed;z-index:60;right:24px;bottom:24px;max-width:calc(100vw - 48px);border-radius:var(--radius-floating);padding:var(--space-5)}
 /* The CSS build adds browser prefixes; keep the standard backdrop-filter declaration. */

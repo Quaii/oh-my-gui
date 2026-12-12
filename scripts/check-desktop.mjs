@@ -4,14 +4,31 @@ import {fileURLToPath} from 'node:url';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {randomBytes} from 'node:crypto';
+import {access, readFile, mkdtemp, rm} from 'node:fs/promises';
+import os from 'node:os';
 import {desktopApplicationEnvironment} from '../server/src/desktop-installer.ts';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-const runtime=process.argv[2]?path.resolve(process.argv[2]):path.join(root,'src-tauri/resources/runtime');
-const executable=process.argv[3]?path.resolve(process.argv[3]):path.join(runtime,process.platform==='win32'?'node.exe':'node');
+const args = process.argv.slice(2).filter(arg => arg !== '--install-pi');
+const runtime=args[0]?path.resolve(args[0]):path.join(root,'src-tauri/resources/runtime');
+const executable=args[1]?path.resolve(args[1]):path.join(runtime,process.platform==='win32'?'node.exe':'node');
+const windows = process.platform === 'win32';
+const serverPackage = JSON.parse(await readFile(path.join(root, 'server/package.json'), 'utf8'));
+await access(path.join(runtime, 'server/src/diagnose.mjs'));
+if (windows) {
+  await assert.rejects(access(path.join(runtime, 'node_modules')), {code:'ENOENT'});
+  const lock = JSON.parse(await readFile(path.join(runtime, 'pi-lock.json'), 'utf8'));
+  assert.deepEqual(lock.packages[''].dependencies, serverPackage.dependencies);
+  await access(path.join(runtime, 'server/src/backend.mjs'));
+} else for (const name of Object.keys(serverPackage.dependencies)) {
+  await access(path.join(runtime, 'node_modules', name, 'package.json'));
+}
+const install = windows && process.argv.includes('--install-pi');
+const profile = install ? await mkdtemp(path.join(os.tmpdir(), 'gui-pi-check-')) : undefined;
+const isolated = profile ? {LOCALAPPDATA:profile, OMP_DESKTOP_DATA:profile, PI_CODING_AGENT_DIR:path.join(profile,'agent'), PI_OFFLINE:'1'} : {};
 const token=randomBytes(32).toString('hex');
 const child=spawn(executable,[path.join(runtime,'server/src/index.mjs')],{
-  cwd:root,windowsHide:true,env:{...desktopApplicationEnvironment({...process.env,OMP_INSTALLER_PAYLOAD:'inert-old-installer',OMP_INSTALL_PROGRESS:'inert-old-log'}),HOST:'127.0.0.1',PORT:'0',OMP_DESKTOP_TOKEN:token},stdio:['pipe','pipe','pipe']
+  cwd:root,windowsHide:true,env:{...desktopApplicationEnvironment({...process.env,OMP_INSTALLER_PAYLOAD:'inert-old-installer',OMP_INSTALL_PROGRESS:'inert-old-log'}),...isolated,HOST:'127.0.0.1',PORT:'0',OMP_DESKTOP_TOKEN:token},stdio:['pipe','pipe','pipe']
 });
 let nativeLines='';
 child.stdout.on('data',chunk=>{
@@ -42,6 +59,24 @@ try{
   const boot=await fetch(base+'/desktop/bootstrap?token='+token,{redirect:'manual'});
   assert.equal(boot.status,303);
   const headers={Cookie:boot.headers.get('set-cookie').split(';')[0]};
+  if (windows) {
+    const setup = await (await fetch(base+'/api/desktop/setup',{headers})).json();
+    if (install) {
+      assert.equal(setup.installSupported, true);
+      const response = await fetch(base+'/api/desktop/setup/install',{method:'POST',headers,body:'{}'});
+      assert.equal(response.status, 200, await response.text());
+      const result = await (await fetch(base+'/api/desktop/setup',{headers})).json();
+      assert.equal(result.available, true);
+      assert.equal(result.cli.available, true);
+      assert.equal(result.version, setup.version);
+    } else if (setup.installSupported) {
+      assert.match(await (await fetch(base+'/',{headers})).text(), /<title>Oh My GUI<\/title>/);
+      child.stdin.end('shutdown\n');
+      assert.equal((await exited)[0], 0);
+      console.log('Private setup and clean shutdown passed. Use --install-pi for the isolated download and backend checks.');
+      process.exit(0);
+    }
+  }
   assert.equal((await fetch(base+'/api/health',{headers})).status,200);
   const running=await fetch(base+'/api/sessions/running',{headers});
   assert.equal(running.status,200);
@@ -81,5 +116,8 @@ try{
   const [code]=await Promise.race([exited,new Promise((_,reject)=>setTimeout(()=>reject(Error('Desktop did not stop')),6500))]);
   assert.equal(code,0);
   await assert.rejects(fetch(base+'/api/health'));
-  console.log('Desktop bundle: readiness, private session, health, UI assets and clean shutdown passed. No model requests or file writes.');
-}finally{if(child.exitCode===null)child.kill();}
+  console.log('Desktop readiness, private session, health, UI assets and clean shutdown passed. No model requests.');
+}finally{
+  if(child.exitCode===null)child.kill();
+  if(profile)await rm(profile,{recursive:true,force:true,maxRetries:4,retryDelay:500});
+}

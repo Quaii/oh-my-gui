@@ -1,5 +1,14 @@
 # Asset and component credits
 
+- Optional Pi packages bundled with the local server include [pi-web-access](https://github.com/nicobailon/pi-web-access) 0.48.0 (MIT)
+  and [Modern Web Guidance](https://github.com/GoogleChrome/modern-web-guidance-src) 1.0.4 (Apache-2.0).
+  The guidance package retains its third-party notices. Tool schemas use [TypeBox](https://github.com/sinclairzx81/typebox) 1.3.27 (MIT).
+  Desktop packaging includes each package’s license. See [package selection](PACKAGES.md).
+
+- [RPIV](https://github.com/juicesharp/rpiv-mono) 2.16.0 by juicesharp (MIT) supplies the optional question and task tools and their shared configuration module.
+
+- [TypeScript](https://github.com/microsoft/TypeScript) 5.9.3 (Apache-2.0) is bundled for local compiler diagnostics. The desktop runtime includes its license and third-party notices.
+
 - Project website: the mark comes from the app's existing brand artwork. The README and site use
   actual app captures with fictional projects, tasks, and chats. The appearance study assembles
   cropped captures of seven theme and background pairings from the same workspace.

@@ -112,10 +112,10 @@ function normalize(value: unknown) {
     }
   }
   if ((raw.environment_id && raw.environment_id !== "local") || raw.type === "websocket")
-    blocked = "Uses a transport or execution environment that OMP cannot import.";
+    blocked = "Uses a transport or execution environment that Pi cannot import.";
   if ((Array.isArray(raw.enabled_tools) && raw.enabled_tools.length) ||
       (Array.isArray(raw.disabled_tools) && raw.disabled_tools.length) || Object.keys(record(raw.tools)).length)
-    blocked = "Has per-tool settings that require manual setup in OMP.";
+    blocked = "Has per-tool settings that require manual setup in Pi.";
   if (typeof raw.timeout === "number" && Number.isFinite(raw.timeout) && raw.timeout >= 0) config.timeout = raw.timeout;
   else if (typeof raw.tool_timeout_sec === "number" && Number.isFinite(raw.tool_timeout_sec) && raw.tool_timeout_sec >= 0) config.timeout = raw.tool_timeout_sec * 1000;
   return { config, type, blocked, needsSetup };

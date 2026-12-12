@@ -27,12 +27,14 @@ interface SkillInfo {
 
 export function SkillsPanel({
   settings,
+  openMarketplace,
   cwd,
   settingsLoading=false,
   onSave,
   onReset,
 }: {
   settings: Setting[];
+  openMarketplace: () => void;
   cwd: string;
   settingsLoading?:boolean;
   onSave: (key: string, value: unknown) => void;
@@ -46,9 +48,7 @@ export function SkillsPanel({
   const [busy, setBusy] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [folderError, setFolderError] = useState("");
-  const [dialog, setDialog] = useState<{ kind: "install" } | { kind: "remove"; skill: SkillInfo } | null>(null);
-  const [spec, setSpec] = useState("");
-  const [allowScripts, setAllowScripts] = useState(false);
+  const [dialog, setDialog] = useState<{ kind: "remove"; skill: SkillInfo } | null>(null);
   const [mutating, setMutating] = useState(false);
   const [actionError, setActionError] = useState("");
   const [status, setStatus] = useState("");
@@ -115,14 +115,9 @@ export function SkillsPanel({
     setActionError("");
     setStatus("");
     try {
-      if (dialog.kind === "install") {
-        await post(`/api/skills/install?${query}`, { spec: spec.trim(), allowScripts });
-        setStatus(`Installed ${spec.trim()}.`);
-      } else {
-        const { name, filePath } = dialog.skill;
-        const result = await post(`/api/skills/remove?${query}`, { name, filePath });
-        setStatus(result.archivedPath ? `Moved ${name} to ${result.archivedPath}.` : `Uninstalled ${name}.`);
-      }
+      const { name, filePath } = dialog.skill;
+      const result = await post(`/api/skills/remove?${query}`, { name, filePath });
+      setStatus(result.archivedPath ? `Moved ${name} to ${result.archivedPath}.` : `Uninstalled ${name}.`);
       setDialog(null);
       await load(true);
     } catch (error) {
@@ -164,12 +159,7 @@ export function SkillsPanel({
             <RefreshCw className={`size-4 ${busy ? "animate-spin" : ""}`} />
             {busy ? "Scanning" : "Rescan"}
           </Btn>
-          <Button type="button" variant="outline" onClick={() => {
-            setSpec("");
-            setAllowScripts(false);
-            setActionError("");
-            setDialog({ kind: "install" });
-          }}><Plus className="size-4" /> Install skill</Button>
+          <Button type="button" variant="outline" onClick={openMarketplace}><Plus className="size-4" /> Browse marketplace</Button>
         </div>
       </div>
       {err && <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11.5px] text-rose-200">{err}</div>}
@@ -230,28 +220,16 @@ export function SkillsPanel({
         <DialogContent className="max-w-md">
           {dialog && <form className="grid gap-4" onSubmit={submit}>
             <DialogHeader>
-              <DialogTitle>{dialog.kind === "install" ? "Install skill" : `Remove ${dialog.skill.name}?`}</DialogTitle>
-              <DialogDescription>{dialog.kind === "install"
-                ? "Install a Skillshare package for your user account."
-                : dialog.skill.removal === "local" ? "The skill folder and its files will move to removed-skills beside the skills folder."
+              <DialogTitle>{`Remove ${dialog.skill.name}?`}</DialogTitle>
+              <DialogDescription>{dialog.skill.removal === "local" ? "The skill folder and its files will move to removed-skills beside the skills folder."
                 : "Pi will uninstall this package from the scope where it was discovered."}</DialogDescription>
             </DialogHeader>
-            {dialog.kind === "install" && <>
-              <label className="grid gap-2 text-sm font-medium">
-                Skillshare package
-                <Input value={spec} placeholder="@scope/name" onChange={event => setSpec(event.target.value)} maxLength={180} disabled={mutating} />
-              </label>
-              <label className="flex items-center gap-2 text-sm">
-                <Switch size="sm" checked={allowScripts} onCheckedChange={setAllowScripts} disabled={mutating} />
-                Allow packages that include scripts
-              </label>
-            </>}
             <Notice error={actionError} />
             <DialogFooter>
               <Button type="button" variant="ghost" disabled={mutating} onClick={() => setDialog(null)}>Cancel</Button>
-              <Button type="submit" variant={dialog.kind === "remove" ? "destructive" : "default"}
-                disabled={mutating || (dialog.kind === "install" && !spec.trim())}>
-                {dialog.kind === "install" ? (mutating ? "Installing…" : "Install skill") : (mutating ? "Removing…" : "Remove skill")}
+              <Button type="submit" variant="destructive"
+                disabled={mutating}>
+                {mutating ? "Removing…" : "Remove skill"}
               </Button>
             </DialogFooter>
           </form>}

@@ -47,7 +47,7 @@ export function DesktopInstaller() {
   const [copiedError, setCopiedError] = useState("");
   const load = () =>
     get<InstallerStatus>("/api/desktop/installer")
-      .then(setStatus)
+      .then(next => { setError(""); setStatus(next); })
       .catch((error) => setError(error.message));
   useEffect(() => {
     void load();
@@ -103,8 +103,8 @@ export function DesktopInstaller() {
         ? `Checking package: ${verified}%`
         : status?.progress?.detail || "Starting installation…"
       : status?.progress?.runtimeVersion
-        ? `Pi runtime verified · ${status.progress.runtimeVersion}`
-        : "No administrator access is needed. You can uninstall from Windows Settings.";
+        ? `Pi ${status.progress.runtimeVersion} verified`
+        : "";
 
   async function close() {
     try {
@@ -167,9 +167,9 @@ export function DesktopInstaller() {
           </h1>
           <p>
             {status?.installed
-              ? freshInstall ? "Continue to set up Pi and connect your providers." : "Your chats and settings are ready in Oh My GUI."
-              : freshInstall ? "Install for your account and bring the Pi runtime up to date."
-                : "Your chats and settings are kept. The Pi runtime will also be checked for updates."}
+              ? freshInstall ? "Choose your Pi tools and connect a provider." : "Oh My GUI is ready to open."
+              : freshInstall ? "Setup downloads Pi and its tools for your Windows account."
+                : "Setup installs Pi if needed. Your Oh My Pi data stays in place."}
           </p>
           <div className="desktop-setup-inset desktop-installer-progress">
             <div className="flex items-center gap-3">
@@ -186,17 +186,16 @@ export function DesktopInstaller() {
                   : busy
                     ? steps[current]
                     : status?.installed
-                      ? "Installed for your account"
-                      : freshInstall ? "Install for your account" : "Existing installation"}
+                      ? "Installed in"
+                      : freshInstall ? "Install location" : "Current install location"}
               </h2>
             </div>
-            <p className="truncate" title={status?.destination}>
+            <p className="line-clamp-2 wrap-anywhere select-text" title={status?.destination}>
               {status?.destination || "Checking installation location…"}
             </p>
-            {status?.previousVersion && status.previousVersion !== status.version && (
-              <p className="truncate" title={`Version ${status.previousVersion} → ${status.version}`}>Version {status.previousVersion} → {status.version}</p>
-            )}
-            <p className="line-clamp-2 wrap-anywhere" title={installDetail}>{installDetail}</p>
+            {status && <p>Version {!status.installed && status.previousVersion && status.previousVersion !== status.version
+              ? `${status.previousVersion} → ${status.version}` : status.version}</p>}
+            {installDetail && <p className="line-clamp-2 wrap-anywhere" title={installDetail}>{installDetail}</p>}
             {(started || status?.installed) && (
               <div className="mt-2 space-y-1" aria-live="polite">
                 <div className="flex justify-between text-xs text-muted-foreground">
@@ -283,11 +282,11 @@ export function DesktopInstaller() {
           showCloseButton={false}
         >
           <DialogTitle>
-            {busy ? "Abort installation?" : "Exit installer?"}
+            {busy ? "Close when finished?" : "Exit installer?"}
           </DialogTitle>
           <DialogDescription>
             {busy
-              ? "Installation is in progress. It will finish safely before the window closes. Setup will not open."
+              ? "The installer will close after this step finishes. Oh My GUI won’t open."
               : status?.installed
                 ? "Oh My GUI is installed. Close this window without opening setup?"
                 : "Exit the installer? You can run it again to retry."}

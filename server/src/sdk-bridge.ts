@@ -30,6 +30,15 @@ import {
   type AgentSession,
   type AgentSessionRuntime,
 } from "@earendil-works/pi-coding-agent";
+import { trustLaunchOverride, toolModes, type ToolMode, type ToolPolicy } from "../../shared/permissions.ts";
+import { branchTasks } from "./tasks.ts";
+import { BackgroundJobs } from "./background.ts";
+import { FileHistory } from "./file-history.ts";
+import type { Feature } from "../../shared/presets.ts";
+import { createModelRuntime } from "./providers.ts";
+import { customSessionDir } from "./sessions.ts";
+import { readControl } from "./control.ts";
+import { packagePaths, workspaceTools } from "./presets.ts";
 
 export type RpcRecord = Record<string, any>;
 
@@ -89,8 +98,8 @@ export function parseSdkLaunchArgs(args: string[]): SdkLaunchOptions {
     const eq = arg.indexOf("=");
     const flag = eq === -1 ? arg : arg.slice(0, eq);
     const inlineValue = eq === -1 ? undefined : arg.slice(eq + 1);
-    if (flag === "--approve" || flag === "-a") { options.approve = true; continue; }
-    if (flag === "--no-approve" || flag === "-na") { options.approve = false; continue; }
+    const trust = trustLaunchOverride([arg]);
+    if (trust !== undefined) { options.approve = trust; continue; }
     if (flag === "--append-system-prompt") {
       const value = inlineValue ?? args[++i];
       if (value === undefined) throw new Error("--append-system-prompt requires a value");
@@ -150,6 +159,11 @@ export class SdkBridge extends EventEmitter {
   #options: SdkLaunchOptions = {};
   #runtime: AgentSessionRuntime | null = null;
   #session: AgentSession | null = null;
+  #controls = new WeakMap<AgentSession, {
+    policy: ToolPolicy | null; features: Feature[]; history: FileHistory;
+    jobs: BackgroundJobs; context: { removed: number; reduced: number };
+  }>();
+  #restoring = false;
   #unsubscribe: (() => void) | null = null;
   #pendingUi = new Map<string, PendingUi>();
   #disposed = false;
@@ -193,8 +207,7 @@ export class SdkBridge extends EventEmitter {
     const o = this.#options;
     const agentDir = getAgentDir();
     this.#trustStore = new ProjectTrustStore(agentDir);
-    const startupSettings = SettingsManager.create(this.cwd, agentDir, { projectTrusted: false });
-    const sessionDir = o.sessionDir ?? process.env.PI_CODING_AGENT_SESSION_DIR ?? startupSettings.getSessionDir();
+    const sessionDir = o.sessionDir ?? customSessionDir();
     const sessionManager = o.noSession
       ? SessionManager.inMemory(this.cwd)
       : SessionManager.create(this.cwd, sessionDir);
@@ -202,30 +215,35 @@ export class SdkBridge extends EventEmitter {
 
     const createRuntime = async ({ cwd, agentDir: runtimeAgentDir, sessionManager: manager, sessionStartEvent }: any) => {
       const hasTrustResources = hasTrustRequiringProjectResources(cwd);
-      const cached = this.#trustByCwd.get(cwd);
-      const stored = this.#trustStore!.get(cwd);
-      const shouldResolve = this.#trustOverride === undefined && cached === undefined && stored === undefined && hasTrustResources;
-      const projectTrusted = shouldResolve ? false : (cached ?? stored ?? this.#trustOverride ?? !hasTrustResources);
+      // Pi returns null for an undecided project. Launch flags apply to this run only.
+      const decision = this.#trustOverride ?? this.#trustByCwd.get(cwd) ?? this.#trustStore!.get(cwd);
+      const shouldResolve = decision === null && hasTrustResources;
+      const projectTrusted = decision ?? !hasTrustResources;
       const settingsManager = SettingsManager.create(cwd, runtimeAgentDir, { projectTrusted });
+      const features = o.noExtensions ? [] : (await readControl()).features ?? [];
+      const policy: ToolPolicy = { mode: features.includes("approvals") ? "ask" : "default", planning: false };
+      const history = new FileHistory(runtimeAgentDir, cwd, manager.getSessionId(), manager.isPersisted() && features.includes("history"));
+      const context = { removed: 0, reduced: 0 };
       const services = await createAgentSessionServices({
         cwd,
         agentDir: runtimeAgentDir,
         settingsManager,
-        modelRuntimeSignal: AbortSignal.timeout(15_000),
+        modelRuntime: await createModelRuntime(runtimeAgentDir),
         resourceLoaderReloadOptions: shouldResolve ? {
           resolveProjectTrust: async () => {
             const trusted = await this.#askTrust(cwd, settingsManager);
             this.#trustByCwd.set(cwd, trusted);
-            this.#trustStore!.set(cwd, trusted);
             return trusted;
           },
         } : undefined,
         resourceLoaderOptions: {
+          ...packagePaths(features, settingsManager, o),
           // SDK sessions do not load the CLI built-ins automatically.
           extensionFactories: [
             { name: "codemode", factory: createCodemodeExtension(), replaceable: true, builtin: true },
             { name: "tool-search", factory: createToolSearchExtension(), replaceable: true, builtin: true },
             { name: "mcp", factory: createMcpExtension(), replaceable: true, builtin: true },
+            ...(o.noExtensions ? [] : [{ name: "workspace", factory: workspaceTools(features, policy, history, context) }]),
           ],
           noExtensions: o.noExtensions,
           disabledBuiltinExtensions: o.noMcp ? ["mcp"] : undefined,
@@ -276,13 +294,26 @@ export class SdkBridge extends EventEmitter {
         excludeTools: o.excludeTools,
         noTools: o.noTools ? "all" : o.noBuiltinTools ? "builtin" : undefined,
       });
+      const jobs = new BackgroundJobs(() => {
+        if (this.#session === created.session && !this.#disposed) {
+          this.emit("event", { type: "background_jobs", sessionId: created.session.sessionId, count: jobs.running });
+        }
+      });
+      this.#controls.set(created.session, { features, policy: o.noExtensions ? null : policy, history, jobs, context });
+      if (features.includes("checkpoints")) this.#addCheckpoints(created.session);
       if (created.modelFallbackMessage && created.session.model) diagnostics.push({ type: "warning", message: created.modelFallbackMessage });
       return { ...created, services, diagnostics };
     };
 
-    this.#runtime = await createAgentSessionRuntime(createRuntime, { cwd: this.cwd, agentDir, sessionManager });
+    const runtime = await createAgentSessionRuntime(createRuntime, { cwd: this.cwd, agentDir, sessionManager });
+    if (this.#disposed) {
+      await runtime.dispose();
+      return;
+    }
+    this.#runtime = runtime;
     this.#runtime.setRebindSession(async () => { await this.#rebind(); });
     await this.#rebind();
+    if (this.#disposed) return;
     if (!o.offline && !process.env.PI_OFFLINE) {
       void this.#runtime.services.modelRuntime.refresh({ signal: AbortSignal.timeout(15_000) }).catch(() => {});
     }
@@ -291,8 +322,28 @@ export class SdkBridge extends EventEmitter {
     this.emit("ready", this.ready);
   }
 
+  #addCheckpoints(session: AgentSession) {
+    // Keep Pi's boundary hooks. An aborted signal alone can still reach the next provider call.
+    const finish = session.agent.finishTurn;
+    let rounds = 0;
+    session.subscribe(event => {
+      if (event.type === "agent_start") rounds = 0;
+    });
+    session.agent.finishTurn = async (turn, signal) => {
+      const decision = (await finish?.(turn, signal)) || undefined;
+      if (signal?.aborted) return { action: "end" };
+      if (decision?.action === "end" || !turn.toolResults.length || ++rounds % 12 !== 0) return decision;
+      const proceed = await this.#dialog({
+        method: "confirm", title: "Continue this run?",
+        message: "Pi has completed " + rounds + " rounds of tool use. Allow up to 12 more rounds? Additional model calls may incur charges.",
+      }, false, response => !response.cancelled && response.confirmed === true, { signal });
+      return proceed && !signal?.aborted ? decision : { action: "end" };
+    };
+  }
+
   async #rebind() {
     const session = this.#runtime!.session;
+    if (this.#session && this.#session !== session) this.#controls.get(this.#session)?.jobs.stop();
     this.#unsubscribe?.();
     this.#session = session;
     // Subscribe before binding so session_start extension events reach the client.
@@ -340,17 +391,28 @@ export class SdkBridge extends EventEmitter {
     const fallback = settingsManager.getDefaultProjectTrust();
     if (fallback === "always") return true;
     if (fallback === "never") return false;
-    const confirmed = await this.#dialog(
-      { method: "confirm", title: "Trust this project?", message: `${cwd} contains project resources (extensions, skills or settings) that can run code. Trust them for this session?`, timeout: 300_000 },
-      false,
-      (r: any) => ("cancelled" in r && r.cancelled ? false : "confirmed" in r ? !!r.confirmed : false),
+    const choices = [
+      { label: "Do not trust for this session", trusted: false, remember: false },
+      { label: "Trust for this session", trusted: true, remember: false },
+      { label: "Always trust this project", trusted: true, remember: true },
+      { label: "Never trust this project", trusted: false, remember: true },
+    ];
+    const choice = await this.#dialog(
+      {
+        method: "select", title: "Trust this project?",
+        message: `${cwd} contains project resources (extensions, skills or settings) that can run code.`,
+        options: choices.map(option => option.label), timeout: 300_000,
+      },
+      undefined,
+      response => response.cancelled ? undefined : choices.find(option => option.label === response.value),
     );
-    return confirmed;
+    if (choice?.remember) this.#trustStore!.set(cwd, choice.trusted);
+    return choice?.trusted ?? false;
   }
 
   /** Dialog machinery adapted from pi RPC mode: timeout/signal aware, response by id. */
   #dialog(request: RpcRecord, defaultValue: any, parseResponse: (response: any) => any, opts?: { signal?: AbortSignal; timeout?: number }): Promise<any> {
-    if (opts?.signal?.aborted) return Promise.resolve(defaultValue);
+    if (this.#disposed || opts?.signal?.aborted) return Promise.resolve(defaultValue);
     const id = randomUUID();
     return new Promise((resolve, reject) => {
       let timeoutId: NodeJS.Timeout | undefined;
@@ -359,10 +421,14 @@ export class SdkBridge extends EventEmitter {
         opts?.signal?.removeEventListener("abort", onAbort);
         this.#pendingUi.delete(id);
       };
-      const onAbort = () => { cleanup(); resolve(defaultValue); };
+      const onAbort = () => {
+        cleanup();
+        this.emit("ui_request", { type: "extension_ui_request", method: "cancel", targetId: id });
+        resolve(defaultValue);
+      };
       opts?.signal?.addEventListener("abort", onAbort, { once: true });
       const timeout = opts?.timeout ?? (request as any).timeout;
-      if (timeout) timeoutId = setTimeout(() => { cleanup(); resolve(defaultValue); }, timeout);
+      if (timeout) timeoutId = setTimeout(onAbort, timeout);
       this.#pendingUi.set(id, {
         resolve: (response: any) => { cleanup(); resolve(parseResponse(response)); },
         reject,
@@ -421,6 +487,56 @@ export class SdkBridge extends EventEmitter {
     };
   }
 
+  get toolPolicy() {
+    const policy = this.#session && this.#controls.get(this.#session)?.policy;
+    return policy ? { ...policy } : null;
+  }
+
+  setToolMode(mode: unknown, sessionId: unknown) {
+    const session = this.#session;
+    if (!session || session.sessionId !== sessionId) throw new Error("Session changed. Reopen permissions.");
+    const policy = this.#controls.get(session)?.policy;
+    if (!policy) throw new Error("Tool controls require extensions.");
+    if (typeof mode !== "string" || !Object.hasOwn(toolModes, mode)) throw new Error("Unknown tool mode.");
+    if (session.isStreaming || session.isCompacting || session.pendingMessageCount || policy.planning) {
+      throw new Error("Wait for Pi to finish and exit plan mode before changing permissions.");
+    }
+    policy.mode = mode as ToolMode;
+    return { ...policy };
+  }
+
+  async #sessionControls(session: AgentSession, cmd: RpcRecord) {
+    const state = this.#controls.get(session);
+    if (!state || session.sessionId !== cmd.sessionId) throw new Error("Session changed. Reopen session controls.");
+    const { policy, history, features, jobs, context } = state;
+    const model = session.model ? session.model.provider + "/" + session.model.id : null;
+    const kinds = policy && features.includes("background") ? jobs.available(session, policy) : [];
+    switch (cmd.action) {
+      case "status": break;
+      case "start":
+        if (!policy || !kinds.includes(cmd.kind)) throw new Error("Job unavailable.");
+        jobs.start(session, policy, cmd.kind, cmd.input, cmd.model);
+        break;
+      case "cancel":
+        jobs.cancel(cmd.id);
+        break;
+      case "restore":
+        if (!policy || policy.mode === "readOnly" || policy.planning || !session.isIdle || jobs.running) {
+          throw new Error("Exit read-only mode and wait for Pi and all background jobs to finish.");
+        }
+        if (cmd.confirm !== true || typeof cmd.id !== "string") throw new Error("Confirm the file change first.");
+        this.#restoring = true;
+        try { await history.restore(cmd.id); } finally { this.#restoring = false; }
+        break;
+      default: throw new Error("Unknown session control.");
+    }
+    return {
+      features, model, context, kinds, jobs: jobs.list(), directory: session.sessionManager.getCwd(),
+      persistent: session.sessionManager.isPersisted(), changes: history.list(), checks: [...history.checks.values()].reverse(),
+      notice: history.notice,
+    };
+  }
+
   #state() {
     const session = this.#session;
     if (!session) return {};
@@ -439,7 +555,14 @@ export class SdkBridge extends EventEmitter {
       pendingMessageCount: session.pendingMessageCount,
       // SDK extras the GUI displays (not part of the RPC state shape).
       systemPrompt: session.systemPrompt,
+      projectTrusted: session.settingsManager.isProjectTrusted(),
+      trustOverride: this.#trustOverride,
       activeToolNames: session.getActiveToolNames(),
+      toolPolicy: this.toolPolicy,
+      tasks: branchTasks(session.sessionManager.getBranch()),
+      backgroundJobs: this.#controls.get(session)?.jobs.running ?? 0,
+      sessionFeatures: this.#controls.get(session)?.features ?? [],
+      contextUsage: session.getContextUsage(),
     };
   }
 
@@ -465,7 +588,10 @@ export class SdkBridge extends EventEmitter {
     const session = this.#session!;
     const runtime = this.#runtime!;
     this.lastActivity = Date.now();
+    if (this.#restoring && !cmd.type?.startsWith("get_")) throw new Error("A file restore is in progress.");
     switch (cmd.type) {
+      case "session_controls":
+        return this.#sessionControls(session, cmd);
       case "prompt": {
         // Respond after preflight admission, not after the run finishes (RPC parity).
         return await new Promise((resolve, reject) => {
@@ -670,6 +796,7 @@ export class SdkBridge extends EventEmitter {
   async stop(_graceMs = 4000) {
     if (this.#disposed) return;
     this.#disposed = true;
+    if (this.#session) this.#controls.get(this.#session)?.jobs.stop();
     this.#unsubscribe?.();
     this.#unsubscribe = null;
     for (const [, pending] of this.#pendingUi) pending.resolve({ cancelled: true });

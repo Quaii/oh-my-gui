@@ -1,10 +1,20 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import os from "node:os";
+import { getAgentDir, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { forgetFileHistory } from "./file-history.ts";
 
-export const AGENT_DIR = process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
+export const AGENT_DIR = getAgentDir();
 export const SESSIONS_DIR = path.join(AGENT_DIR, "sessions");
 export const CONFIG_PATH = path.join(AGENT_DIR, "settings.json");
+
+/** Pi uses a flat directory for custom storage and per-project folders by default. */
+export function customSessionDir(): string | undefined {
+  const override = process.env.PI_CODING_AGENT_SESSION_DIR;
+  const dir = override
+    ? SettingsManager.inMemory({ sessionDir: override }).getSessionDir()
+    : SettingsManager.create(process.cwd(), AGENT_DIR, { projectTrusted: false }).getSessionDir();
+  return dir ? path.resolve(dir) : undefined;
+}
 
 export interface SessionSummary {
   /** Absolute path to the .jsonl file. */
@@ -56,7 +66,8 @@ export async function readSession(file: string): Promise<SessionSummary | null> 
     const stat = await fs.stat(file);
     const entries = await readJsonl(file);
     if (!entries.length) return null;
-    const headerType = entries.find((e) => e && e.type === "session") ?? null;
+    const headerType = entries[0];
+    if (headerType?.type !== "session" || typeof headerType.id !== "string") return null;
     let name: string | undefined = headerType?.name;
     let preview = "";
     let messageCount = 0;
@@ -88,18 +99,16 @@ export async function readSession(file: string): Promise<SessionSummary | null> 
 }
 
 export async function listSessions(cwd?: string): Promise<SessionSummary[]> {
-  let dirs: string[] = [];
-  try {
-    dirs = (await fs.readdir(SESSIONS_DIR, { withFileTypes: true }))
+  const custom = customSessionDir();
+  const dirs = custom ? [custom] : (await fs.readdir(SESSIONS_DIR, { withFileTypes: true }).catch(() => []))
       .filter((d) => d.isDirectory())
       .map((d) => path.join(SESSIONS_DIR, d.name));
-  } catch {
-    return [];
-  }
   const files: string[] = [];
   for (const dir of dirs) {
     try {
-      for (const f of await fs.readdir(dir)) if (f.endsWith(".jsonl")) files.push(path.join(dir, f));
+      for (const file of await fs.readdir(dir, { withFileTypes: true })) {
+        if (file.isFile() && file.name.endsWith(".jsonl")) files.push(path.join(dir, file.name));
+      }
     } catch {}
   }
   const all = (await Promise.all(files.map(readSession))).filter(Boolean) as SessionSummary[];
@@ -113,7 +122,17 @@ export function normalize(p: string): string {
 }
 
 export async function deleteSession(file: string): Promise<void> {
-  const resolved = path.resolve(file);
-  if (!normalize(resolved).startsWith(normalize(SESSIONS_DIR))) throw new Error("refusing to delete outside sessions dir");
+  const custom = customSessionDir();
+  const root = await fs.realpath(custom ?? SESSIONS_DIR);
+  const resolved = path.join(await fs.realpath(path.dirname(file)), path.basename(file));
+  const relative = path.relative(root, resolved);
+  if (path.isAbsolute(relative) || relative.split(path.sep)[0] === ".." ||
+      relative.split(path.sep).length !== (custom ? 1 : 2) ||
+      !resolved.endsWith(".jsonl") || !(await fs.lstat(resolved)).isFile()) {
+    throw new Error("Refusing to delete a file outside the active Pi session list");
+  }
+  const session = await readSession(resolved);
+  if (!session) throw new Error("Refusing to delete a file outside the active Pi session list");
+  forgetFileHistory(AGENT_DIR, session.id);
   await fs.unlink(resolved);
 }

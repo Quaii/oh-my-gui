@@ -149,6 +149,12 @@ function mergeMessages(prev: AnyRec[], incoming: AnyRec[]): AnyRec[] {
 
 export function chatReducer(s: ChatState, rec: AnyRec): ChatState {
   switch (rec.type) {
+    case "background_jobs":
+      return s.state && s.state.sessionId === rec.sessionId
+        ? { ...s, state: { ...s.state, backgroundJobs: rec.count } } : s;
+    case "tool_policy_changed":
+      return s.state && s.state.sessionId === rec.sessionId
+        ? { ...s, state: { ...s.state, toolPolicy: rec.toolPolicy } } : s;
     case 'command_output':
     case 'notice':
     case 'extension_error':

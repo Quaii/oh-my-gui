@@ -9,21 +9,18 @@ import { PI_BINARY, selectPiBinary, piDisplay } from './pi.ts';
 
 const run = promisify(execFile);
 
-/**
- * The Pi runtime is the SDK bundled with the backend (in-process); there is no
- * separate binary to download. Setup verifies the bundled SDK and locates the
- * optional Pi CLI used for native maintenance operations.
- */
 export async function probeExecutable(executable: string): Promise<string | null> {
   try {
-    const { stdout } = await run(executable, ['--version'], { timeout: 10000, maxBuffer: 65536, windowsHide: true });
+    const script = executable.endsWith("cli.js");
+    const { stdout } = await run(script ? process.execPath : executable,
+      script ? [executable, "--version"] : ["--version"], { timeout: 10000, maxBuffer: 65536, windowsHide: true });
     return stdout.trim() || null;
   } catch {
     return null;
   }
 }
 
-/** Candidate locations for the optional Pi CLI (the SDK itself is bundled). */
+/** Candidate locations for the Pi CLI. */
 export function setupRuntimeCandidates(platform: NodeJS.Platform, home: string, selected: string, override?: string) {
   if (override) return [override];
   if (platform !== 'darwin' && platform !== 'linux') return [selected];
@@ -74,7 +71,7 @@ export async function desktopSetupStatus() {
 }
 
 export async function completeDesktopSetup() {
-  if (!PI_SDK_VERSION) throw new Error('The bundled Pi SDK could not be loaded. Reinstall Oh My GUI.');
+  if (!PI_SDK_VERSION) throw new Error('Pi could not be loaded. Run setup again.');
   const directory = dataDirectory();
   await fs.mkdir(directory, { recursive: true });
   const temporary = path.join(directory, `setup-${randomUUID()}.tmp`);
@@ -84,17 +81,17 @@ export async function completeDesktopSetup() {
   } finally { await fs.rm(temporary, { force: true }); }
 }
 
-type VerifyOptions = { checkUpdates?: boolean; report?: (detail: string) => void };
+type VerifyOptions = { report?: (detail: string) => void };
 
 let verification: Promise<Awaited<ReturnType<typeof desktopSetupStatus>>> | undefined;
-/** Verify the bundled Pi SDK and locate the optional CLI. No network download. */
+/** The running backend already has Pi. Only probe the CLI here. */
 export function verifyDesktopRuntime(options: VerifyOptions = {}) {
   return verification ??= verify(options).finally(() => { verification = undefined; });
 }
 
 async function verify({ report }: VerifyOptions) {
-  report?.('Verifying the bundled Pi SDK…');
-  if (!PI_SDK_VERSION) throw new Error('The bundled Pi SDK could not be loaded. Reinstall Oh My GUI.');
+  report?.('Verifying Pi…');
+  if (!PI_SDK_VERSION) throw new Error('Pi could not be loaded. Run setup again.');
   report?.(`Pi SDK ${PI_SDK_VERSION} ready. Checking for the Pi CLI…`);
   await findCli();
   return desktopSetupStatus();

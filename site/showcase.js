@@ -157,7 +157,7 @@ document.addEventListener('pointerleave', event => {
 });
 
 const pageLinks = Array.from(document.querySelectorAll('.nav a[href^="#"]'))
-  .filter(link => ['#frontend', '#workspace', '#appearance', '#get-started'].includes(link.hash));
+  .filter(link => ['#frontend', '#tools', '#workspace', '#appearance', '#get-started'].includes(link.hash));
 const navigation = document.querySelector('.nav');
 const heroImage = document.querySelector('#project-chat .image-link');
 let navigationFrame = 0;

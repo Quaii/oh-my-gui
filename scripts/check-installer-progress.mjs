@@ -22,11 +22,18 @@ try {
     source,
     `Unicode true
 !include "LogicLib.nsh"
+; Tauri supplies this macro only in a full package. The inert fixture must
+; never enter the legacy migration branch or touch a user's shortcuts.
+!macro IsShortcutTarget shortcut target
+  SetErrorLevel 1
+  Abort
+!macroend
 !include "${quote(path.join(root, "src-tauri/installer-hooks.nsh"))}"
 RequestExecutionLevel user
 SilentInstall silent
 OutFile "${quote(executable)}"
 Section
+  StrCpy $INSTDIR "$EXEDIR"
   !insertmacro NSIS_HOOK_PREINSTALL
   !insertmacro NSIS_HOOK_POSTINSTALL
 SectionEnd

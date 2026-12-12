@@ -359,7 +359,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
             ) : panel === "tools" ? (
               <ToolsPanel settingsLoading={loading && !payload} settings={settings} chatKey={chat.loaded ? chat.key : null} onSave={save} onReset={reset} />
             ) : panel === "skills" ? (
-              <SkillsPanel cwd={info?.cwd ?? ""} settingsLoading={loading && !payload} settings={settings} onSave={save} onReset={reset} />
+              <SkillsPanel openMarketplace={() => selectPanel("extensions")} cwd={info?.cwd ?? ""} settingsLoading={loading && !payload} settings={settings} onSave={save} onReset={reset} />
             ) : panel === "mcp" ? (
               <McpPanel cwd={info?.cwd ?? ""} projectPath={info?.projectPath} onRestart={onRestart} />
             ) : panel === "commands" ? (
@@ -392,7 +392,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
               <div className="settings-stack">
                 {panel === "appearance" && <AppearancePanel />}
                 {panel === "interaction" && isDesktopHost() && <DesktopNotificationSettings />}
-                {panel === "appearance" ? <details className="harness-display-settings"><summary className="cursor-pointer py-3 text-[13px] text-muted-foreground">Harness display settings</summary>{preview ? <Empty>Available when a local Oh My Pi runtime is connected.</Empty> : <ConfigList settings={tabSettings} onSave={save} onReset={reset} hideAdvanced />}</details> : <ConfigList settings={tabSettings} onSave={save} onReset={reset} hideAdvanced />}
+                {panel === "appearance" ? <details className="harness-display-settings"><summary className="cursor-pointer py-3 text-[13px] text-muted-foreground">Harness display settings</summary>{preview ? <Empty>Available when a local Pi runtime is connected.</Empty> : <ConfigList settings={tabSettings} onSave={save} onReset={reset} hideAdvanced />}</details> : <ConfigList settings={tabSettings} onSave={save} onReset={reset} hideAdvanced />}
               </div>
             ) : (
               <Empty>Nothing here.</Empty>

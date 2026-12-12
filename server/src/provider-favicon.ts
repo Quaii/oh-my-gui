@@ -65,7 +65,7 @@ function load(url: URL, kind: "html" | "image", signal: AbortSignal, redirects =
     const req = request(url, {
       signal,
       agent: false,
-      headers: { accept: kind === "html" ? "text/html" : "image/*", "user-agent": "omp. (provider favicon)" },
+      headers: { accept: kind === "html" ? "text/html" : "image/*", "user-agent": "Oh My GUI (provider favicon)" },
       // Connect using the vetted address from this lookup, including on redirects.
       lookup(hostname, options, callback) {
         lookup(hostname, { all: true }, (error, addresses) => {

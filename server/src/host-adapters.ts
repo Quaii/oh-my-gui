@@ -89,7 +89,7 @@ export const GUI_HOST_TOOLS = [
     name: "ui_notice",
     label: "Notify GUI",
     description:
-      "Queue a notice in the connected omp. interface. Does not read files or execute code.",
+      "Queue a notice in the connected Oh My GUI workspace. Does not read files or execute code.",
     parameters: {
       type: "object",
       properties: { message: { type: "string", maxLength: 10000 } },

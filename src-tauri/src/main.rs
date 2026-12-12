@@ -6,6 +6,8 @@ mod folder_picker;
 mod installer_shutdown;
 mod native_icon;
 mod notifications;
+#[cfg(windows)]
+mod startup;
 mod tray;
 mod updates;
 mod window_frame;
@@ -80,8 +82,15 @@ fn start_backend(
     let runtime: PathBuf = if cfg!(debug_assertions) {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/runtime")
     } else {
-        let relative = if cfg!(target_os = "macos") { "resources/runtime" } else { "runtime" };
-        app.path().resource_dir()?.join(relative)
+        let relative = if cfg!(target_os = "macos") {
+            "resources/runtime"
+        } else {
+            "runtime"
+        };
+        app.path()
+            .resource_dir()
+            .map_err(|error| format!("Missing app file directory: {error}"))?
+            .join(relative)
     };
     let runtime = backend_path::for_child(&runtime);
     let token = uuid::Uuid::new_v4().simple().to_string();
@@ -91,10 +100,20 @@ fn start_backend(
     } else {
         runtime.join(if cfg!(windows) { "node.exe" } else { "node" })
     };
+    #[cfg(windows)]
+    let (home, data) = (startup::home(app)?, startup::data(app)?);
+    #[cfg(not(windows))]
+    let (home, data) = (app.path().home_dir()?, app.path().app_data_dir()?);
+    let entry = runtime.join("server/src/index.mjs");
+    for file in [&node, &entry, &runtime.join("web/dist/index.html")] {
+        if !file.is_file() {
+            return Err(format!("Missing app file: {}", file.display()).into());
+        }
+    }
     let mut command = Command::new(&node);
     command
-        .arg(runtime.join("server/src/index.mjs"))
-        .current_dir(backend_path::for_child(&app.path().home_dir()?))
+        .arg(entry)
+        .current_dir(backend_path::for_child(&home))
         .env("HOST", "127.0.0.1")
         .env("PORT", port.to_string())
         .env("OMP_DESKTOP_TOKEN", &token)
@@ -107,10 +126,7 @@ fn start_backend(
                 "false"
             },
         )
-        .env(
-            "OMP_DESKTOP_DATA",
-            backend_path::for_child(&app.path().app_data_dir()?),
-        )
+        .env("OMP_DESKTOP_DATA", backend_path::for_child(&data))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
@@ -119,10 +135,7 @@ fn start_backend(
         // Desktop launchers may omit shell startup paths. Preserve PATH order.
         let path = std::env::var_os("PATH").unwrap_or_default();
         let home = app.path().home_dir()?;
-        let mut extra = vec![
-            home.join(".bun/bin"),
-            PathBuf::from("/usr/local/bin"),
-        ];
+        let mut extra = vec![home.join(".bun/bin"), PathBuf::from("/usr/local/bin")];
         #[cfg(target_os = "macos")]
         extra.insert(1, PathBuf::from("/opt/homebrew/bin"));
         #[cfg(target_os = "linux")]
@@ -153,7 +166,6 @@ fn start_backend(
         command.creation_flags(0x08000000);
     }
     let child = command.spawn();
-    #[cfg(target_os = "linux")]
     let child = child.map_err(|error| {
         std::io::Error::new(
             error.kind(),
@@ -200,10 +212,11 @@ fn start_backend(
                                 let display_window = window.clone();
                                 let _ = window.run_on_main_thread(move || {
                                     if let Err(error) = reveal_window(&display_window, mode) {
-                                        startup_error(&format!(
-                                            "The window could not open: {error}"
-                                        ));
-                                        display_window.app_handle().exit(1);
+                                        startup_failure(
+                                            display_window.app_handle(),
+                                            installer,
+                                            &format!("The window could not open: {error}"),
+                                        );
                                     }
                                 });
                             }
@@ -259,7 +272,8 @@ fn start_backend(
                 if !installer {
                     if let Ok(value) = serde_json::from_str(data) {
                         let handle = native_app.clone();
-                        let _ = native_app.run_on_main_thread(move || notifications::dispatch(&handle, value));
+                        let _ = native_app
+                            .run_on_main_thread(move || notifications::dispatch(&handle, value));
                     }
                 }
             } else if let Some(data) = line.strip_prefix("OMP_DESKTOP_TRAY_ACTION ") {
@@ -346,6 +360,18 @@ fn external(url: &tauri::Url) {
     }
 }
 
+fn startup_failure(app: &tauri::AppHandle, installer: bool, message: &str) {
+    #[cfg(windows)]
+    match startup::show(app, message, installer) {
+        Ok(()) => return,
+        Err(error) => eprintln!("Could not open recovery window: {error}"),
+    }
+    #[cfg(not(windows))]
+    let _ = installer;
+    startup_error(message);
+    app.exit(1);
+}
+
 fn startup_error(message: &str) {
     eprintln!("{message}");
     #[cfg(target_os = "linux")]
@@ -419,10 +445,11 @@ fn setup_window(app: &mut tauri::App, installer: bool) -> Result<(), Box<dyn std
     let custom_chrome = {
         use gtk::prelude::ObjectExt;
         // Wayland window moves need the compositor's pointer grab. Keep its native frame.
-        gtk::gdk::Display::default().is_some_and(|display| display.type_().name() == "GdkX11Display")
+        gtk::gdk::Display::default()
+            .is_some_and(|display| display.type_().name() == "GdkX11Display")
     };
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse()?))
-        .title(if installer { "Install Oh My GUI" } else { "Oh My GUI" })
+        .title(if installer { "Oh My GUI Setup" } else { "Oh My GUI" })
         .decorations(!custom_chrome)
         .shadow(true)
         .visible(false)
@@ -463,7 +490,8 @@ fn setup_window(app: &mut tauri::App, installer: bool) -> Result<(), Box<dyn std
     window_frame::apply(&window);
     if !installer {
         tray::prepare(app.handle(), &url)?;
-        let tray_result = tray::update(app.handle(), &serde_json::json!({"recent":[],"running":[]}));
+        let tray_result =
+            tray::update(app.handle(), &serde_json::json!({"recent":[],"running":[]}));
         #[cfg(target_os = "linux")]
         if let Err(error) = tray_result {
             // The window does not depend on the desktop's optional status indicator.
@@ -515,8 +543,11 @@ fn setup_window(app: &mut tauri::App, installer: bool) -> Result<(), Box<dyn std
         {
             let failed_app = startup_app.clone();
             let _ = startup_app.run_on_main_thread(move || {
-                startup_error("The interface could not load. Close this copy and run the packaged Oh My GUI installer or app again.");
-                failed_app.exit(1);
+                startup_failure(
+                    &failed_app,
+                    installer,
+                    "The interface did not load within 20 seconds.",
+                );
             });
         }
     });
@@ -556,8 +587,7 @@ fn main() {
             // here so the GUI-subsystem installer does not disappear in a Tauri panic.
             let setup_result = setup_window(app, installer);
             if let Err(error) = setup_result {
-                startup_error(&error.to_string());
-                app.handle().exit(1);
+                startup_failure(app.handle(), installer, &error.to_string());
             }
             Ok(())
         })

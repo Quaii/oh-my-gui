@@ -32,7 +32,7 @@ test('installer-to-app handoff removes installer mode and stale native session s
   assert.equal(source.OMP_INSTALLER_PAYLOAD,'old-installer.exe');
 });
 
-test('the bundled SDK is always available; verification only probes the optional CLI', async () => {
+test('once the SDK is running, setup verification only probes the optional CLI', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'pi-setup-verify-'));
   const savedData = process.env.OMP_DESKTOP_DATA;
   const savedOverride = process.env.PI_BIN;

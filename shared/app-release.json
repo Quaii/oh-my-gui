@@ -1,6 +1,22 @@
 {
   "releases": [
     {
+      "version": "0.1.6",
+      "title": "Smaller Windows installer",
+      "changes": [
+        "Windows setup installs Pi and its tools separately and reuses an existing compatible installation."
+      ]
+    },
+    {
+      "version": "0.1.5",
+      "title": "Pi desktop update",
+      "changes": [
+        "Oh My GUI now includes Pi. Existing Oh My Pi data stays in place.",
+        "Choose tools in the Marketplace and manage files, jobs and context in Session controls.",
+        "Windows setup shows the installation folder and offers help when startup fails."
+      ]
+    },
+    {
       "version": "0.1.4",
       "title": "Windows and Linux desktop release",
       "changes": [

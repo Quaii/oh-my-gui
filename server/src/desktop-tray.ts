@@ -15,7 +15,7 @@ export function desktopTrayData(
     name: title(session.name || session.preview || "Untitled session"),
   }));
   const running = [...bridges]
-    .filter(([, bridge]) => bridge.state?.isStreaming)
+    .filter(([, bridge]) => bridge.state?.isStreaming || bridge.state?.backgroundJobs > 0)
     .map(([key, bridge]) => ({
       key,
       path: bridge.state?.sessionFile,

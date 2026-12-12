@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { ModelRuntime, ModelRegistry } from "@earendil-works/pi-coding-agent";
 import { AGENT_DIR } from "./sessions.ts";
+import { KEYLESS_PLACEHOLDER, legacyLocalProviders, modelsPath } from "./model-config.ts";
 
 const authPath = () => path.join(AGENT_DIR, "auth.json");
 const PROVIDER_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
@@ -16,12 +17,24 @@ export interface ProviderStatus {
 
 let pendingWrite = Promise.resolve();
 
+export async function createModelRuntime(agentDir = AGENT_DIR) {
+  const file = modelsPath(agentDir);
+  const runtime = await ModelRuntime.create({
+    authPath: path.join(agentDir, "auth.json"),
+    modelsPath: file,
+    signal: AbortSignal.timeout(15_000),
+  });
+  for (const id of await legacyLocalProviders(file)) {
+    if (runtime.getProvider(id) && !runtime.hasConfiguredAuth(id)) {
+      runtime.registerProvider(id, { apiKey: KEYLESS_PLACEHOLDER });
+    }
+  }
+  return runtime;
+}
+
 /** Authoritative provider list and credential status from the Pi model registry. */
 export async function listProviders(): Promise<ProviderStatus[]> {
-  const runtime = await ModelRuntime.create({
-    authPath: authPath(),
-    modelsPath: path.join(AGENT_DIR, "models.json"),
-  });
+  const runtime = await createModelRuntime();
   const registry = new ModelRegistry(runtime);
   const ids = [...new Set(registry.getAll().map(model => model.provider))].sort();
   return ids.map(id => {

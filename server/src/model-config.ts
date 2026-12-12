@@ -2,14 +2,17 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { AGENT_DIR } from "./sessions.ts";
 
-const configPath = () => process.env.PI_MODELS_PATH || process.env.OMP_MODELS_PATH || path.join(AGENT_DIR, "models.json");
+export const modelsPath = (agentDir = AGENT_DIR) =>
+  process.env.PI_MODELS_PATH || process.env.OMP_MODELS_PATH || path.join(agentDir, "models.json");
+
+// Pi requires a nonempty key even for endpoints that ignore authentication.
+export const KEYLESS_PLACEHOLDER = "oh-my-gui-keyless-local";
 // Pi's known APIs; extension-registered custom APIs are accepted as lowercase ids.
 const APIS = ["openai-completions", "mistral-conversations", "openai-responses", "azure-openai-responses", "openai-codex-responses", "anthropic-messages", "bedrock-converse-stream", "google-generative-ai", "google-vertex", "google-interactions", "pi-messages"];
 const PROVIDER_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 let pendingWrite = Promise.resolve();
 
-async function document() {
-  const file = configPath();
+async function document(file = modelsPath()) {
   const text = await fs.readFile(file, "utf8").catch(error => { if (error.code === "ENOENT") return ""; throw error; });
   let data: any;
   try {
@@ -22,10 +25,37 @@ async function document() {
   return { file, data };
 }
 
+// Older GUI saves omitted apiKey entirely. Only infer keyless mode for local
+// endpoints, without rewriting the user's file or replacing an explicit key.
+export async function legacyLocalProviders(file: string): Promise<string[]> {
+  const config = await document(file).catch(() => null);
+  if (!config) return [];
+  return Object.entries<any>(config.data.providers).flatMap(([id, provider]) => {
+    if (!provider?.baseUrl || provider.apiKey !== undefined || !provider.models?.length) return [];
+    try {
+      const { hostname } = new URL(provider.baseUrl);
+      return ["127.0.0.1", "localhost", "[::1]"].includes(hostname) ? [id] : [];
+    } catch { return []; }
+  });
+}
+
 export async function readModelConfig() {
   const { file, data } = await document();
   const providers = data.providers ?? {};
-  return { path: file, apis: APIS, providers: Object.entries<any>(providers).map(([id, p]) => ({ id, baseUrl: p.baseUrl ?? "", api: p.api ?? "openai-completions", auth: p.apiKey ? "apiKey" : "none", discovery: "", apiKeyConfigured: !!p.apiKey, models: (p.models ?? []).map((m: any) => ({ id: m.id, name: m.name ?? m.id, contextWindow: m.contextWindow, maxTokens: m.maxTokens, reasoning: !!m.reasoning, input: m.input ?? ["text"] })) })) };
+  return {
+    path: file, apis: APIS,
+    providers: Object.entries<any>(providers).map(([id, p]) => {
+      const apiKeyConfigured = !!p.apiKey && p.apiKey !== KEYLESS_PLACEHOLDER;
+      return {
+        id, baseUrl: p.baseUrl ?? "", api: p.api ?? "openai-completions",
+        auth: apiKeyConfigured ? "apiKey" : "none", discovery: "", apiKeyConfigured,
+        models: (p.models ?? []).map((m: any) => ({
+          id: m.id, name: m.name ?? m.id, contextWindow: m.contextWindow,
+          maxTokens: m.maxTokens, reasoning: !!m.reasoning, input: m.input ?? ["text"],
+        })),
+      };
+    }),
+  };
 }
 
 export function validateProvider(value: any) {
@@ -68,8 +98,8 @@ export async function saveProvider(input: unknown) {
     delete next.auth;
     delete next.discovery;
     if (value.apiKey?.trim()) next.apiKey = value.apiKey.trim();
-    if (value.auth === "none") delete next.apiKey;
-    else if (!next.apiKey) throw new Error("Enter an API key or environment variable name");
+    if (value.auth === "none") next.apiKey = KEYLESS_PLACEHOLDER;
+    else if (!next.apiKey || next.apiKey === KEYLESS_PLACEHOLDER) throw new Error("Enter an API key or environment variable name");
     data.providers[value.id] = next;
     return true;
   });

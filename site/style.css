@@ -188,6 +188,12 @@ p { color: var(--muted); }
 .image-link { display: block; border-radius: 10px; overflow: hidden; background: var(--carbon); }
 .image-link img { width: 100%; }
 
+.tools { padding-block-end: var(--space); }
+.tool-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gutter); margin-block: 32px 22px; }
+.tool-presets article { border-block-start: 1px solid #ffffff40; padding-block-start: 16px; }
+.tool-presets p, .tool-note { color: #c6d3dd; margin-block-start: 8px; }
+.tool-note { max-width: 90ch; font-size: 15px; }
+@media (max-width: 760px) { .tool-presets { grid-template-columns: 1fr; gap: 18px; } }
 .frontend { padding-block: var(--space); }
 .frontend-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--gutter); }
 .frontend p { max-width: 54ch; color: #c6d3dd; font-size: clamp(17px, 1.4vw, 20px); }

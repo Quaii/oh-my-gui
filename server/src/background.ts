@@ -1,0 +1,95 @@
+import { randomUUID } from "node:crypto";
+import { createBashTool, createPowerShellTool, type AgentSession } from "@earendil-works/pi-coding-agent";
+import type { BackgroundJob, JobKind } from "../../shared/session-tools.ts";
+import type { ToolPolicy } from "../../shared/permissions.ts";
+
+const text = (blocks: { type: string; text?: string }[]) =>
+  blocks.filter(b => b.type === "text").map(b => b.text).join("\n").slice(-16000);
+
+export class BackgroundJobs {
+  private jobs: BackgroundJob[] = [];
+  private controllers = new Map<string, AbortController>();
+  private changed: () => void;
+
+  constructor(changed: () => void) { this.changed = changed; }
+
+  get running() { return this.controllers.size; }
+  list() { return this.jobs.map(job => ({ ...job })); }
+
+  available(session: AgentSession, policy: ToolPolicy) {
+    const kinds: JobKind[] = [];
+    if (policy.mode === "readOnly" || policy.planning) return kinds;
+    if (session.model && session.model.provider !== "unknown" && session.model.id !== "unknown") kinds.push("model");
+    if (session.settingsManager.isProjectTrusted()) {
+      for (const kind of ["bash", "powershell"] as const) {
+        if (session.getActiveToolNames().includes(kind) &&
+            session.getAllTools().some(t => t.name === kind && t.sourceInfo.path === "builtin:" + kind)) kinds.push(kind);
+      }
+    }
+    return kinds;
+  }
+
+  start(session: AgentSession, policy: ToolPolicy, kind: JobKind, input: string, expectedModel?: string) {
+    if (!this.available(session, policy).includes(kind)) throw new Error("Background task unavailable for this session.");
+    if (this.running >= 2) throw new Error("Two jobs are already running.");
+    if (typeof input !== "string" || !input.trim() || input.length > 6000) throw new Error("Enter a task of up to 6,000 characters.");
+    const model = session.model;
+    if (kind === "model" && expectedModel !== model?.provider + "/" + model?.id) throw new Error("Model changed. Review the selected model.");
+    const job: BackgroundJob = {
+      id: randomUUID(), kind, started: Date.now(), title: input.slice(0, 120), status: "running", output: "",
+      model: kind === "model" ? expectedModel : undefined,
+    };
+    const controller = new AbortController();
+    const signal = controller.signal;
+    this.controllers.set(job.id, controller);
+    this.jobs.unshift(job);
+    if (this.jobs.length > 12) this.jobs.splice(this.jobs.findLastIndex(j => j.ended !== undefined), 1);
+    this.changed();
+
+    // Only text the user entered in this form reaches the model. There is no
+    // autonomous continuation, transcript forwarding, tool access or child loop.
+    const execute = async () => {
+      if (kind === "model" && model) {
+        const answer = await session.modelRuntime.completeSimple(model, {
+          messages: [{ role: "user", content: input, timestamp: Date.now() }],
+        }, { signal, maxTokens: 1024, maxRetries: 0 });
+        if (answer.usage) {
+          job.cost = answer.usage.cost.total;
+          session.sessionManager.appendUsage("background", answer.provider, answer.model, answer.usage);
+        }
+        if (answer.stopReason === "error" || answer.stopReason === "aborted") {
+          throw new Error(answer.errorMessage || answer.stopReason);
+        }
+        job.output = text(answer.content);
+      } else {
+        const cwd = session.sessionManager.getCwd();
+        const tool = kind === "powershell" ? createPowerShellTool(cwd) : createBashTool(cwd);
+        const result = await tool.execute(job.id, { command: input, timeout: 1800 }, signal,
+          update => { job.output = text(update.content); });
+        job.output = text(result.content);
+        if (result.isError) throw new Error(job.output || "Command failed.");
+      }
+    };
+    void execute().then(() => {
+      job.status = signal.aborted ? "cancelled" : "completed";
+    }, error => {
+      job.status = signal.aborted ? "cancelled" : "failed";
+      if (!signal.aborted) job.output = String(error?.message ?? error).slice(-16000);
+    }).finally(() => {
+      job.ended = Date.now();
+      this.controllers.delete(job.id);
+      this.changed();
+    });
+  }
+
+  cancel(id: string) {
+    const controller = this.controllers.get(id);
+    const job = this.jobs.find(j => j.id === id);
+    if (!controller || !job) throw new Error("Job already finished.");
+    job.status = "stopping";
+    controller.abort();
+    this.changed();
+  }
+
+  stop() { for (const id of this.controllers.keys()) this.cancel(id); }
+}

@@ -26,6 +26,7 @@
       <a class="brand" href="#main" aria-label="Oh My GUI home"><img src="assets/brand.svg" alt="" width="30" height="30">Oh My GUI</a>
       <nav class="nav-links" aria-label="Main navigation">
         <a href="#frontend">Overview</a>
+        <a href="#tools">Tools</a>
         <a href="#workspace">Workspace</a>
         <a href="#appearance">Appearance</a>
       </nav>
@@ -35,6 +36,7 @@
           <summary>Menu</summary>
           <nav aria-label="Main navigation">
             <a href="#frontend">Overview</a>
+            <a href="#tools">Tools</a>
             <a href="#workspace">Workspace</a>
             <a href="#appearance">Appearance</a>
             <a href="https://github.com/Quaii/oh-my-gui">GitHub <span aria-hidden="true">↗</span></a>
@@ -50,9 +52,9 @@
       <div class="wrap">
         <div class="hero-text">
           <div class="hero-head">
-            <h1 id="hero-title"><span>The AI harness you know.</span><span>Reimagined for desktop.</span></h1>
-            <p>An independent desktop app for Pi, with project chats, live agent activity, and your files in one window.</p>
-            <a class="hero-link" href="https://github.com/Quaii/oh-my-gui">Download Oh My GUI <span aria-hidden="true">↗</span></a>
+            <h1 id="hero-title"><span>Pi, in one workspace.</span><span>From chat to code.</span></h1>
+            <p>Follow Pi’s work, edit files and track session costs in an independent desktop app or your browser.</p>
+            <a class="hero-link" href="#get-started">Get Oh My GUI <span aria-hidden="true">↓</span></a>
           </div>
           <div class="hero-window">
             <figure id="project-chat" class="hero-stage">
@@ -70,12 +72,25 @@
 
     <section id="frontend" class="frontend" aria-labelledby="frontend-title">
       <div class="wrap frontend-layout">
-        <h2 id="frontend-title">A frontend for<br>Pi.</h2>
+        <h2 id="frontend-title">Your Pi setup<br>comes with you.</h2>
         <div>
-          <p>Oh My GUI runs the Pi coding agent in-process. Your providers, models, and tools still run through the Pi setup you already use.</p>
-          <p>The interface puts your projects, conversations, and agent activity alongside the files you’re working on. Use the desktop app or open the same interface in your browser.</p>
+          <p>Oh My GUI runs Pi on your machine. Keep your Pi providers, models, sessions and tools, or start fresh. Windows setup downloads Pi for you.</p>
+          <p>Inspect a tool call beside the file it changed. Open the usage meter to see input, output, cached tokens and the estimated cost Pi recorded for this chat.</p>
         </div>
       </div>
+    </section>
+
+    <section id="tools" class="tools wrap" aria-labelledby="tools-title">
+      <div class="section-head">
+        <h2 id="tools-title">Choose how Pi works.</h2>
+        <p>Start with a preset. Switch individual tools on or off in Settings → Marketplace.</p>
+      </div>
+      <div class="tool-presets">
+        <article><h3>Essential</h3><p>Start with Pi’s built-in tools, MCP and tool search. Track session costs as you work.</p></article>
+        <article><h3>Recommended</h3><p>Approve tools, restore edits, check files and run background jobs. Includes planning, questions, tasks, web access and one approved delegation per run.</p></article>
+        <article><h3>Power User</h3><p>Shorten older tool output, search Google’s web development guides and compare two independent reviews in parallel.</p></article>
+      </div>
+      <p class="tool-note">Browse the Pi package catalog and install selected releases from the Marketplace. Preset delegation asks before each batch. Third-party packages can make separate paid requests.</p>
     </section>
 
     <section id="workspace" class="workspace" aria-labelledby="workspace-title">
@@ -91,10 +106,10 @@
             <div class="image-link">
               <picture>
                 <source media="(max-width: 540px)" srcset="assets/workspace-overview-narrow.webp" width="432" height="600">
-                <img src="assets/workspace-overview.webp" alt="Home showing what is running, unfinished tasks, and recent conversations" width="1440" height="900" loading="lazy" draggable="false">
+                <img src="assets/workspace-overview.webp" alt="Home showing running and recent conversations" width="1440" height="900" loading="lazy" draggable="false">
               </picture>
             </div>
-            <figcaption><strong>Resume your work</strong><span>Find running chats and unfinished tasks on Home.</span></figcaption>
+            <figcaption><strong>Resume your work</strong><span>Find running chats and recent conversations on Home.</span></figcaption>
           </figure>
           <figure id="tour-chat">
             <div class="image-link">
@@ -170,14 +185,16 @@
         <div class="start-layout">
           <article>
             <h3>Desktop</h3>
-            <p>Check Releases for packaged builds or use the desktop guide to build from source.</p>
-            <a class="button" href="https://github.com/Quaii/oh-my-gui">Download <span aria-hidden="true">↗</span></a>
-            <a href="https://github.com/Quaii/oh-my-gui/blob/tauri/DESKTOP.md">Read the build guide</a>
+            <p>For the Pi version, build the tauri-pi branch or choose a release that lists the Pi SDK.</p>
+            <a class="button" href="https://github.com/Quaii/oh-my-gui/releases">Releases <span aria-hidden="true">↗</span></a>
+            <a href="https://github.com/Quaii/oh-my-gui/blob/tauri-pi/DESKTOP.md">Read the build guide</a>
           </article>
           <article>
             <h3>Build from source</h3>
-            <p><a href="https://github.com/Quaii/oh-my-gui/tree/tauri-pi">Clone the repository</a>. Install Node.js 24+ (the <a href="https://github.com/badlogic/pi-mono">Pi</a> SDK ships with the app), then run these commands from the repo.</p>
-            <pre><code>npm ci
+            <p><a href="https://github.com/Quaii/oh-my-gui/tree/tauri-pi">Clone the repository</a>. Install Node.js 24+, then run these commands from the repo to install <a href="https://github.com/badlogic/pi-mono">Pi</a> and start the app.</p>
+            <pre><code>git clone -b tauri-pi https://github.com/Quaii/oh-my-gui.git
+cd oh-my-gui
+npm ci
 npm run dev</code></pre>
             <p>Open <a href="http://localhost:5317">localhost:5317</a>.</p>
           </article>
@@ -188,7 +205,7 @@ npm run dev</code></pre>
         <nav aria-label="Project links">
           <a href="https://github.com/Quaii/oh-my-gui">GitHub</a>
           <a href="https://github.com/Quaii/oh-my-gui/issues">Issues</a>
-          <a href="https://github.com/Quaii/oh-my-gui/blob/tauri/ASSET-CREDITS.md">Credits</a>
+          <a href="https://github.com/Quaii/oh-my-gui/blob/tauri-pi/ASSET-CREDITS.md">Credits</a>
         </nav>
       </div>
     </div>

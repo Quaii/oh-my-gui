@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { AGENT_DIR } from "./sessions.ts";
 import { DEFAULT_CONTROL_CONFIG, type WebControlConfig } from "../../shared/control.ts";
+import { validateFeatures } from "../../shared/presets.ts";
 
 export const CONTROL_PATH = process.env.OMP_WEB_CONTROL_PATH || path.join(AGENT_DIR, "web-control.json");
 export async function readControl(): Promise<WebControlConfig> {
@@ -37,13 +38,18 @@ export function validateControl(value: any): WebControlConfig {
   }
   const projects = value.projects ?? [];
   if (!Array.isArray(projects) || projects.some((p: any) => typeof p.id !== "string" || typeof p.name !== "string" || typeof p.path !== "string")) throw new Error("Invalid project list");
-  return { routing: r, projects };
+  return { routing: r, projects, ...(value.features === undefined ? {} : { features: validateFeatures(value.features) }) };
 }
 export async function writeControl(value: unknown) {
   const config = validateControl(value);
   await fs.mkdir(path.dirname(CONTROL_PATH), { recursive: true });
-  await fs.copyFile(CONTROL_PATH, CONTROL_PATH + ".bak").catch(() => {});
-  await fs.writeFile(CONTROL_PATH + ".tmp", JSON.stringify(config, null, 2), "utf8");
+  const previous = await fs.readFile(CONTROL_PATH, "utf8").catch(error => {
+    if (error.code !== "ENOENT") throw error;
+    return null;
+  });
+  const stored = { ...(previous === null ? {} : JSON.parse(previous)), ...config };
+  if (previous !== null) await fs.writeFile(CONTROL_PATH + ".bak", previous, "utf8");
+  await fs.writeFile(CONTROL_PATH + ".tmp", JSON.stringify(stored, null, 2), "utf8");
   await fs.rename(CONTROL_PATH + ".tmp", CONTROL_PATH);
   return config;
 }

@@ -3,12 +3,13 @@ import path from "node:path";
 import { DefaultPackageManager, SettingsManager, ProjectTrustStore, type ProgressEvent } from "@earendil-works/pi-coding-agent";
 import { AGENT_DIR } from "./sessions.ts";
 import { invalidateSettings } from "./settings.ts";
+import { verifyInstall } from "./marketplace.ts";
 import { invalidateSkills } from "./skills.ts";
 
 const trustStore = new ProjectTrustStore(AGENT_DIR);
 
 function managerFor(cwd: string, scope: "user" | "project") {
-  const trusted = scope === "project" ? trustStore.get(cwd) === true : false;
+  const trusted = scope === "project" && canManageProjectPackages(cwd);
   if (scope === "project" && !trusted) throw new Error("This project is not trusted. Grant trust in the session before managing project packages.");
   const settingsManager = SettingsManager.create(cwd, AGENT_DIR, { projectTrusted: trusted });
   return new DefaultPackageManager({ cwd, agentDir: AGENT_DIR, settingsManager, commandOutput: "capture" });
@@ -45,9 +46,12 @@ async function packageMeta(installedPath?: string) {
   }
 }
 
-/** Configured packages from user and project settings, with installed metadata. */
+export function canManageProjectPackages(cwd: string) {
+  return trustStore.get(cwd) === true;
+}
+
 export async function listPackages(cwd: string): Promise<PackageInfo[]> {
-  const manager = managerFor(cwd, "user");
+  const manager = managerFor(cwd, canManageProjectPackages(cwd) ? "project" : "user");
   const configured = manager.listConfiguredPackages();
   return Promise.all(configured.map(async entry => ({
     source: entry.source,
@@ -108,6 +112,11 @@ export function packageAction(body: any, cwd: string): Promise<PackageActionResu
       }
       const source = validateSource(String(body.target ?? ""));
       if (action === "install") {
+        const pick = await verifyInstall(source);
+        const existing = (await listPackages(cwd)).some(pkg => pkg.scope === scope && (
+          pkg.name === pick.name || pkg.source === "npm:" + pick.name || pkg.source.startsWith("npm:" + pick.name + "@")
+        ));
+        if (existing) throw new Error("This package is already configured. Check Installed packages first.");
         await manager.installAndPersist(source, { local: scope === "project" });
       } else {
         const removed = await manager.removeAndPersist(source, { local: scope === "project" });
@@ -172,7 +181,7 @@ export interface MarketplacePackage {
  */
 export async function searchPackages(query: string, from = 0, size = 30): Promise<{ total: number; from: number; packages: MarketplacePackage[] }> {
   const text = query.trim() ? `${query.trim().slice(0, 200)} keywords:pi-package` : "keywords:pi-package";
-  const safeFrom = Number.isSafeInteger(from) && from >= 0 && from <= 10_000 ? from : 0;
+  const safeFrom = Number.isSafeInteger(from) && from >= 0 && from <= 5000 ? from : 0;
   const safeSize = Number.isSafeInteger(size) && size >= 1 && size <= 50 ? size : 30;
   const url = `https://registry.npmjs.org/-/v1/search?text=${encodeURIComponent(text)}&size=${safeSize}&from=${safeFrom}`;
   const response = await fetch(url, { signal: AbortSignal.timeout(15_000), headers: { accept: "application/json" } });
@@ -194,17 +203,17 @@ export async function searchPackages(query: string, from = 0, size = 30): Promis
       npmUrl: `https://www.npmjs.com/package/${encodeURIComponent(pkg.name)}`,
       repository,
       publishedAt: typeof pkg.date === "string" ? pkg.date : undefined,
-      downloadsLastWeek: null,
+      downloadsLastWeek: Number.isSafeInteger(entry.downloads?.weekly) && entry.downloads.weekly >= 0 ? entry.downloads.weekly : null,
     }];
   });
-  // Weekly downloads are a separate public API. Bulk lookups reject scoped
+  // Fall back to the public downloads API for missing data. Bulk lookups reject scoped
   // packages, so those get individual best-effort requests (capped per page).
   if (packages.length) {
     const apply = (pkg: MarketplacePackage, count: unknown) => {
       if (typeof count === "number" && Number.isFinite(count)) pkg.downloadsLastWeek = count;
     };
-    const unscoped = packages.filter(pkg => !pkg.id.startsWith("@"));
-    const scoped = packages.filter(pkg => pkg.id.startsWith("@")).slice(0, 12);
+    const unscoped = packages.filter(pkg => pkg.downloadsLastWeek === null && !pkg.id.startsWith("@"));
+    const scoped = packages.filter(pkg => pkg.downloadsLastWeek === null && pkg.id.startsWith("@")).slice(0, 12);
     await Promise.all([
       (async () => {
         if (!unscoped.length) return;
@@ -227,5 +236,5 @@ export async function searchPackages(query: string, from = 0, size = 30): Promis
     ]);
   }
   const total = typeof data?.total === "number" ? data.total : packages.length;
-  return { total, from: safeFrom, packages };
+  return { total: Math.min(total, 5000 + safeSize), from: safeFrom, packages };
 }

@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { setTimeout as wait } from "node:timers/promises";
 import os from "node:os";
-import { verifyDesktopRuntime } from "./desktop-setup.ts";
+import { installPi, piInstallation } from "./desktop-pi.ts";
 import { desktopBuildHash } from "./desktop-build.ts";
 import {
   nativeInstallStage,
@@ -15,7 +15,7 @@ import {
 
 export function desktopInstallDirectory(localData = process.env.LOCALAPPDATA) {
   if (!localData || !path.isAbsolute(localData))
-    throw new Error("The user installation directory is unavailable.");
+    throw new Error("Windows couldn’t find your Local AppData folder. Check your user profile and reopen the installer.");
   return path.join(localData, "Programs", "Oh My GUI");
 }
 
@@ -218,13 +218,8 @@ async function install(closeRunningApp: boolean): Promise<InstallResult> {
         progress.totalBytes = totalBytes;
       },
     );
-    stage("pi", "Checking the bundled Pi runtime…");
-    const runtime = await verifyDesktopRuntime({
-      checkUpdates: true,
-      report: detail => { progress.detail = detail; },
-    });
-    if (!runtime.available || !runtime.version)
-      throw Error("The Pi runtime could not be verified. Retry installation.");
+    stage("pi", "Checking the Pi installation…");
+    const piVersion = await installPi(await piInstallation(), detail => { progress.detail = detail; });
     if (!await prepareInstalledApp(false)) return "app-close-required";
     work = await fs.mkdtemp(path.join(os.tmpdir(), "omp-install-progress-"));
     const log = path.join(work, "stages.log");
@@ -247,7 +242,7 @@ async function install(closeRunningApp: boolean): Promise<InstallResult> {
     await new Promise<void>((resolve, reject) =>
       execFile(
         payload,
-        ["/S", `/D=${destination}`],
+        ["/S", ...(mode === "update" ? ["/UPDATE"] : []), `/D=${destination}`],
         {
           windowsHide: true,
           windowsVerbatimArguments: true,
@@ -278,6 +273,8 @@ async function install(closeRunningApp: boolean): Promise<InstallResult> {
       "uninstall.exe",
       "runtime/node.exe",
       "runtime/server/src/index.mjs",
+      "runtime/server/src/backend.mjs",
+      "runtime/pi-lock.json",
       "runtime/web/dist/index.html",
     ])
       await fs.access(path.join(destination, file));
@@ -320,7 +317,7 @@ async function install(closeRunningApp: boolean): Promise<InstallResult> {
     stage("complete", mode === "install"
       ? "Installation verified. Continue to first-launch setup."
       : "Installation verified. Oh My GUI is ready to open.");
-    progress.runtimeVersion = runtime.version;
+    progress.runtimeVersion = piVersion;
     return "installed";
   } catch (error: any) {
     progress.error = error.message;

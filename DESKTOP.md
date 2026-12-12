@@ -11,8 +11,9 @@ The ordinary browser app remains available with `npm run dev` / `npm start`.
   NSIS payload in the custom React installer; macOS builds app/DMG and Linux builds deb/AppImage.
 - `npm run desktop:installer` — rebuild only the custom Windows wrapper after a complete native build.
 - `npm run desktop:prepare` — build the UI and bundle the backend/resources without compiling Rust.
-- `npm run desktop:check` — test the prepared backend on an ephemeral loopback port. Checks private
-  bootstrap, health, UI assets and shutdown; makes no model requests or file writes.
+- `npm run desktop:check` — test private startup on loopback. Windows checks the setup view if
+  Pi is missing. Add `-- --install-pi` to test the npm download and full backend using a temporary
+  profile. This writes temporary files and can populate the npm cache. Neither check sends model requests.
 - `npm run desktop:release-check` — check matching release versions and write installer SHA256SUMS.
 - `npm run desktop:icons` — regenerate the packaged desktop icons from `src-tauri/icons/brand.svg`.
 - `cargo fmt --manifest-path src-tauri/Cargo.toml --check` — check the Rust shell formatting.
@@ -27,16 +28,21 @@ copied with the web build. Resources, Rust targets and generated schemas are ign
 
 ## Runtime boundary
 
-The shell launches the bundled Node executable and ESM backend, rather than requiring a system Node
-installation. It preserves the backend resource layout for RPC metadata and ships the real production
-`node_modules` so the Pi SDK's native/wasm assets, jiti extension loader and `import.meta.url` file
-resolution work at runtime.
+The shell launches its own Node executable and ESM backend. Windows packages carry a production
+lockfile and a small setup server. After the user selects Install or Update, setup verifies a pinned
+npm download, extracts it with Windows tar and runs `npm ci` with lifecycle scripts disabled.
+Pi, its CLI and the server dependencies live in `%LOCALAPPDATA%/io.github.quaii.omp/pi/<lock-hash>`.
+The installer verifies the staged SDK before making it available. A compatible installation is reused
+offline. Direct launches and updates that lack the required version offer Install Pi before startup.
+The app leaves the system CLI, global npm packages and the user's Pi agent directory in place.
 Paths passed to the child process are simplified with `dunce` where safe: Tauri's Windows canonical
 `\\?\` resource prefix otherwise fails in the bundled Node entry resolver. Server-side real-path scope
-checks remain unchanged. Setup failures display a native error before exiting, including failures
-raised during the event loop's setup hook.
-The **Pi SDK is bundled in-process** (`@earendil-works/pi-coding-agent`); no separate runtime download
-is required. First-launch setup verifies the bundled SDK and probes the optional Pi CLI. `PI_BIN`
+checks remain unchanged. On Windows, if known-folder lookup fails, the host accepts an existing
+absolute user profile or roaming AppData directory from the corresponding Windows environment
+variable. Startup failures open a recovery page embedded in the executable independently of Node.
+The native system dialog remains a fallback if Tauri or WebView2 cannot open the recovery window.
+The Pi SDK runs in-process on all platforms. macOS and Linux packages still include their production
+dependencies. First-launch setup verifies the SDK and probes the Pi CLI. `PI_BIN`
 overrides CLI discovery. The Pi CLI is used only for native maintenance operations (install/list/auth).
 Git/GitHub-dependent functions still require Git and an existing login, just as in the web version.
 No credentials or private chats are packaged.
@@ -89,7 +95,10 @@ It silently extracts a temporary copy of the shared Tauri host, Node backend and
 opens `DesktopInstaller` rather than a standard installer wizard. No installation begins until the
 user clicks Install. New installations use `%LOCALAPPDATA%/Programs/Oh My GUI` and `OhMyGUI.exe`.
 Upgrades of a desktop app in `%LOCALAPPDATA%/Programs/omp` keep that folder and install the renamed
-executable and Windows registration there. The embedded NSIS payload manages files, shortcuts,
+executable and Windows registration there. The installer shows this path and both versions before
+an update. It passes the NSIS update flag for upgrades and verifies the installed Pi SDK. Existing
+Oh My Pi history and settings stay in their original profile and are not imported into Pi.
+The embedded NSIS payload manages files, shortcuts,
 and uninstall registration. The application identifier retains the same app data.
 Its SHA-256 is checked against the packaged manifest before execution. Both layers remain unsigned;
 this integrity check is not a substitute for code signing. The native host blocks closing while the
@@ -115,15 +124,14 @@ closing, preserving file replacement/uninstall registration and suppressing the 
 not claim to roll back completed writes or force-kill the engine. Preflight checks require the packaged
 payload and manifest before offering Install; an extracted host alone is not a distributable installer.
 
-First launch shows three steps using the shared Brand, Button, ThemeSelector and theme tokens:
-welcome, Pi runtime verification, and appearance with an optional handoff to Providers. The
+First launch shows four steps using shared controls and theme tokens. Welcome and Pi runtime
+verification lead to tool presets and appearance, with an optional handoff to Providers. The
 workspace does not start a bridge until setup finishes. No provider login, permission change or model
 request is performed automatically. Existing Pi configuration is reused. Setup can be reopened from
 Settings → Installation without unmounting the workspace or discarding editor drafts.
 
-Completion is versioned in the native app data directory, independently of browser storage. The
-bundled Pi SDK is always available in-process, so setup verifies it and probes the optional Pi CLI
-rather than downloading a runtime. On macOS and Linux, setup checks Homebrew, Linuxbrew, system and
+Completion is versioned in the native app data directory, independently of browser storage.
+On macOS and Linux, setup checks Homebrew, Linuxbrew, system and
 per-user paths for the optional CLI even when launched from Finder or the application menu, and uses
 the physical CPU architecture on Apple Silicon if the app is running under Rosetta. Setup keeps
 failures visible beside its navigation. The app leaves the system and shell configuration intact.
@@ -291,8 +299,7 @@ CI execution and a live signed N→N+1 upgrade are not established by local unit
 
 The custom Windows installer reports explicit progress through preflight, package checksum, Pi
 runtime verification, native dependency checks, app/runtime copy, installed-file verification and setup handoff.
-The Pi step verifies the bundled in-process SDK and probes the optional Pi CLI; it does not download
-or replace a runtime. An explicit `PI_BIN` override is kept for CLI discovery.
+The Pi step reuses or installs the pinned SDK and CLI. An explicit `PI_BIN` override is kept for CLI discovery.
 The NSIS pre/post
 install hooks append boundaries to a temporary stage log supplied only to the owned installation
 process. The GUI polls its local status; no clock-driven percentage is used. The overall bar measures

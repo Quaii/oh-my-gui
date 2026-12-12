@@ -43,7 +43,7 @@ export const SETTINGS_GROUPS = [
   { section: "Customize the agent", items: [
     { id: "skills", label: "Skills", icon: Library },
     { id: "context-files", label: "Prompts & rules", icon: FileText },
-    { id: "extensions", label: "Extensions", icon: Puzzle },
+    { id: "extensions", label: "Marketplace", icon: Puzzle },
     { id: "mcp", label: "MCP servers", icon: Network },
   ] },
   { section: "System", items: [

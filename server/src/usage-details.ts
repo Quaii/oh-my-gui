@@ -22,12 +22,12 @@ type Totals = {
 const emptyTotals = (): Totals => ({ totalRequests: 0, totalInputTokens: 0, totalOutputTokens: 0, totalCacheReadTokens: 0, totalCacheWriteTokens: 0, totalCost: 0, unpricedRequests: 0 });
 const num = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : 0;
 
-async function sessionFiles(dir: string): Promise<string[]> {
+async function sessionFiles(dir: string, recursive: boolean): Promise<string[]> {
   const out: string[] = [];
   const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...await sessionFiles(full));
+    if (recursive && entry.isDirectory()) out.push(...await sessionFiles(full, true));
     else if (entry.isFile() && entry.name.endsWith(".jsonl")) out.push(full);
   }
   return out;
@@ -35,10 +35,10 @@ async function sessionFiles(dir: string): Promise<string[]> {
 
 /**
  * Aggregate usage from Pi session transcripts (~/.pi/agent/sessions). Pi has no
- * stats database; assistant message usage entries are the authoritative record.
+ * stats database. Match the SDK's message, standalone and summary usage records.
  * Read-only: never writes, migrates or mutates session files.
  */
-export async function readUsageDetails(agentDir: string, timeZone = "UTC", now = Date.now(), sessionsDir = path.join(agentDir, "sessions")) {
+export async function readUsageDetails(agentDir: string, timeZone = "UTC", now = Date.now(), sessionsDir?: string) {
   try { new Intl.DateTimeFormat("en", { timeZone }); } catch { timeZone = "UTC"; }
   const overall = emptyTotals();
   const byModel = new Map<string, Totals & { provider: string; model: string }>();
@@ -48,7 +48,7 @@ export async function readUsageDetails(agentDir: string, timeZone = "UTC", now =
   const dayOf = (stamp: number) => { const p = format.formatToParts(stamp); return `${p.find(v => v.type === "year")!.value}-${p.find(v => v.type === "month")!.value}-${p.find(v => v.type === "day")!.value}`; };
   let longestSessionMs = 0;
 
-  for (const file of await sessionFiles(sessionsDir)) {
+  for (const file of await sessionFiles(sessionsDir ?? path.join(agentDir, "sessions"), !sessionsDir)) {
     let text: string;
     try { text = await fs.readFile(file, "utf8"); } catch { continue; }
     let sessionMs = 0;
@@ -56,8 +56,10 @@ export async function readUsageDetails(agentDir: string, timeZone = "UTC", now =
       if (!line.trim()) continue;
       let entry: any;
       try { entry = JSON.parse(line); } catch { continue; }
-      const message = entry?.message;
-      if (entry?.type !== "message" || message?.role !== "assistant" || !message.usage) continue;
+      const message = entry?.type === "message"
+        ? (["assistant", "toolResult"].includes(entry.message?.role) ? entry.message : null)
+        : (["usage", "compaction", "branch_summary"].includes(entry?.type) ? entry : null);
+      if (!message?.usage) continue;
       const usage = message.usage;
       const stamp = num(message.timestamp) || Date.parse(entry.timestamp) || 0;
       if (!stamp) continue;

@@ -1,4 +1,5 @@
 import { PermissionControl } from "./PermissionControl";
+import { SessionControls } from "./SessionControls";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@/components/ui/dropdown-menu";
 import { ContextUsage } from "./ContextUsage";
 import { Attachment, AttachmentContent, AttachmentTitle, AttachmentDescription, AttachmentMedia, AttachmentActions, AttachmentAction } from "@/components/ui/attachment";
@@ -13,9 +14,28 @@ import type { ComposerQueue } from "../lib/use-composer-queue";
 import { QueuedMessages } from "./QueuedMessages";
 import { ChatModelPicker, type ChatModelOption } from "./ChatModelPicker";
 
+type SessionTask = { id: number; subject: string; status: "pending" | "in_progress" | "completed" };
+
+function SessionTasks({ tasks }: { tasks: SessionTask[] }) {
+  const completed = tasks.filter(task => task.status === "completed").length;
+  const active = tasks.find(task => task.status === "in_progress");
+  return (
+    <details className="composer-queue px-3 py-1 text-xs text-muted-foreground">
+      <summary className="cursor-pointer truncate py-1 hover:text-foreground">
+        Tasks · {completed} of {tasks.length} complete{active && " · " + active.subject}
+      </summary>
+      <ul className="max-h-[min(20dvh,10rem)] space-y-1 overflow-y-auto py-1">
+        {tasks.map(task => <li key={task.id} className="flex items-start gap-2">
+          <span className="w-16 shrink-0">{task.status === "completed" ? "Done" : task.status === "in_progress" ? "Working" : "Pending"}</span>
+          <span className="min-w-0 text-foreground [overflow-wrap:anywhere]">{task.subject}</span>
+        </li>)}
+      </ul>
+    </details>
+  );
+}
+
 export interface ComposerProps {
   chat: ChatState;
-  launchFlags: string[];
   stats?: any;
   commands: any[];
   models: ChatModelOption[];
@@ -291,6 +311,8 @@ export function Composer(props: ComposerProps) {
 
       {images.length>0&&<div className="mb-3 flex flex-wrap gap-2">{images.map((img,i)=><Attachment key={i} size="sm"><AttachmentMedia variant="image"><img src={`data:${img.mimeType};base64,${img.data}`} alt={img.name || "Attachment"} className="size-full object-cover"/></AttachmentMedia><AttachmentContent><AttachmentTitle>{img.name || "Image"}</AttachmentTitle><AttachmentDescription>{Math.round((img.size || 0)/1024)} KB · ready</AttachmentDescription></AttachmentContent><AttachmentActions><AttachmentAction aria-label={`Remove ${img.name || "attachment"}`} onClick={()=>setImages(p=>p.filter((_,j)=>j!==i))}><X className="size-3"/></AttachmentAction></AttachmentActions></Attachment>)}</div>}
 
+      {st && st.tasks?.length > 0 && <SessionTasks key={st.sessionId} tasks={st.tasks} />}
+      {chat.statuses.plan && <div role="status" className="px-3 py-1 text-xs text-muted-foreground">{chat.statuses.plan} · Send /plan to exit</div>}
       <QueuedMessages queue={queue} running={running} />
       {editId && <div className="queued-edit-actions">
         <span>Editing queued message</span>
@@ -299,7 +321,7 @@ export function Composer(props: ComposerProps) {
       </div>}
       <PromptBox
           trailingActions={<>
-            <ContextUsage usage={st?.contextUsage} stats={props.stats}/>
+            <ContextUsage usage={props.stats?.contextUsage ?? st?.contextUsage} stats={props.stats}/>
             {running && !editId && (text.trim() || images.length > 0) && <Tooltip>
               <TooltipTrigger asChild>
                 <Button variant="ghost" size="icon-sm" aria-label="Queue message" disabled={permissionsPending || submitting} onClick={() => submit()}>
@@ -350,7 +372,10 @@ export function Composer(props: ComposerProps) {
               onVisibilityChange={props.onModelVisibilityChange} onSelect={props.onModelChange} />
             <DropdownMenu open={thinkOpen} onOpenChange={setThinkOpen}><DropdownMenuTrigger asChild><button className={chip} aria-label={`Thinking level: ${st?.thinkingLevel ?? "off"}`}><Brain className="size-3.5"/><span>{st?.thinkingLevel ?? "off"}</span><ChevronDown className="size-3"/></button></DropdownMenuTrigger><DropdownMenuContent side="top" align="start" className="w-52 rounded-2xl p-2"><DropdownMenuLabel className="px-3 pb-2 pt-1 text-xs font-medium text-muted-foreground">Thinking level</DropdownMenuLabel><DropdownMenuRadioGroup value={st?.thinkingLevel || "off"} onValueChange={props.onThinkingChange}>{thinkingLevels.map(level=><DropdownMenuRadioItem key={level} value={level} className="min-h-9 rounded-lg text-[13px] capitalize">{level}</DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu>
 
-            <PermissionControl launchFlags={props.launchFlags} chatKey={props.chat.key} onPendingChange={setPermissionsPending}/>
+            <PermissionControl key={chat.key} chatKey={chat.key} sessionId={st?.sessionId} policy={st?.toolPolicy}
+              running={running} projectTrusted={st?.projectTrusted} override={st?.trustOverride} onPendingChange={setPermissionsPending}/>
+            {chat.key && st?.sessionId && <SessionControls key={st.sessionId} chatKey={chat.key} sessionId={st.sessionId} features={st.sessionFeatures ?? []}
+              count={st.backgroundJobs ?? 0} locked={running || st.toolPolicy?.planning || st.toolPolicy?.mode === "readOnly"} />}
 
           </>
         }

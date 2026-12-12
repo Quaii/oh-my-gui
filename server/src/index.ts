@@ -5,7 +5,7 @@ import { projectFolders, pickDesktopFolder, receiveDesktopFolder, folderChooserO
 import {desktopAccess} from "./desktop.ts";
 import { AgentNotificationEvents, desktopNotificationStatus, receiveDesktopNotification, sendAgentNotification } from "./desktop-notifications.ts";
 import { desktopSetupStatus, completeDesktopSetup, desktopSetupInstallStatus, startDesktopSetupInstall } from './desktop-setup.ts';
-import { desktopInstallerStatus, installDesktopApplication, launchInstalledDesktop } from './desktop-installer.ts';
+import { json, readBody, serveStatic, desktopWindowRequest } from "./desktop-http.ts";
 import os from "node:os";
 import {listEditorFiles,readEditorFile,saveEditorFile,reportedFileRoots} from "./editor.ts";
 import {projectSuggestions}from"./suggestions.ts";
@@ -14,12 +14,11 @@ import http from "node:http";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
-import { fileURLToPath } from "node:url";
 import { PI_BINARY, piArgs, piDisplay } from "./pi.ts";
 import { SdkBridge } from "./sdk-bridge.ts";
 import { listProviders, setProviderKey, removeProviderKey, type ProviderStatus } from "./providers.ts";
 import { VERSION as PI_SDK_VERSION, ProjectTrustStore, hasTrustRequiringProjectResources } from "@earendil-works/pi-coding-agent";
-import { listSessions, deleteSession, AGENT_DIR, SESSIONS_DIR } from "./sessions.ts";
+import { listSessions, deleteSession, AGENT_DIR, SESSIONS_DIR, customSessionDir } from "./sessions.ts";
 import { readConfig, writeConfig } from "./config.ts";
 import { readSettings, setSetting, resetSetting } from "./settings.ts";
 import { readMcp, writeMcp, probeServer } from "./mcp.ts";
@@ -28,6 +27,7 @@ import { installSkill, listManageableSkills, openSkillFolder, removeSkill } from
 import { listBuiltinTools } from "./tools.ts";
 import { runSlash } from "./slash.ts";
 import { openSessionFile, readChatSnapshot } from "./snapshot.ts";
+import { marketplace } from "./marketplace.ts";
 import { readControl, writeControl, validateControl } from "./control.ts";
 import { readModelConfig, removeProvider, saveProvider } from "./model-config.ts";
 import { usagePricing } from "./usage-pricing.ts";
@@ -37,7 +37,7 @@ import { runtimeInfo, runtimeUsage, rpcCatalog } from "./runtime.ts";
 import { includeConnectedPlanAccounts, listConnectedPlanAccounts, planUsage } from "./plan-usage.ts";
 import { classifyRequest } from "./classifier.ts";
 import { contextFiles, contextFile, projectActivity } from "./workspace-features.ts";
-import { listPackages, packageAction, searchPackages, packageConfig } from "./packages.ts";
+import { canManageProjectPackages, listPackages, packageAction, searchPackages, packageConfig } from "./packages.ts";
 import { createProject } from "./projects.ts";
 import {overviewWork} from "./overview.ts";
 import {workspacePath} from "../../shared/workspace.ts";
@@ -47,8 +47,6 @@ import { nativeDescriptor, nativeJobs, nativeJobOutput, runNativeOperation, canc
 import { HostRpcAdapter, GUI_HOST_TOOLS, GUI_HOST_SCHEMES } from './host-adapters.ts';
 import { loopbackApiRequest } from './request-origin.ts';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const WEB_DIST = path.resolve(__dirname, "../../web/dist");
 const PORT = Number(process.env.PORT || 4317);
 const HOST = process.env.HOST || "127.0.0.1";
 if (!['localhost', '127.0.0.1', '::1'].includes(HOST)) throw Error('Pi API must bind to a loopback address.');
@@ -86,24 +84,6 @@ function log(...args: any[]) {
   console.log("[omp-fe]", ...args);
 }
 
-function json(res: http.ServerResponse, code: number, body: unknown) {
-  const buf = Buffer.from(JSON.stringify(body));
-  res.writeHead(code, { "content-type": "application/json; charset=utf-8", "content-length": buf.length, "cache-control": "no-store" });
-  res.end(buf);
-}
-
-async function readBody(req: http.IncomingMessage, limit = 64 * 1024 * 1024): Promise<any> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const c of req) {
-    size += (c as Buffer).length;
-    if (size > limit) throw new Error("body too large");
-    chunks.push(c as Buffer);
-  }
-  if (!chunks.length) return {};
-  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-}
-
 function broadcast(slot: Slot, rec: any) {
   const line = `data: ${JSON.stringify(rec)}\n\n`;
   for (const res of slot.subscribers) {
@@ -120,6 +100,32 @@ async function routeToTarget(slot: Slot, target: { provider: string; modelId: st
   slot.lastRouting = { name, condition, provider: target.provider, modelId: target.modelId, at: Date.now(), ...extra };
   broadcast(slot, { type: "routing_decision", ...slot.lastRouting });
   broadcast(slot, { type: "extension_ui_request", method: "setStatus", statusKey: "routing", statusText: `${condition} → ${target.modelId}` });
+}
+
+async function routePrompt(slot: Slot, message: string, signal: AbortSignal) {
+  const { routing } = await readControl();
+  if (!routing.enabled) return;
+  const state = await slot.bridge.send({ type: "get_state" });
+  signal.throwIfAborted();
+  if (state.isStreaming || (routing.classifyEachMessage === false && state.messageCount > 0)) {
+    broadcast(slot, { type: "extension_ui_request", method: "setStatus", statusKey: "routing", statusText: "Keeping the current model" });
+    return;
+  }
+  broadcast(slot, { type: "extension_ui_request", method: "setStatus", statusKey: "routing", statusText: "Classifying request…" });
+  try {
+    const decision = await classifyRequest(routing, message, slot.cwd, signal);
+    signal.throwIfAborted();
+    await routeToTarget(slot, decision.target, decision.branch.label, routing.name, {
+      classifier: routing.classifier, durationMs: decision.durationMs, usage: decision.usage,
+    });
+  } catch (error) {
+    // Stop cancels the entire prompt, including any fallback model request.
+    signal.throwIfAborted();
+    if (!routing.fallback?.provider || !routing.fallback.modelId) throw error;
+    await routeToTarget(slot, routing.fallback, "Fallback", routing.name, {
+      classifier: routing.classifier, classifierError: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 
 /** Event-driven routing switches (afterEdit/retryOn); best effort, never blocks the run. */
@@ -171,6 +177,7 @@ async function startBridge(key: string, cwd: string, sessionPath?: string, args?
   bridge.on("event", (rec: any) => {
     if (['host_tool_call', 'host_tool_cancel', 'host_uri_request', 'host_uri_cancel'].includes(rec.type)) { void slot.host!.accept(rec); return; }
     if(rec.type === "agent_start") slot.state={...slot.state,isStreaming:true};
+    if (rec.type === "background_jobs") slot.state = { ...slot.state, backgroundJobs: rec.count };
     if(["agent_end","agent_settled"].includes(rec.type)) slot.state={...slot.state,isStreaming:false};
     if (rec.type === "tool_execution_end" && !rec.isError && ["edit", "write"].includes(rec.toolName)) void maybeAutoRoute(slot, "afterEdit");
     if (rec.type === "auto_retry_start") void maybeAutoRoute(slot, "retryOn");
@@ -260,23 +267,6 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       } else json(res, 405, { error: 'Method not allowed' });
       return true;
     }
-    if (p === '/api/desktop/installer') {
-      if (!process.env.OMP_DESKTOP_TOKEN || !process.env.OMP_INSTALLER_PAYLOAD) {
-        json(res, 404, { error: 'Installer mode is unavailable.' }); return true;
-      }
-      if (req.method === 'GET') json(res, 200, await desktopInstallerStatus());
-      else if (req.method === 'POST') {
-        const body = await readBody(req, 1024);
-        if (body.action === 'install') {
-          const result = await installDesktopApplication(body.closeRunningApp === true);
-          json(res, 200, { ...await desktopInstallerStatus(), requiresAppClose: result === "app-close-required" });
-        } else if (body.action === 'launch') {
-          await launchInstalledDesktop();
-          json(res, 200, await desktopInstallerStatus());
-        } else { json(res, 400, { error: 'Invalid installer action.' }); }
-      } else json(res, 405, { error: 'Method not allowed' });
-      return true;
-    }
     if (p === '/api/desktop/setup' || p === '/api/desktop/setup/install') {
       if (!process.env.OMP_DESKTOP_TOKEN || !process.env.OMP_DESKTOP_DATA) {
         json(res, 404, { error: 'Desktop setup is unavailable.' }); return true;
@@ -298,7 +288,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       catch(error:any){json(res,400,{error:error.message});}return true;
     }
     if (p === "/api/health") {
-      json(res, 200, { ok: true, pi: `pi SDK ${PI_SDK_VERSION} (in-process)`, cli: piDisplay(), agentDir: AGENT_DIR, sessionsDir: SESSIONS_DIR, bridges: [...slots.keys()] });
+      json(res, 200, { ok: true, pi: `pi SDK ${PI_SDK_VERSION} (in-process)`, cli: piDisplay(), agentDir: AGENT_DIR, sessionsDir: customSessionDir() ?? SESSIONS_DIR, bridges: [...slots.keys()] });
       return true;
     }
 
@@ -341,6 +331,10 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       const project = body.scope === "project" ? projectForSession({ cwd }, (await readControl()).projects) : undefined;
       if (body.scope === "project" && !project) throw new Error("Open a registered project to manage project packages.");
       json(res, 200, await packageAction(body, project?.path || cwd || process.cwd()));
+      return true;
+    }
+    if (p === "/api/packages/marketplace" && req.method === "GET") {
+      json(res, 200, { listings: await marketplace(url.searchParams.get("refresh") === "1") });
       return true;
     }
     if (p === "/api/packages/search" && req.method === "GET") {
@@ -478,7 +472,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     if (p === "/api/sessions/running" && req.method === "GET") {
       const paths = new Set<string>();
       for (const slot of slots.values()) {
-        if (slot.bridge.alive && slot.state?.isStreaming && typeof slot.state.sessionFile === "string") {
+        if (slot.bridge.alive && (slot.state?.isStreaming || slot.state?.backgroundJobs > 0) && typeof slot.state.sessionFile === "string") {
           paths.add(slot.state.sessionFile);
         }
       }
@@ -495,7 +489,12 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     if (p === "/api/session" && req.method === "DELETE") {
       const file = url.searchParams.get("path");
       if (!file) return json(res, 400, { error: "path required" }), true;
+      const active = [...slots.values()].filter(slot => slot.bridge.session?.sessionFile === file);
+      if (active.some(slot => slot.routingAbort || slot.state?.backgroundJobs > 0 || !slot.bridge.session?.isIdle)) {
+        return json(res, 409, { error: "Finish the running work before deleting this chat." }), true;
+      }
       await deleteSession(file);
+      await Promise.all(active.map(slot => slot.bridge.stop()));
       json(res, 200, { ok: true });
       return true;
     }
@@ -586,31 +585,20 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
         if (body.cmd?.type === 'login') {
           throw Error('Provider sign-in with the Pi runtime uses API keys in Settings → Providers.');
         }
-        if (body.cmd?.type === "abort") slot.routingAbort?.abort();
+        if (body.cmd?.type === "abort") slot.routingAbort?.abort(new Error("Request cancelled"));
         if (body.cmd?.type === "prompt" && !String(body.cmd.message || "").startsWith("/")) {
-          const config = await readControl();
-          if (config.routing.enabled) {
-            if (slot.routingAbort) throw new Error("A routing decision is already in progress");
-            const state = await slot.bridge.send({ type: "get_state" });
-            const classifyEach = config.routing.classifyEachMessage !== false;
-            if (!state.isStreaming && (classifyEach || (state.messageCount ?? 0) === 0)) {
-              const controller = new AbortController(); slot.routingAbort = controller;
-              broadcast(slot, { type: "extension_ui_request", method: "setStatus", statusKey: "routing", statusText: "Classifying request…" });
-              try {
-                const decision = await classifyRequest(config.routing, String(body.cmd.message), slot.cwd, controller.signal);
-                await routeToTarget(slot, decision.target, decision.branch.label, config.routing.name, { classifier: config.routing.classifier, durationMs: decision.durationMs, usage: decision.usage });
-              } catch(error) {
-                const fallback = config.routing.fallback;
-                if (fallback?.provider && fallback?.modelId) {
-                  await routeToTarget(slot, fallback, "Fallback", config.routing.name, { classifier: config.routing.classifier, classifierError: String((error as any)?.message ?? error) });
-                } else {
-                  broadcast(slot, {type:"extension_ui_request",method:"setStatus",statusKey:"routing",statusText:""});
-                  throw error;
-                }
-              } finally { slot.routingAbort = undefined; }
-            } else {
-              broadcast(slot, { type: "extension_ui_request", method: "setStatus", statusKey: "routing", statusText: "Queued messages keep the current turn's model" });
-            }
+          if (slot.routingAbort) throw new Error("A routing decision is already in progress");
+          const controller = new AbortController();
+          slot.routingAbort = controller;
+          try {
+            await routePrompt(slot, String(body.cmd.message), controller.signal);
+            controller.signal.throwIfAborted();
+          } catch (error) {
+            broadcast(slot, { type: "extension_ui_request", method: "setStatus", statusKey: "routing", statusText: "" });
+            controller.signal.throwIfAborted();
+            throw error;
+          } finally {
+            slot.routingAbort = undefined;
           }
         }
         const data = await slot.bridge.send(body.cmd, body.timeoutMs ?? 120_000);
@@ -732,7 +720,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       }
       const body = await readBody(req, 16_384);
       if (p === "/api/skills/install") {
-        if (typeof body?.spec !== "string") return json(res, 400, { error: "Enter a Skillshare package." }), true;
+        if (typeof body?.spec !== "string") return json(res, 400, { error: "Choose a Pi package." }), true;
         await installSkill(body.spec.trim(), body.allowScripts === true, project);
         json(res, 200, { ok: true });
         return true;
@@ -778,6 +766,16 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     if (p === "/api/permissions") {
       const key = url.searchParams.get("key");
       const slot = key ? slots.get(key) : undefined;
+      if (req.method === "PUT") {
+        const body = await readBody(req, 1024);
+        if (!slot || slots.get(key!) !== slot) { json(res, 409, { error: "Session changed. Reopen permissions." }); return true; }
+        try {
+          const toolPolicy = slot.bridge.setToolMode(body.mode, body.sessionId);
+          broadcast(slot, { type: "tool_policy_changed", sessionId: body.sessionId, toolPolicy });
+          json(res, 200, { toolPolicy });
+        } catch (error) { json(res, 409, { error: (error as Error).message }); }
+        return true;
+      }
       const cwd = slot?.cwd || url.searchParams.get("cwd") || process.cwd();
       const settings = await readSettings();
       const byKey = new Map(settings.settings.map(s => [s.key, s.value]));
@@ -805,11 +803,13 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     }
 
     if (p === "/api/plugins") {
-      const cwd = projectForSession({ cwd: url.searchParams.get("cwd") || "" }, (await readControl()).projects)?.path || url.searchParams.get("cwd") || process.cwd();
+      const project = projectForSession({ cwd: url.searchParams.get("cwd") || "" }, (await readControl()).projects);
+      const cwd = project?.path || url.searchParams.get("cwd") || process.cwd();
       const packages = await listPackages(cwd);
       const settings = await readSettings();
       json(res, 200, {
         packages,
+        projectTrusted: !!project && canManageProjectPackages(cwd),
         extensions: settings.settings.find((s) => s.key === "extensions")?.value ?? [],
       });
       return true;
@@ -823,43 +823,9 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
   }
 }
 
-const MIME: Record<string, string> = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".woff2": "font/woff2",
-  ".json": "application/json",
-  ".map": "application/json",
-};
-
-async function serveStatic(res: http.ServerResponse, pathname: string) {
-  const rel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
-  let file = path.resolve(WEB_DIST, rel);
-  if (!file.startsWith(WEB_DIST)) return json(res, 403, { error: "forbidden" });
-  let data: Buffer;
-  try {
-    data = await fs.readFile(file);
-  } catch {
-    try {
-      file = path.join(WEB_DIST, "index.html");
-      data = await fs.readFile(file);
-    } catch {
-      res.writeHead(500, { "content-type": "text/plain" });
-      res.end("web/dist not built. Run: npm run build");
-      return;
-    }
-  }
-  res.writeHead(200, {
-    "content-type": MIME[path.extname(file)] || "application/octet-stream",
-    "cache-control": file.endsWith("index.html") ? "no-store" : "public, max-age=31536000, immutable",
-  });
-  res.end(data);
-}
-
 let activeMutations = 0;
-const server = http.createServer((req, res) => {
+let server: http.Server;
+const onRequest: http.RequestListener = (req, res) => {
   let url: URL;
   try {
     url = new URL(req.url || "/", process.env.OMP_DESKTOP_TOKEN ? `http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}` : `http://${req.headers.host || "localhost"}`);
@@ -907,7 +873,7 @@ const server = http.createServer((req, res) => {
       if (req.method !== 'POST') return json(res,405,{error:'Method not allowed.'});
       const body = await readBody(req,1024);
       const running = () => folderChooserOpen() || activeMutations > 0 || startingBridges.size > 0 ||
-        [...slots.values()].some(slot => slot.initializing || slot.routingAbort || slot.state?.isStreaming || slot.state?.isCompacting || slot.state?.queuedMessageCount > 0) ||
+        [...slots.values()].some(slot => slot.initializing || slot.routingAbort || slot.state?.isStreaming || slot.state?.backgroundJobs > 0 || slot.state?.isCompacting || slot.state?.queuedMessageCount > 0) ||
         nativeJobs().some(job => job.status === 'running');
       json(res,200,await desktopUpdates.action(String(body.action),running,body.automatic === true));
     })().catch(error => json(res,409,{error:error.message}));
@@ -919,29 +885,25 @@ const server = http.createServer((req, res) => {
     if(!trayTimer){trayTimer=setInterval(()=>{void refreshNativeTray().catch(()=>{});},5000);trayTimer.unref();}
     void refreshNativeTray().then(data=>json(res,200,data)).catch(()=>json(res,500,{error:'Could not refresh tray sessions'}));return;
   }
-  if(process.env.OMP_DESKTOP_TOKEN && url.pathname==="/api/desktop/appearance" && req.method==="POST"){
-    void readBody(req,1024).then(body=>{if(!/^#[0-9a-f]{6}$/i.test(body.accent||"")){json(res,400,{error:"Invalid accent"});return;}process.stdout.write("OMP_DESKTOP_APPEARANCE "+JSON.stringify({accent:body.accent})+"\n");res.writeHead(204);res.end();}).catch(()=>json(res,400,{error:"Invalid appearance request"}));return;
-  }
-  if(process.env.OMP_DESKTOP_TOKEN && url.pathname==="/api/desktop/window" && req.method==="POST"){
-    void readBody(req,1024).then(body=>{
-      if(!["hide","drag","minimize","toggle-maximize","close","close-confirmed","sync-state","ready"].includes(body.action) ||
-        (body.action === 'ready' && !['installer','setup','workspace'].includes(body.mode))) {
-        json(res,400,{error:"Invalid window action"});return;
-      }
-      process.stdout.write("OMP_DESKTOP_WINDOW "+JSON.stringify({action:body.action,...(body.action === 'ready' ? {mode:body.mode} : {})})+"\n");res.writeHead(204);res.end();
-    }).catch(()=>json(res,400,{error:"Invalid window request"}));return;
-  }
+  if (desktopWindowRequest(req, res, url)) return;
   handleApi(req, res, url).then((handled) => {
     if (!handled) serveStatic(res, url.pathname);
   }).catch((err) => json(res, 500, { error: String(err) })).finally(() => { if (mutation) activeMutations--; });
-});
+};
 
-server.listen(PORT, HOST, () => {
-  log(`listening http://${HOST}:${PORT}`);
-  if(process.env.OMP_DESKTOP_TOKEN)process.stdout.write("OMP_DESKTOP_READY "+JSON.stringify({port:(server.address() as import("node:net").AddressInfo).port})+"\n");
-  log(`pi runtime: SDK ${PI_SDK_VERSION} in-process; CLI ${piDisplay()}`);
-  log(`agent dir:  ${AGENT_DIR}`);
-});
+export function startServer(existing?: http.Server) {
+  server = existing ?? http.createServer();
+  server.on("request", onRequest);
+  if (existing) return;
+  server.listen(PORT, HOST, () => {
+    log(`listening http://${HOST}:${PORT}`);
+    if(process.env.OMP_DESKTOP_TOKEN)process.stdout.write("OMP_DESKTOP_READY "+JSON.stringify({port:(server.address() as import("node:net").AddressInfo).port})+"\n");
+    log(`pi runtime: SDK ${PI_SDK_VERSION} in-process; CLI ${piDisplay()}`);
+    log(`agent dir:  ${AGENT_DIR}`);
+  });
+}
+
+if (import.meta.main) startServer();
 
 let stopping=false;
 async function shutdown() {

@@ -24,8 +24,8 @@ catalog is regenerated from the installed SDK into [server/data/rpc-commands.jso
   read-only context catalog are app-built on top of real SDK state.
 - **Removed as OMP-only (no Pi equivalent):** personas, voice/dictation, word completion, fast mode,
   goals/task plans, native subagent orchestration, side questions, branch-label UI, subscription
-  quota windows. Missing capabilities (subagents, permission rules) come from user-installed Pi
-  packages surfaced through the marketplace and extension settings, not invented native controls.
+  quota windows. Optional [Pi presets](PACKAGES.md) add planning, approvals, run checkpoints, clarifying questions, saved tasks and bounded delegation. [Session controls](PACKAGES.md#session-controls) cover guarded per-file restore, compiler checks, live jobs and context reduction.
+  Full subagents are a separate Marketplace install.
 - **Still unverified:** a full live model turn inside the native desktop WebView, native
   installer/upgrade acceptance, and rendered dark/light/narrow-pane visual acceptance (Phase 6).
 

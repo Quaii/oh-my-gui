@@ -2,7 +2,7 @@
 
 <h1 align="center">Oh My GUI</h1>
 
-<p align="center"><strong>The AI harness you know. Reimagined for desktop.</strong></p>
+<p align="center"><strong>Pi, in one workspace. From chat to code.</strong></p>
 
 <p align="center"><a href="https://quaii.github.io/oh-my-gui/">Website</a> · <a href="https://github.com/Quaii/oh-my-gui/releases">Releases</a> · <a href="#showcase">Showcase</a> · <a href="#get-started">Get started</a></p>
 
@@ -18,8 +18,8 @@ Start from a project folder.
 
 | Resume your work | Follow the agent | Review the project |
 | --- | --- | --- |
-| [![Home overview with unfinished tasks and recent chats](site/assets/workspace-overview.webp)](site/assets/workspace-overview.webp) | [![Expanded agent activity showing files read in an Atlas chat](site/assets/project-activity.webp)](site/assets/project-activity.webp) | [![Atlas file editor open beside a conversation](site/assets/project-files.webp)](site/assets/project-files.webp) |
-| Find running chats and unfinished tasks on Home. | Open activity, see what ran, and steer the conversation. | Open source files beside the conversation. |
+| [![Home overview with projects and recent chats](site/assets/workspace-overview.webp)](site/assets/workspace-overview.webp) | [![Expanded agent activity showing files read in an Atlas chat](site/assets/project-activity.webp)](site/assets/project-activity.webp) | [![Atlas file editor open beside a conversation](site/assets/project-files.webp)](site/assets/project-files.webp) |
+| Find running chats and recent conversations on Home. | Open activity, see what ran, and steer the conversation. | Open source files beside the conversation. |
 
 ### A theme for your work
 
@@ -39,24 +39,40 @@ Make a theme your own with a custom background, accent colors, fonts, icons, sca
 
 ## What you can do
 
-- **Organize ongoing work.** Group chats by project, pin the ones you revisit, and pick up unfinished tasks from Home.
+- **Organize ongoing work.** Group chats by project, pin the ones you revisit, and resume conversations from Home.
 - **Stay in the conversation.** Inspect tool activity, queue follow-ups, steer a running turn, and revisit earlier messages.
 - **Work beside your files.** Inspect changes and edit files next to the chat. The editor checks for external changes before saving.
 - **Configure Pi.** Manage providers and models, assign models to roles, and work with skills, MCP servers, prompts, and extensions.
 - **Track usage.** Review token counts and estimated API costs aggregated from your Pi session history.
 
+## Pi presets and packages
+
+Choose a preset in desktop setup or **Settings → Marketplace** in either host. Customize the switches and save, then restart existing sessions. Presets are app preferences in `web-control.json`. They preserve existing Pi packages, launch flags, routing and project trust.
+
+| Preset | Included |
+| --- | --- |
+| Essential (default) | Pi SDK, native MCP and tool search, session usage and cost estimates |
+| Recommended | Essential plus `/plan`, tool approvals, run checkpoints, file rollback, diagnostics, background jobs, questions, tasks, web access and one approved delegation per run |
+| Power User | Recommended plus context reduction, local Modern Web Guidance and up to two delegated tasks or reviews per run |
+
+Use the shield in the composer to change model tool permissions for an idle session. Choose Read only, Ask first or Pi defaults. Project trust and tool selection stay separate. Send `/plan` alone to toggle read-only planning. Recommended also asks every 12 tool rounds before continuing. These checks do not isolate extension code. Bundled web tools ask before use. Searches can reach external services and use separately billed providers. The bundled delegate sends only the displayed task to the current model, with no tools or recursion and up to 1,024 output tokens. Pi records returned usage. Estimates can omit external costs or models with missing prices.
+
+Open **Session controls** beside the shield to restore Pi edits, inspect diagnostics, manage jobs or check context reduction. Available sections depend on the enabled tools. [See how these tools work](PACKAGES.md#session-controls).
+
+Marketplace lists exact package versions, their repositories and possible side effects. Installation requires npm and a successful release and adoption check. Choose user scope or a registered, trusted project. These packages also affect the Pi CLI. Community search is for discovery. See [package selection and testing](PACKAGES.md).
+
 ## Get started
 
 ### Desktop
 
-Check [GitHub Releases](https://github.com/Quaii/oh-my-gui/releases) for packaged builds or build your own from the [desktop guide](DESKTOP.md). The Pi SDK is bundled in-process; no separate runtime install is needed.
+Check [GitHub Releases](https://github.com/Quaii/oh-my-gui/releases) for packaged builds or build your own from the [desktop guide](DESKTOP.md). Windows setup needs an internet connection to install Pi and its tools on first use or when the pinned dependencies change. It reuses that installation between launches.
 
 ### Browser or source development
 
 Install Node.js 24 or newer, then run:
 
 ```sh
-git clone https://github.com/Quaii/oh-my-gui.git
+git clone -b tauri-pi https://github.com/Quaii/oh-my-gui.git
 cd oh-my-gui
 npm ci
 npm run dev

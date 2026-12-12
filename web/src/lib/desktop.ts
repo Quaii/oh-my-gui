@@ -24,8 +24,15 @@ export function syncDesktopAccent(color:string){
   if(!isDesktopHost()||!/^#[0-9a-f]{6}$/i.test(color))return;
   if(pending)clearTimeout(pending);
   pending=setTimeout(()=>{
-    if(applied===color)return;
-    void fetch('/api/desktop/appearance',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({accent:color})})
-      .then(response=>{if(response.ok)applied=color;}).catch(()=>{});
+    const style = document.documentElement.style;
+    const tone = (name:string) => style.getPropertyValue("--custom-"+name) || style.getPropertyValue("--theme-"+name);
+    const body = JSON.stringify({
+      accent: color,
+      palette: window.__OMP_INSTALLER__ || window.__OMP_TRAY__ ? undefined :
+        [tone("background"), tone("foreground"), tone("sidebar"), tone("muted"), color],
+    });
+    if(applied===body)return;
+    void fetch('/api/desktop/appearance',{method:'POST',headers:{'Content-Type':'application/json'},body})
+      .then(response=>{if(response.ok)applied=body;}).catch(()=>{});
   },100);
 }

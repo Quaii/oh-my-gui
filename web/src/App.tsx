@@ -336,6 +336,15 @@ export default function App() {
   }, []);
 
   /* ---------- settle → resync ---------- */
+  const lastJobs = useRef(0);
+  useEffect(() => {
+    const count = chat.state?.backgroundJobs ?? 0;
+    if (chat.loaded && count < lastJobs.current) {
+      void refreshState();
+      void refreshSessions();
+    }
+    lastJobs.current = count;
+  }, [chat.loaded, chat.state?.backgroundJobs, refreshState, refreshSessions]);
   const wasRunning = useRef(false);
   useEffect(() => {
     if (chat.running) {
@@ -467,7 +476,11 @@ export default function App() {
     return () => window.removeEventListener('omp:tray-action', handle);
   }, [attach]);
   const deleteSession = async (s: any) => {
-    await del(`/api/session?path=${encodeURIComponent(s.path)}`).catch(() => {});
+    try { await del(`/api/session?path=${encodeURIComponent(s.path)}`); }
+    catch (error) {
+      setChat({ type: "bridge_error", message: (error as Error).message });
+      return;
+    }
     clearSessionMeta(s.path);
     if (activePath === s.path) newSession();
     refreshSessions();
@@ -779,7 +792,6 @@ export default function App() {
             <ExtensionWidgets widgets={chat.widgets} placement="aboveEditor" />
             {projectForSession({cwd},boot?.control?.projects||[])&&chat.loaded&&<ProjectSuggestions chatKey={chat.key} projectPath={cwd} revision={chat.messages.length} running={running} empty={empty} onSelect={text=>void onSend(text,[])}/>}
             <Composer
-              launchFlags={flags}
               chat={chat}
               stats={stats}
               commands={paletteCommands}

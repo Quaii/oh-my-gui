@@ -18,6 +18,8 @@ live backdrop blur. Navigation labels adjust for the light hero and darker conte
 levels on scroll, and the workspace carousel fades at the viewport edges while keeping the inner
 part of each neighboring preview solid. Frosted arrows overlay the active screenshot on hover and
 keyboard focus and stay visible on touch devices. Dots below the carousel mark the current preview.
+Between Overview and Workspace, Tools compares the three Pi presets in equal columns that stack
+on phones. Keep package costs visible and direct installation to the in-app Marketplace.
 The theme slices form a display-only gallery. The app’s actual Settings page is visible below, locked
 to Appearance, where only the settings content scrolls. Motion respects reduced motion.
 The page scrollbar is a thin, trackless thumb that appears when the pointer nears the right edge.
@@ -89,7 +91,7 @@ Measure inner controls from their own panel edge. Screen insets belong to the ap
 
 | Spacing role | Default |
 | --- | --- |
-| Outer app frame and split panes | 8px, with edge-to-edge panes below 768px |
+| Outer app frame and split panes | 8px |
 | Toolbar inset and button gap | 12px inset and 8px between buttons |
 | Page gutters | 20–36px, based on available viewport width |
 | Related controls and cards | 12px |
@@ -161,8 +163,10 @@ Settings uses the same sidebar and floating-panel language as chat. Back sits di
 sidebar brand, search sits on the left of the floating toolbar, and restart stays on the right.
 Restart is a 36px icon control that expands its label on hover/focus. Reset
 actions sit immediately **before** the right-aligned control and reveal on row hover/focus. Preserve
-discoverable keyboard and touch alternatives. Existing mobile navigation switches to a sheet/compact
-section picker; do not force desktop widths into narrow windows. Settings groups are Application,
+discoverable keyboard and touch alternatives. Design the workspace for tablets and desktops, starting at
+768 CSS pixels wide. Keep split panes usable at narrower panel widths. The public website and its
+embedded demo also support phones. The fixed desktop setup and installer keep their own dimensions.
+Settings groups are Application,
 Models & providers, Agent, Customize the agent, System, and Advanced. System includes installation,
 updates, and credits. Advanced opens on demand and contains runtime maintenance, all settings, raw
 config and capabilities. It collapses when moving to another Settings page. Advanced groups within
@@ -178,8 +182,13 @@ Home uses its own navigation selection and toolbar without the active chat's pro
 Continue work surfaces running chats first, then recent conversations with previews. The secondary
 column offers project chat shortcuts and recent conversations. Narrow layouts stack
 these sections and keep the page scrollable.
-Skills installs user-wide Pi packages. Remove offers a confirmation for
-registry packages and standalone local skills. Local skill folders move out of discovery intact.
+Skills links to Marketplace for installation. Removal confirms before moving standalone skill folders
+out of discovery. Marketplace separates bundled Pi presets, selected releases, community search and
+installed packages. Keep costs and external services visible before the scope confirmation. Setup
+uses the same preset buttons and per-tool switches. The composer shows Pi’s positive estimated cost
+beside context usage, with token counts and pricing limitations in its popover. The shield shows the current tool mode. Its popover separates model tool controls from project trust and disables changes during work or planning. Saved tasks appear in a collapsed, scrollable list above the composer. Hide it when the active branch has no tasks.
+
+The sliders button beside the shield opens Session controls. Show running job counts on the button. Use the shared project dialog tabs for Files, Jobs and Context. Show only sections enabled for the session. Use one compact composer for background commands and model tasks. Keep output and diagnostics collapsed until requested. Prefer a short label or status over explanatory paragraphs. File restores require a second, explicit confirmation identifying the effect on disk. Keep editor drafts mounted and separate from restored files.
 
 Settings section headers show their names without numeric item-count labels. Space adjacent
 sidebar rows with the 4px token and separate groups with the 12px content gap.
@@ -386,6 +395,9 @@ left rail, the active step uses the sidebar selection surface, and future steps 
 Runtime checks, installation errors and retry controls remain visible; no download percentages are fabricated.
 The Windows installer fits its fixed window without scrolling. Progress, errors and footer actions
 stay visible together, and the error row can copy the full message.
+Show the actual installation folder and the version change before updating. Distinguish the
+separate Pi installation from any previous Oh My Pi data. When startup fails before the interface loads,
+use a compact recovery window with one next step, expandable technical details and a Close button.
 Theme previews use a three-column grid inside a bounded scroll area; the page must never grow wider
 than its window. Appearance choices update immediately. Provider connection remains an explicit action
 in the existing Settings screen.
