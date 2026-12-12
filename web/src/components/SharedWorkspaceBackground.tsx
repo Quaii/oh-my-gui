@@ -24,15 +24,20 @@ export function SharedWorkspaceBackground() {
         const visible=slot?.getBoundingClientRect()||rect;
         const left=Math.max(rect.left,visible.left),right=Math.min(rect.right,visible.right);
         if(right<=left)return [];
-        return [{x:(left-bounds.left)/scale,y:(rect.top-bounds.top)/scale,width:(right-left)/scale,height:rect.height/scale,radius:parseFloat(style.borderTopLeftRadius)||0}];
+        return [{x:(left-bounds.left)/scale,y:(rect.top-bounds.top)/scale,width:(right-left)/scale,height:rect.height/scale,leftRadius:parseFloat(style.borderTopLeftRadius)||0,rightRadius:parseFloat(style.borderTopRightRadius)||0}];
       });
       const signature=JSON.stringify(regions);
       if(signature===previous)return;
       previous=signature;
       clip.current?.replaceChildren(...regions.map(region=>{
-        const rect=document.createElementNS('http://www.w3.org/2000/svg','rect');
-        for(const [key,value]of Object.entries(region))rect.setAttribute(key==='radius'?'rx':key,String(value));
-        return rect;
+        const {x,y,width,height,leftRadius,rightRadius}=region;
+        const limit=Math.min(width,height)/2,l=Math.min(limit,leftRadius),r=Math.min(limit,rightRadius);
+        const right=x+width,bottom=y+height;
+        const path=document.createElementNS('http://www.w3.org/2000/svg','path');
+        path.setAttribute('d',`M${x+l} ${y} H${right-r} A${r} ${r} 0 0 1 ${right} ${y+r}
+          V${bottom-r} A${r} ${r} 0 0 1 ${right-r} ${bottom} H${x+l}
+          A${l} ${l} 0 0 1 ${x} ${bottom-l} V${y+l} A${l} ${l} 0 0 1 ${x+l} ${y} Z`);
+        return path;
       }));
     };
     const schedule=()=>{if(!frame)frame=requestAnimationFrame(measure);};

@@ -46,7 +46,7 @@
   --space-8: calc(8 * var(--space-unit));
   --space-9: calc(9 * var(--space-unit));
 
-  --space-frame: var(--space-2);
+  --space-frame: 0px;
   --space-toolbar: var(--space-3);
   --space-toolbar-actions: var(--space-2);
   --space-content: var(--space-3);
@@ -770,7 +770,7 @@
 @keyframes trace-pulse{50%{opacity:.45}}
 @media(prefers-reduced-motion:reduce){.trace-running{animation:none}}
 
-.settings-main { height:calc(100% - 16px); }
+.settings-main { height:100%; }
 .settings-main>header { border:0; }
 .settings-main .settings-content { margin:0; border-radius:0; background:transparent; }
 .settings-sidebar .settings-nav { border:0; background:transparent; }
@@ -1844,3 +1844,14 @@ html[data-tray=true] body,html[data-tray=true] #root{height:100%;background:var(
 }
 @keyframes nav-expand {from{height:0;opacity:0}to{height:var(--radix-collapsible-content-height);opacity:1}}
 @keyframes nav-collapse {from{height:var(--radix-collapsible-content-height);opacity:1}to{height:0;opacity:0}}
+
+@media (min-width:768px) {
+  /* The native window clips the exterior edge. */
+  .app-shell :is(.workspace-main,.file-workspace) {
+    border-radius: var(--radius-panel) 0 0 var(--radius-panel);
+  }
+  .app-shell:has(.file-panel-motion:not([hidden])[data-overlay=false]) .workspace-main {
+    border-radius: var(--radius-panel);
+    margin-right:var(--space-2);
+  }
+}

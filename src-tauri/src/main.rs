@@ -266,6 +266,9 @@ fn start_backend(
                                     let effect = if mode == "backdrop-blur" { Effect::Blur } else { Effect::Acrylic };
                                     let _ = window.set_effects(EffectsBuilder::new().effect(effect).build());
                                 }
+                                // Switching the compositor material can restore the accent border.
+                                let frame_window = window.clone();
+                                let _ = window.run_on_main_thread(move || window_frame::apply(&frame_window));
                             }
                             Some("sync-state") => sync_window_state(&window),
                             _ => {}
@@ -472,7 +475,7 @@ fn setup_window(app: &mut tauri::App, installer: bool) -> Result<(), Box<dyn std
     let window = builder
         .title(if installer { "Oh My GUI Setup" } else { "Oh My GUI" })
         .decorations(!custom_chrome)
-        .shadow(true)
+        .shadow(installer || !cfg!(windows))
         .visible(false)
         .inner_size(680.0, 460.0)
         .min_inner_size(640.0, 440.0)
