@@ -30,40 +30,24 @@ function DonutTooltip({active,payload,metric}:{active?:boolean;payload?:readonly
  return <div className="chart-tooltip rounded-xl border border-border px-4 py-3 text-[13px] text-foreground shadow-lg"><p className="font-medium">{point.model}</p><p className="mt-1 text-xs text-muted-foreground">{point.provider}</p><p className="mt-2 tabular-nums">{number(point.value)} {metric}</p></div>;
 }
 
-const TREND_FADE_STEPS = 64;
-const trendFade = Array.from({ length: TREND_FADE_STEPS }, (_, index) => {
-  const opacity = (step: number) => 0.96 * (step / TREND_FADE_STEPS) ** 1.6;
-  const previous = opacity(index);
-  return {
-    depth: 1 - (index + 0.5) / TREND_FADE_STEPS,
-    opacity: (opacity(index + 1) - previous) / (1 - previous),
-  };
-});
-
+const shortValue=new Intl.NumberFormat("en",{notation:"compact",maximumSignificantDigits:4});
 function UsageTrendArea({ points, baseLine, stroke }: AreaRevealShapeProps) {
-  const clipId = useId();
+  const gradient = useId();
   if (!points?.length || baseLine === undefined) return null;
-  const baselineY = (index: number) => typeof baseLine === "number" ? baseLine : baseLine[index]?.y;
-  if (!points.some(({ y }, index) => y != null && y !== baselineY(index))) return null;
-
-  // Interpolate from the line to its stacked baseline at each point. A short
-  // band gets the full fade just like a tall band in the same series.
+  const visible = points.filter(({y},i)=>y!=null && y!==(typeof baseLine==="number"?baseLine:baseLine[i]?.y));
+  if(!visible.length)return null;
+  const type=points.length<4?"linear":"monotoneX";
   return <g>
     <defs>
-      <clipPath id={clipId}>
-        <Curve type="monotoneX" points={points} baseLine={baseLine} />
-      </clipPath>
+      <linearGradient id={gradient} x1="0" x2="0" y1="0" y2="1">
+        <stop offset="0%" stopColor={stroke} stopOpacity={0.58}/>
+        <stop offset="55%" stopColor={stroke} stopOpacity={0.19}/>
+        <stop offset="100%" stopColor={stroke} stopOpacity={0.015}/>
+      </linearGradient>
     </defs>
-    <g clipPath={`url(#${clipId})`}>
-      {trendFade.map(({ depth, opacity }) => {
-        const fadeBase = points.map(({ x, y }, index) => {
-          const bottom = baselineY(index);
-          return { x, y: y == null || bottom == null ? null : y + (bottom - y) * depth };
-        });
-        return <Curve key={depth} type="monotoneX" points={points} baseLine={fadeBase} fill={stroke} fillOpacity={opacity} stroke="none" />;
-      })}
-      <Curve type="monotoneX" points={points} fill="none" stroke={stroke} strokeWidth={3} />
-    </g>
+    <Curve type={type} points={points} baseLine={baseLine} fill={`url(#${gradient})`} stroke="none"/>
+    <Curve type={type} points={points} fill="none" stroke={stroke} strokeWidth={2} strokeLinejoin="round"/>
+    {points.length<=8 && visible.map(({x,y},i)=><circle key={i} cx={x!} cy={y!} r={3} fill={stroke}/>)}
   </g>;
 }
 
@@ -147,11 +131,11 @@ export default function UsagePanel({ title, description }: { title: string; desc
     <div className="usage-summary settings-card settings-card-flush">{stats.map(s=><div className="usage-summary-cell" key={s.label}><p className="text-xs text-muted-foreground">{s.label}</p><div className="my-3 text-[26px] font-semibold tracking-tight tabular-nums">{s.value}</div><p className="text-[11px] text-muted-foreground">{s.hint}</p></div>)}</div>
     <div className="usage-chart-grid">
      <section className="settings-card"><SettingsHeading title="Usage over time" description={<> {metric==="tokens"?"Tokens by model":metric==="requests"?"Requests by model":"API-equivalent cost by model"} · {trend.daily?"Daily":"Hourly"}</>} action={<SlidingTabs tabs={[{id:"tokens",label:"Tokens"},{id:"requests",label:"Requests"},{id:"cost",label:"Cost"}]} value={metric} onChange={v=>setMetric(v as Metric)} label="Usage metric" controls="usage-chart"/>} />
-      <div id="usage-chart" role="tabpanel" aria-label={`${metric} by model over time`} className="h-[260px] w-full">{trend.points.length?<ResponsiveContainer width="100%" height="100%"><AreaChart data={trend.points} margin={{left:0,right:8,top:8,bottom:0}}>
-      <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 5"/><XAxis dataKey="timestamp" tickFormatter={v=>chartDate(v,trend.daily)} tick={{fontSize:10,fill:"var(--muted-foreground)"}} axisLine={false} tickLine={false} minTickGap={42}/><YAxis tick={{fontSize:10,fill:"var(--muted-foreground)"}} axisLine={false} tickLine={false} tickFormatter={v=>metric==="cost"?`$${compact(v)}`:compact(v)} width={48}/><Tooltip cursor={{stroke:"var(--muted-foreground)",strokeOpacity:.25}} content={props=><TrendTooltip {...props} metric={metric} daily={trend.daily}/>}/>{trend.models.map(m=><Area key={m.id} name={m.provider?`${m.model} · ${m.provider}`:m.model} type="monotone" dataKey={m.key} stackId="models" stroke={m.color} fill={m.color} shape={UsageTrendArea} isAnimationActive={false}/>)}</AreaChart></ResponsiveContainer>:<div className="grid h-full place-items-center text-sm text-muted-foreground">{data.detailStatus==="unavailable"?"Detailed history is unavailable for this runtime.":"No recorded usage yet."}</div>}</div>
-      <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2">{trend.models.map(m=><span className="inline-flex items-center gap-2 text-xs text-muted-foreground" key={m.id} title={m.provider}><span className="size-2 rounded-full" style={{background:m.color}}/>{m.model}</span>)}</div>
+      <div id="usage-chart" role="tabpanel" aria-label={`${metric} by model over time`} className="h-[260px] w-full">{trend.points.length?<ResponsiveContainer width="100%" height="100%"><AreaChart data={trend.points} margin={{left:0,right:16,top:12,bottom:4}}>
+      <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 5"/><XAxis dataKey="timestamp" padding={{left:6,right:6}} tickMargin={8} tickFormatter={v=>chartDate(v,trend.daily)} tick={{fontSize:10,fill:"var(--muted-foreground)"}} axisLine={false} tickLine={false} minTickGap={42}/><YAxis tick={{fontSize:10,fill:"var(--muted-foreground)"}} axisLine={false} tickLine={false} tickFormatter={v=>metric==="cost"?`${shortValue.format(v)}`:shortValue.format(v)} width={58}/><Tooltip cursor={{stroke:"var(--muted-foreground)",strokeOpacity:.25}} content={props=><TrendTooltip {...props} metric={metric} daily={trend.daily}/>}/>{trend.models.map(m=><Area key={m.id} name={m.provider?`${m.model} · ${m.provider}`:m.model} type="monotone" dataKey={m.key} stackId="models" stroke={m.color} fill={m.color} shape={UsageTrendArea} isAnimationActive={false}/>)}</AreaChart></ResponsiveContainer>:<div className="grid h-full place-items-center text-sm text-muted-foreground">{data.detailStatus==="unavailable"?"Detailed history is unavailable for this runtime.":"No recorded usage yet."}</div>}</div>
+      <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2">{trend.models.map(m=><span className="inline-flex min-w-0 max-w-full items-center gap-2 text-xs text-muted-foreground" key={m.id} title={m.provider+" "+m.model}><span className="size-2 rounded-full" style={{background:m.color}}/><span className="truncate">{m.model}</span></span>)}</div>
      </section>
-     <section className="settings-card"><SettingsHeading title="Model usage" action={<SlidingTabs tabs={[{id:"tokens",label:"Tokens"},{id:"requests",label:"Requests"}]} value={shareMetric} onChange={setShareMetric} label="Model usage metric" controls="model-usage-chart"/>} /><div id="model-usage-chart" role="tabpanel" aria-label={`Model share by ${shareMetric}`} className="relative isolate mb-3 h-[210px]">{shareTotal>0?<><ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={shares} dataKey="value" nameKey="model" cx="50%" cy="50%" innerRadius={65} outerRadius={88} stroke="none" isAnimationActive={false} shape={sector => renderModelShareSector(sector, shares.length)}>{shares.map(m => <Cell key={modelKey(m)} fill={m.color}/>)}</Pie><Tooltip wrapperStyle={{zIndex:1}} content={props=><DonutTooltip {...props} metric={shareMetric}/>}/></PieChart></ResponsiveContainer><div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center"><span className="text-2xl font-semibold tracking-tight tabular-nums">{compact(shareTotal)}</span><span className="mt-1 text-xs text-muted-foreground">{shareMetric}</span></div></>:<div className="grid h-full place-items-center text-sm text-muted-foreground">No recorded usage yet.</div>}</div>
+     <section className="settings-card"><SettingsHeading title="Model usage" action={<SlidingTabs tabs={[{id:"tokens",label:"Tokens"},{id:"requests",label:"Requests"}]} value={shareMetric} onChange={setShareMetric} label="Model usage metric" controls="model-usage-chart"/>} /><div id="model-usage-chart" role="tabpanel" aria-label={`Model share by ${shareMetric}`} className="relative isolate mb-3 h-[210px]">{shareTotal>0?<><ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={shares} dataKey="value" nameKey="model" cx="50%" cy="50%" innerRadius={69} outerRadius={90} startAngle={90} endAngle={-270} stroke="none" isAnimationActive={false} shape={sector => renderModelShareSector(sector, shares.length)}>{shares.map(m => <Cell key={modelKey(m)} fill={m.color}/>)}</Pie><Tooltip wrapperStyle={{zIndex:1}} content={props=><DonutTooltip {...props} metric={shareMetric}/>}/></PieChart></ResponsiveContainer><div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center"><span aria-label={number(shareTotal)} className="text-xl font-semibold tracking-tight tabular-nums">{shortValue.format(shareTotal)}</span><span className="mt-1 text-xs text-muted-foreground">{shareMetric}</span></div></>:<div className="grid h-full place-items-center text-sm text-muted-foreground">No recorded usage yet.</div>}</div>
       <ScrollArea className="usage-model-list--share" viewportClassName="usage-model-list-viewport" role="region" aria-label="Model usage breakdown" viewportTabIndex={shares.length > 4 ? 0 : undefined}>
         {shares.map(m=>{
           const share = m.value/shareTotal*100;
