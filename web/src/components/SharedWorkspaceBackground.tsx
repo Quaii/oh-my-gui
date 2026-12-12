@@ -11,7 +11,8 @@ export function SharedWorkspaceBackground() {
     const measure=()=>{
       frame=0;
       const bounds=shell.getBoundingClientRect(),scale=bounds.width/shell.clientWidth||1;
-      const frosted=document.documentElement.dataset.sidebarGlass==="true";
+      const {sidebarGlass,acrylic}=document.documentElement.dataset;
+      const frosted=sidebarGlass==="true" && acrylic!=="true";
       const panes=Array.from(shell.querySelectorAll<HTMLElement>(frosted
         ? '.workspace-main,.file-workspace,.sidebar-container,.settings-sidebar'
         : '.workspace-main,.file-workspace'));

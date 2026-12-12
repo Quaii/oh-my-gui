@@ -448,7 +448,18 @@ fn setup_window(app: &mut tauri::App, installer: bool) -> Result<(), Box<dyn std
         gtk::gdk::Display::default()
             .is_some_and(|display| display.type_().name() == "GdkX11Display")
     };
-    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse()?))
+    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse()?));
+    #[cfg(windows)]
+    let builder = if installer {
+        builder
+    } else {
+        use tauri::window::{Effect, EffectsBuilder};
+        builder
+            .transparent(true)
+            .effects(EffectsBuilder::new().effect(Effect::Acrylic).build())
+            .initialization_script("window.__OMG_ACRYLIC__=true;")
+    };
+    let window = builder
         .title(if installer { "Oh My GUI Setup" } else { "Oh My GUI" })
         .decorations(!custom_chrome)
         .shadow(true)

@@ -731,7 +731,7 @@
 @container (min-width: 580px) { .setting-row { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-7); } .setting-control { justify-content: flex-end; } }
 @media (min-width: 768px) {
   .workspace-main { margin: var(--space-frame) var(--space-frame) var(--space-frame) 0;  overflow: hidden; }
-  .app-shell { background: var(--sidebar); }
+  .app-shell { background: var(--nav-surface,var(--sidebar)); }
 }
 @media (max-height: 760px) {
   .workspace-main.is-empty .composer-region { padding-bottom: var(--space-7); }
@@ -746,7 +746,7 @@
   .idea-row { padding-left: 0; font-size: 12px; }
 }
 /* Shared panel geometry and user-supplied Canvas styles. */
-.app-shell { background: var(--sidebar); }
+.app-shell { background: var(--nav-surface,var(--sidebar)); }
 [data-slot=canvas] { --canvas-dot-color: var(--border); --canvas-dot-size: 1px; --canvas-dot-spacing: 20px; background-image: radial-gradient(circle,var(--canvas-dot-color) var(--canvas-dot-size),transparent var(--canvas-dot-size)); background-size: var(--canvas-dot-spacing) var(--canvas-dot-spacing); }
 [data-slot=canvas-node] { --card-spacing: 16px; }
 @keyframes canvas-edge-dot { to { stroke-dashoffset: -2; } }
@@ -888,7 +888,23 @@ code,pre,.font-mono {font-family:var(--workspace-code-font,var(--font-mono));}
   color:var(--foreground);
   background:var(--sidebar);
 }
-[data-sidebar-glass=true] :is(.session-sidebar,.settings-sidebar,.collapsed-sidebar) {
+/* One surface runs underneath the navigation and around the inset panes. */
+.app-shell :is(.sidebar-container,.settings-layout) :is(.session-sidebar,.settings-sidebar,.collapsed-sidebar) {
+  background:transparent;
+}
+[data-sidebar-glass=true]:not([data-acrylic]) .app-shell :is(.session-sidebar,.settings-sidebar,.collapsed-sidebar) {
+  background:color-mix(in srgb,var(--sidebar) var(--nav-opacity),transparent);
+  -webkit-backdrop-filter:blur(var(--nav-blur));
+  backdrop-filter:blur(var(--nav-blur));
+}
+html[data-acrylic][data-sidebar-glass=true]:has(.app-shell),
+html[data-acrylic][data-sidebar-glass=true]:has(.app-shell) body {
+  background:transparent;
+}
+[data-acrylic][data-sidebar-glass=true] .app-shell {
+  background:color-mix(in srgb,var(--nav-surface,var(--sidebar)) var(--nav-opacity),transparent);
+}
+[data-sidebar-glass=true] :is(.session-sidebar,.settings-sidebar,.collapsed-sidebar):not(.app-shell *) {
   background:color-mix(in srgb,var(--sidebar) var(--nav-opacity),transparent);
   -webkit-backdrop-filter:blur(var(--nav-blur));
   backdrop-filter:blur(var(--nav-blur));

@@ -26,6 +26,7 @@ export function AppearanceEditor() {
  useEffect(()=>{const sync=()=>setA(getAppearance());window.addEventListener("omp:appearance",sync);return()=>window.removeEventListener("omp:appearance",sync)},[]);
  const base=APP_THEMES.find(t=>t.value===getTheme()) || APP_THEMES[0];
  const update=(change:Partial<CustomAppearance>)=>{try{saveAppearance({...getAppearance(),...change});setError("");}catch(e:any){setError(e.message);}};
+ const acrylic=document.documentElement.dataset.acrylic==="true";
  const sidebar=APP_THEMES.find(t=>t.value===a.sidebarTheme)??base;
  const colors:{key:AppearanceColor;label:string;hint:string;fallback:string}[]=[
   {key:"accent",label:"Accent",hint:"Active icons, switches, and key actions",fallback:base.colors.strong},
@@ -56,11 +57,11 @@ export function AppearanceEditor() {
       <ColorPicker label="Sidebar color" value={a.sidebar||sidebar.colors.sidebar} onChange={sidebar=>update({sidebar})}/>
     </div>
    </Row>
-   <Row label="Frosted sidebar" hint="Blur the workspace background behind navigation."><Switch checked={a.translucentSidebar} onCheckedChange={translucentSidebar=>update({translucentSidebar})} aria-label="Frosted sidebar"/></Row>
+   <Row label="Frosted sidebar" hint={acrylic?"Use Windows acrylic to blur the desktop behind the window frame.":"Blur the workspace background behind navigation."}><Switch checked={a.translucentSidebar} onCheckedChange={translucentSidebar=>update({translucentSidebar})} aria-label="Frosted sidebar"/></Row>
    {a.translucentSidebar && ([
      ["sidebarOpacity","Sidebar opacity",65,100,"%"],
      ["sidebarBlur","Sidebar blur",24,48,"px"],
-   ] as const).map(([key,label,initial,max,unit])=><Row key={key} label={label}>
+   ] as const).filter(([key])=>!acrylic || key!=="sidebarBlur").map(([key,label,initial,max,unit])=><Row key={key} label={label}>
      <div className="flex w-full items-center gap-3"><Slider aria-label={label} min={0} max={max} value={[a[key]??initial]} onValueChange={([next])=>update({[key]:next})}/><output className="text-xs tabular-nums">{a[key]??initial}{unit}</output></div>
    </Row>)}
   </Section>

@@ -13,6 +13,7 @@ import { applyTheme, getTheme } from "./lib/theme";
 import "./index.css";
 const BackgroundPreview=React.lazy(()=>import("./components/backgrounds/BackgroundPreview").then(m=>({default:m.BackgroundPreview})));
 
+if("__OMG_ACRYLIC__" in window)document.documentElement.dataset.acrylic="true";
 if(window.__OMP_DESKTOP__)document.documentElement.dataset.desktop="true";
 if(window.__OMP_CUSTOM_CHROME__)document.documentElement.dataset.desktopChrome="true";
 if(window.__OMP_DESKTOP__&&!window.__OMP_TRAY__)document.documentElement.dataset.desktopSetup="true";
