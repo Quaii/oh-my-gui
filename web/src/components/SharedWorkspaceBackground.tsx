@@ -11,7 +11,10 @@ export function SharedWorkspaceBackground() {
     const measure=()=>{
       frame=0;
       const bounds=shell.getBoundingClientRect(),scale=bounds.width/shell.clientWidth||1;
-      const panes=Array.from(shell.querySelectorAll<HTMLElement>('.workspace-main,.file-workspace'));
+      const frosted=document.documentElement.dataset.sidebarGlass==="true";
+      const panes=Array.from(shell.querySelectorAll<HTMLElement>(frosted
+        ? '.workspace-main,.file-workspace,.sidebar-container,.settings-sidebar'
+        : '.workspace-main,.file-workspace'));
       const regions=panes.flatMap(pane=>{
         const rect=pane.getBoundingClientRect(),slot=pane.closest<HTMLElement>('.file-panel-motion');
         if(!rect.width||!rect.height||pane.closest('[hidden]'))return [];
@@ -35,11 +38,11 @@ export function SharedWorkspaceBackground() {
     const resize=new ResizeObserver(schedule);
     const bind=()=>{
       resize.disconnect();resize.observe(shell);
-      shell.querySelectorAll('.workspace-main,.file-panel-motion,.file-workspace').forEach(node=>resize.observe(node));
+      shell.querySelectorAll('.workspace-main,.file-panel-motion,.file-workspace,.sidebar-container,.settings-sidebar').forEach(node=>resize.observe(node));
       schedule();
     };
     const mutations=new MutationObserver(records=>{
-      if(records.some(record=>record.type==='attributes'||[...record.addedNodes,...record.removedNodes].some(node=>node instanceof Element&&(node.matches('.workspace-main,.file-panel-motion,.file-workspace')||node.querySelector('.workspace-main,.file-panel-motion,.file-workspace')))))bind();
+      if(records.some(record=>record.type==='attributes'||[...record.addedNodes,...record.removedNodes].some(node=>node instanceof Element&&(node.matches('.workspace-main,.file-panel-motion,.file-workspace,.sidebar-container,.settings-sidebar')||node.querySelector('.workspace-main,.file-panel-motion,.file-workspace,.sidebar-container,.settings-sidebar')))))bind();
     });
     mutations.observe(shell,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','data-focused','data-overlay']});
     window.addEventListener('omp:appearance',schedule);bind();

@@ -1,3 +1,4 @@
+import {APP_THEMES} from "./theme-palettes.ts";
 import {validateShaders,type ShaderSettings} from "./shaders.ts";
 import {FILE_ICON_THEMES,type FileIconThemeId} from './file-icon-themes.ts';
 import {updateFavicon} from "./favicon.ts";
@@ -7,14 +8,15 @@ export type AppearanceColor = typeof COLOR_KEYS[number];
 export const UI_FONTS = { geist: '"Geist", ui-sans-serif, system-ui, sans-serif', system: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif', humanist: '"Trebuchet MS", "Segoe UI", sans-serif' };
 export const CODE_FONTS = { geist: '"Geist Mono", ui-monospace, monospace', system: '"Cascadia Code", Menlo, Consolas, monospace' };
 export const HEADING_FONTS = { inherit: 'var(--workspace-ui-font)', system: UI_FONTS.system, serif: 'Georgia, "Times New Roman", serif' };
-export type CustomAppearance = Partial<Record<AppearanceColor, string>> & { shaders?:ShaderSettings; backgroundFade:number; backgroundBlur:number; backgroundTint?:string; backgroundTintOpacity:number; backgroundOpacity:number; scale: number; glass: boolean; glassCards:boolean; translucentSidebar: boolean; icons: IconThemeId; fileIcons:FileIconThemeId; image: string; contrast: "standard" | "high"; uiFont: keyof typeof UI_FONTS; codeFont: keyof typeof CODE_FONTS; headingFont: keyof typeof HEADING_FONTS; chatSize: number; lineHeight: number; radius: number; shadow: "none" | "soft" | "deep" };
+export type CustomAppearance = Partial<Record<AppearanceColor, string>> & { shaders?:ShaderSettings; sidebarTheme?:string; sidebarOpacity?:number; sidebarBlur?:number; backgroundFade:number; backgroundBlur:number; backgroundTint?:string; backgroundTintOpacity:number; backgroundOpacity:number; scale: number; glass: boolean; glassCards:boolean; translucentSidebar: boolean; icons: IconThemeId; fileIcons:FileIconThemeId; image: string; contrast: "standard" | "high"; uiFont: keyof typeof UI_FONTS; codeFont: keyof typeof CODE_FONTS; headingFont: keyof typeof HEADING_FONTS; chatSize: number; lineHeight: number; radius: number; shadow: "none" | "soft" | "deep" };
 export const APPEARANCE_KEY = "ompfe.custom-appearance";
 export const DEFAULT_APPEARANCE: CustomAppearance = { backgroundFade:85,backgroundBlur:0,backgroundTintOpacity:0,backgroundOpacity:25, scale: 100, glass: true, glassCards:false, translucentSidebar: false, icons: "lucide", fileIcons:"material", image: "", contrast: "standard", uiFont: "geist", codeFont: "geist", headingFont: "inherit", chatSize: 14, lineHeight: 1.7, radius: 18, shadow: "soft" };
 export function validateAppearance(input: any): CustomAppearance {
  if (!input || typeof input !== "object" || Array.isArray(input)) throw Error("Choose a valid theme JSON file");
  const result:CustomAppearance = {...DEFAULT_APPEARANCE};
+ if(input.sidebarTheme!==undefined && APP_THEMES.some(t=>t.value===input.sidebarTheme)) result.sidebarTheme=input.sidebarTheme;
  if(input.shaders!==undefined) result.shaders=validateShaders(input.shaders);
- for(const [key,max]of [["backgroundFade",100],["backgroundBlur",40],["backgroundTintOpacity",100]] as const){if(input[key]!==undefined){if(typeof input[key]!=="number"||!Number.isFinite(input[key])||input[key]<0||input[key]>max)throw Error(`Invalid ${key}`);result[key]=input[key];}}
+ for(const [key,max]of [["sidebarOpacity",100],["sidebarBlur",48],["backgroundFade",100],["backgroundBlur",40],["backgroundTintOpacity",100]] as const){if(input[key]!==undefined){if(typeof input[key]!=="number"||!Number.isFinite(input[key])||input[key]<0||input[key]>max)throw Error(`Invalid ${key}`);result[key]=input[key];}}
  if(input.backgroundTint!==undefined){if(!/^#[0-9a-f]{6}$/i.test(input.backgroundTint))throw Error("Invalid background tint");result.backgroundTint=input.backgroundTint;}
  if(input.backgroundOpacity!==undefined){if(typeof input.backgroundOpacity!=="number"||!Number.isFinite(input.backgroundOpacity)||input.backgroundOpacity<0||input.backgroundOpacity>100)throw Error("Background visibility must be between 0 and 100");result.backgroundOpacity=input.backgroundOpacity;}
  for (const key of COLOR_KEYS) { if (input[key] !== undefined && !/^#[0-9a-f]{6}$/i.test(input[key])) throw Error(`Invalid ${key} color`); if (input[key]) result[key] = input[key]; }
@@ -29,13 +31,36 @@ export function validateAppearance(input: any): CustomAppearance {
 export function getAppearance(): CustomAppearance {try{return validateAppearance(JSON.parse(localStorage.getItem(APPEARANCE_KEY)||"{}"));}catch{return {...DEFAULT_APPEARANCE};}}
 export function applyCustomAppearance() {
  const a=getAppearance(), root=document.documentElement;
+ const sidebar=APP_THEMES.find(t=>t.value===a.sidebarTheme);
+ root.style.setProperty("--nav-opacity",String((a.sidebarOpacity??65))+"%");
+ root.style.setProperty("--nav-blur",String(a.sidebarBlur??24)+"px");
+ const navColors:Record<string,string|undefined>={
+   surface:a.sidebar||sidebar?.colors.sidebar,
+   text:sidebar?.foreground,
+   muted:sidebar?.subtle,
+   active:sidebar?.colors.strong,
+   tile:sidebar?.colors.tile,
+ };
+ if(a.sidebar){
+   const [r,g,b]=[1,3,5].map(i=>parseInt(a.sidebar!.slice(i,i+2),16)/255);
+   const linear=(v:number)=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4;
+   const dark=.2126*linear(r)+.7152*linear(g)+.0722*linear(b)<.18;
+   navColors.text=dark?"#ffffff":"#101010";
+   navColors.muted="color-mix(in srgb,var(--nav-text) 78%,var(--nav-surface))";
+   navColors.tile="color-mix(in srgb,var(--nav-text) 10%,var(--nav-surface))";
+   navColors.active=navColors.text;
+ }
+ for(const [key,color] of Object.entries(navColors)){
+   if(color) root.style.setProperty("--nav-"+key,color);
+   else root.style.removeProperty("--nav-"+key);
+ }
  root.style.setProperty("--background-opacity",String(a.backgroundOpacity/100));
  root.style.setProperty("--background-blur",`${a.backgroundBlur}px`);
  root.style.setProperty("--background-fade",String(a.backgroundFade));
  root.style.setProperty("--background-tint",a.backgroundTint||"var(--background)");
  root.style.setProperty("--background-tint-opacity",String(a.backgroundTint?a.backgroundTintOpacity/100:0));
  root.style.setProperty("--background-mask",a.backgroundFade===0?"none":`linear-gradient(#000 ${100-a.backgroundFade}%, transparent 100%)`);
- for (const key of COLOR_KEYS) { if (a[key]) root.style.setProperty(`--custom-${key}`, a[key]!); else root.style.removeProperty(`--custom-${key}`); }
+ for (const key of COLOR_KEYS) { if (key!=="sidebar" && a[key]) root.style.setProperty(`--custom-${key}`, a[key]!); else root.style.removeProperty(`--custom-${key}`); }
  // Remove legacy direct overrides from earlier versions of the theme editor.
  for(const key of ["--primary","--accent-color","--ring","--sidebar-primary","--chart-1","--background","--canvas","--foreground","--text-strong","--fog-100","--card-foreground","--popover-foreground","--sidebar-foreground"])root.style.removeProperty(key);
  root.style.setProperty("--workspace-ui-font",UI_FONTS[a.uiFont]); root.style.setProperty("--workspace-code-font",CODE_FONTS[a.codeFont]); root.style.setProperty("--workspace-heading-font",HEADING_FONTS[a.headingFont]);

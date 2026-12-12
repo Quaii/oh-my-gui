@@ -13,7 +13,7 @@ import { Switch } from "@/components/ui/switch";
 import { Brand } from "../components/Brand";
 import { Agent, AgentHeader, AgentContent, AgentInstructions, AgentTools, AgentTool } from "@/components/ui/agent";
 import { AppearancePanel } from "../components/settings/AppearancePanel";
-import { WorkspaceBackground } from "../components/Appearance";
+import { SharedWorkspaceBackground } from "../components/SharedWorkspaceBackground";
 import { RuntimePanel } from "../components/settings/RuntimePanel";
 import { AppVersion } from '../components/settings/UpdatesPanel';
 import { CustomProvidersPanel, ModelRolesPanel } from "../components/settings/ModelsPanel";
@@ -246,11 +246,11 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
   const selectPanel = (id: PanelId) => { if (!preview) transitionUpdate(() => { setPanel(id); setQ(""); }); };
 
   return (
-    <div className="settings-layout flex h-full min-h-0 min-w-0 flex-1">
+    <div className="settings-layout relative isolate flex h-full min-h-0 min-w-0 flex-1">
+      <SharedWorkspaceBackground/>
       <SettingsNavigation panel={panel} collapsed={sidebarCollapsed} onToggle={onToggleSidebar} onSelect={selectPanel} onBack={onBack} locked={preview}/>
 
       <main className="settings-main workspace-main relative isolate flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <WorkspaceBackground />
       <header onMouseDown={dragDesktopWindow} className="settings-floating-toolbar flex items-center">
         <Button
           variant="ghost"

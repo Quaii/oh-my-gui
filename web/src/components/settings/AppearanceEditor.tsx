@@ -1,3 +1,4 @@
+import { Slider } from "../ui/slider";
 import {FILE_ICON_THEMES} from '../../lib/file-icon-themes';
 import {FileIcon} from '../FileIcon';
 import {ICON_THEMES} from '../../lib/icon-themes';
@@ -25,11 +26,11 @@ export function AppearanceEditor() {
  useEffect(()=>{const sync=()=>setA(getAppearance());window.addEventListener("omp:appearance",sync);return()=>window.removeEventListener("omp:appearance",sync)},[]);
  const base=APP_THEMES.find(t=>t.value===getTheme()) || APP_THEMES[0];
  const update=(change:Partial<CustomAppearance>)=>{try{saveAppearance({...getAppearance(),...change});setError("");}catch(e:any){setError(e.message);}};
+ const sidebar=APP_THEMES.find(t=>t.value===a.sidebarTheme)??base;
  const colors:{key:AppearanceColor;label:string;hint:string;fallback:string}[]=[
   {key:"accent",label:"Accent",hint:"Active icons, switches, and key actions",fallback:base.colors.strong},
   {key:"background",label:"Background",hint:"The workspace canvas",fallback:base.colors.panel},
   {key:"foreground",label:"Foreground",hint:"Labels and interface text",fallback:base.foreground},
-  {key:"sidebar",label:"Sidebar",hint:"Navigation and conversations",fallback:base.colors.sidebar},
   {key:"userMessages",label:"User messages",hint:"Your message surface",fallback:base.colors.tile},
   {key:"replies",label:"Replies",hint:"Assistant reply text",fallback:a.foreground||base.foreground},
   {key:"codeBlocks",label:"Code blocks",hint:"Code and terminal surfaces",fallback:base.colors.sidebar},
@@ -45,6 +46,24 @@ export function AppearanceEditor() {
   saveAppearance(valid);applyTheme(theme);setError("");
  }
  return <div className="settings-stack">
+  <Section title="Sidebar theme" icon={<PanelsTopLeft className="size-4 text-muted-foreground"/>}>
+   <Row label="Palette" hint="Use the workspace theme or choose a separate palette for navigation.">
+    <Choice label="Sidebar palette" value={a.sidebarTheme??"auto"} options={[["auto","Match workspace"],...APP_THEMES.map((t):[string,string]=>[t.value,t.label])]} onChange={value=>update({sidebarTheme:value==="auto"?undefined:value,sidebar:undefined})}/>
+   </Row>
+   <Row label="Sidebar color" hint="Custom colors automatically adjust the text contrast.">
+    <div className="flex items-center gap-3">
+      {a.sidebar && <Button variant="ghost" size="sm" onClick={()=>update({sidebar:undefined})}>Reset</Button>}
+      <ColorPicker label="Sidebar color" value={a.sidebar||sidebar.colors.sidebar} onChange={sidebar=>update({sidebar})}/>
+    </div>
+   </Row>
+   <Row label="Frosted sidebar" hint="Blur the workspace background behind navigation."><Switch checked={a.translucentSidebar} onCheckedChange={translucentSidebar=>update({translucentSidebar})} aria-label="Frosted sidebar"/></Row>
+   {a.translucentSidebar && ([
+     ["sidebarOpacity","Sidebar opacity",65,100,"%"],
+     ["sidebarBlur","Sidebar blur",24,48,"px"],
+   ] as const).map(([key,label,initial,max,unit])=><Row key={key} label={label}>
+     <div className="flex w-full items-center gap-3"><Slider aria-label={label} min={0} max={max} value={[a[key]??initial]} onValueChange={([next])=>update({[key]:next})}/><output className="text-xs tabular-nums">{a[key]??initial}{unit}</output></div>
+   </Row>)}
+  </Section>
   <SettingsHeading title="Customize this theme" description="Changes apply across this workspace and are saved on this device." action={<Button variant="ghost" size="sm" onClick={()=>saveAppearance(DEFAULT_APPEARANCE)}>Reset</Button>} />
   <Notice error={error}/>
   <Section title="Colors" icon={<Palette className="size-4 text-muted-foreground"/>}>
@@ -64,7 +83,6 @@ export function AppearanceEditor() {
    <Row label="Shadow"><Choice label="Shadow" value={a.shadow} options={[["none","None"],["soft","Soft"],["deep","Deep"]]} onChange={v=>update({shadow:v as CustomAppearance["shadow"]})}/></Row>
    <Row label="Frosted menus" hint="Blur behind menus and pop-outs. The main panel stays opaque."><Switch checked={a.glass} onCheckedChange={glass=>update({glass})} aria-label="Frosted glass"/></Row>
    <Row label="Translucent cards" hint="Let the workspace background show through Home cards."><Switch checked={a.glassCards} onCheckedChange={glassCards=>update({glassCards})} aria-label="Translucent cards"/></Row>
-   <Row label="Translucent sidebar" hint="Let your workspace background show through navigation"><Switch checked={a.translucentSidebar} onCheckedChange={translucentSidebar=>update({translucentSidebar})} aria-label="Translucent sidebar"/></Row>
   </Section>
   <section><h3 className="mb-3 flex items-center gap-2 text-sm font-semibold"><Shapes className="size-4 text-muted-foreground"/>Workspace icons</h3><div className="grid gap-3 sm:grid-cols-2" role="group" aria-label="Workspace icon theme">
    {ICON_THEMES.map(set=><button key={set.value} aria-pressed={a.icons===set.value} onClick={()=>update({icons:set.value})} className="icon-theme-card"><span className="mb-5 flex items-center justify-between gap-3 text-muted-foreground">{ICON_PREVIEW_GLYPHS.map(glyph=>{const Icon=WORKSPACE_ICONS[set.value][glyph];return <Icon key={glyph} className="size-5" data-icon-set={set.value} aria-hidden="true"/>;})}</span><span className="flex items-center justify-between text-sm font-medium">{set.label}{a.icons===set.value&&<Check className="size-4 text-primary"/>}</span><span className="mt-1 block text-xs text-muted-foreground">{set.description}</span></button>)}

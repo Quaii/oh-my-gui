@@ -871,7 +871,28 @@ code,pre,.font-mono {font-family:var(--workspace-code-font,var(--font-mono));}
 [data-glass=true] [data-slot=dialog-content] [data-slot=command],
 [data-glass=true] [data-slot=popover-content]>aside>section {background:transparent;backdrop-filter:none;}
 [data-glass=true] [data-slot=dialog-overlay] {background:#0003;backdrop-filter:blur(3px);}
-[data-sidebar-glass=true] :is(.session-sidebar,.settings-sidebar) {background:color-mix(in srgb,var(--sidebar) 72%,transparent);backdrop-filter:blur(24px);}
+.settings-layout > .settings-main.workspace-main {background:transparent;box-shadow:none;}
+.settings-layout > .settings-sidebar {position:relative;z-index:1;}
+:is(.session-sidebar,.settings-sidebar,.collapsed-sidebar) {
+  --sidebar:var(--nav-surface,var(--sidebar-bg));
+  --foreground:var(--nav-text,var(--text-strong));
+  --muted-foreground:var(--nav-muted,var(--text-muted));
+  --sidebar-foreground:var(--foreground);
+  --sidebar-accent:var(--nav-tile,var(--theme-card));
+  --sidebar-accent-foreground:var(--foreground);
+  --primary:var(--nav-active,var(--accent-color));
+  --fog-100:var(--foreground);
+  --fog-200:var(--foreground);
+  --fog-300:var(--muted-foreground);
+  --fog-400:var(--muted-foreground);
+  color:var(--foreground);
+  background:var(--sidebar);
+}
+[data-sidebar-glass=true] :is(.session-sidebar,.settings-sidebar,.collapsed-sidebar) {
+  background:color-mix(in srgb,var(--sidebar) var(--nav-opacity),transparent);
+  -webkit-backdrop-filter:blur(var(--nav-blur));
+  backdrop-filter:blur(var(--nav-blur));
+}
 .appearance-controls-expanded {display:flex;flex-direction:column;gap:var(--space-7);}
 .appearance-controls-expanded>div:first-child,.appearance-controls-expanded>div:nth-child(2) {width:100%;}
 .appearance-controls-expanded .ambience-swatch {height:86.4px;border-radius:var(--radius-control);}
