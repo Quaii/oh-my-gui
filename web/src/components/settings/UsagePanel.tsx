@@ -1,6 +1,6 @@
 import { PanelSkeleton } from "@/components/ui/loading-shapes";
 import { useId, useMemo, useState } from "react";
-import { Area, AreaChart, Curve, CartesianGrid, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Sector, type AreaRevealShapeProps, type PieSectorShapeProps } from "recharts";
+import { Bar, BarChart, CartesianGrid, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Sector, type PieSectorShapeProps } from "recharts";
 import { Button } from "@/components/ui/button";
 import { SkeletonReveal } from "@/components/ui/skeleton-reveal";
 import { SlidingTabs } from "@/components/ui/sliding-tabs";
@@ -31,26 +31,6 @@ function DonutTooltip({active,payload,metric}:{active?:boolean;payload?:readonly
 }
 
 const shortValue=new Intl.NumberFormat("en",{notation:"compact",maximumSignificantDigits:4});
-function UsageTrendArea({ points, baseLine, stroke }: AreaRevealShapeProps) {
-  const gradient = useId();
-  if (!points?.length || baseLine === undefined) return null;
-  const visible = points.filter(({y},i)=>y!=null && y!==(typeof baseLine==="number"?baseLine:baseLine[i]?.y));
-  if(!visible.length)return null;
-  const type=points.length<4?"linear":"monotoneX";
-  return <g>
-    <defs>
-      <linearGradient id={gradient} x1="0" x2="0" y1="0" y2="1">
-        <stop offset="0%" stopColor={stroke} stopOpacity={0.58}/>
-        <stop offset="55%" stopColor={stroke} stopOpacity={0.19}/>
-        <stop offset="100%" stopColor={stroke} stopOpacity={0.015}/>
-      </linearGradient>
-    </defs>
-    <Curve type={type} points={points} baseLine={baseLine} fill={`url(#${gradient})`} stroke="none"/>
-    <Curve type={type} points={points} fill="none" stroke={stroke} strokeWidth={2} strokeLinejoin="round"/>
-    {points.length<=8 && visible.map(({x,y},i)=><circle key={i} cx={x!} cy={y!} r={3} fill={stroke}/>)}
-  </g>;
-}
-
 function renderModelShareSector({ startAngle, endAngle, innerRadius, outerRadius, ...sector }: PieSectorShapeProps, count: number) {
   const { inset, cornerRadius } = modelSliceCorners(Math.abs(endAngle - startAngle), count, innerRadius, outerRadius);
   const direction = Math.sign(endAngle - startAngle);
@@ -63,8 +43,8 @@ function renderModelShareSector({ startAngle, endAngle, innerRadius, outerRadius
   />;
 }
 
-function UsagePricingCard({ timeZone, unpricedRequests }: { timeZone: string; unpricedRequests?: number }) {
-  const [requested, setRequested] = useState(false);
+function UsagePricingCard({ timeZone, unpricedRequests, requested, onRequest }: { requested:boolean; onRequest:()=>void; timeZone: string; unpricedRequests?: number }) {
+
   const { data, loading, error, refresh } = useRemote<Awaited<ReturnType<typeof usagePricing>>>(
     requested ? `/api/usage/pricing?tz=${encodeURIComponent(timeZone)}` : null,
   );
@@ -73,11 +53,11 @@ function UsagePricingCard({ timeZone, unpricedRequests }: { timeZone: string; un
       <div className="min-w-0 flex-[1_1_20rem]">
         <h2 className="settings-heading-title">About usage estimates</h2>
         <p className="settings-heading-description">
-          Pi session costs include estimates at current Pi rates (~) where recorded prices are missing. Your bill may differ. Tokens include cache reads and writes. Streaks use {timeZone}.
+          Recorded charges take priority. Estimates (~) use Pi rates. Check published prices to fill missing rates where a matching catalog entry exists. Your bill may differ. Tokens include cache reads and writes. Streaks use {timeZone}.
           {unpricedRequests ? ` ${unpricedRequests} requests lack prices and are excluded from cost totals.` : ""}
         </p>
       </div>
-      <Button variant="outline" size="sm" className="ms-auto" disabled={requested && loading} onClick={() => requested ? refresh() : setRequested(true)}>
+      <Button variant="outline" size="sm" className="ms-auto" disabled={requested && loading} onClick={() => {if(requested) refresh(); onRequest();}}>
         {requested && loading ? "Checking…" : "Check published prices"}
       </Button>
     </div>
@@ -107,7 +87,9 @@ function UsagePricingCard({ timeZone, unpricedRequests }: { timeZone: string; un
 
 export default function UsagePanel({ title, description }: { title: string; description?: string }) {
  const tz=Intl.DateTimeFormat().resolvedOptions().timeZone;
- const {data,loading,error,refresh}=useRemote(`/api/usage?tz=${encodeURIComponent(tz)}`);
+ const [published,setPublished]=useState(false);
+ const gradient=useId();
+ const {data,loading,error,refresh}=useRemote(`/api/usage?tz=${encodeURIComponent(tz)}&published=${published?1:0}`);
  const [metric,setMetric]=useState<Metric>("tokens"),[shareMetric,setShareMetric]=useState("tokens");
  const total=data?.overall,activity=data?.activity;
  const models=useMemo(()=>[...(data?.byModel||[])].sort((a:any,b:any)=>modelTokens(b)-modelTokens(a)),[data]);
@@ -131,11 +113,22 @@ export default function UsagePanel({ title, description }: { title: string; desc
     <div className="usage-summary settings-card settings-card-flush">{stats.map(s=><div className="usage-summary-cell" key={s.label}><p className="text-xs text-muted-foreground">{s.label}</p><div className="my-3 text-[26px] font-semibold tracking-tight tabular-nums">{s.value}</div><p className="text-[11px] text-muted-foreground">{s.hint}</p></div>)}</div>
     <div className="usage-chart-grid">
      <section className="settings-card"><SettingsHeading title="Usage over time" description={<> {metric==="tokens"?"Tokens by model":metric==="requests"?"Requests by model":"API-equivalent cost by model"} · {trend.daily?"Daily":"Hourly"}</>} action={<SlidingTabs tabs={[{id:"tokens",label:"Tokens"},{id:"requests",label:"Requests"},{id:"cost",label:"Cost"}]} value={metric} onChange={v=>setMetric(v as Metric)} label="Usage metric" controls="usage-chart"/>} />
-      <div id="usage-chart" role="tabpanel" aria-label={`${metric} by model over time`} className="h-[260px] w-full">{trend.points.length?<ResponsiveContainer width="100%" height="100%"><AreaChart data={trend.points} margin={{left:0,right:16,top:12,bottom:4}}>
-      <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 5"/><XAxis dataKey="timestamp" padding={{left:6,right:6}} tickMargin={8} tickFormatter={v=>chartDate(v,trend.daily)} tick={{fontSize:10,fill:"var(--muted-foreground)"}} axisLine={false} tickLine={false} minTickGap={42}/><YAxis tick={{fontSize:10,fill:"var(--muted-foreground)"}} axisLine={false} tickLine={false} tickFormatter={v=>metric==="cost"?`${shortValue.format(v)}`:shortValue.format(v)} width={58}/><Tooltip cursor={{stroke:"var(--muted-foreground)",strokeOpacity:.25}} content={props=><TrendTooltip {...props} metric={metric} daily={trend.daily}/>}/>{trend.models.map(m=><Area key={m.id} name={m.provider?`${m.model} · ${m.provider}`:m.model} type="monotone" dataKey={m.key} stackId="models" stroke={m.color} fill={m.color} shape={UsageTrendArea} isAnimationActive={false}/>)}</AreaChart></ResponsiveContainer>:<div className="grid h-full place-items-center text-sm text-muted-foreground">{data.detailStatus==="unavailable"?"Detailed history is unavailable for this runtime.":"No recorded usage yet."}</div>}</div>
+      <div id="usage-chart" role="tabpanel" aria-label={`${metric} by model over time`} className="h-[260px] w-full">{trend.points.length?<ResponsiveContainer width="100%" height="100%"><BarChart data={trend.points} barCategoryGap="18%" margin={{left:0,right:16,top:12,bottom:4}}>
+      <defs>{trend.models.map(m=><linearGradient key={m.key} id={gradient+m.key} x1="0" x2="0" y1="0" y2="1">
+        <stop offset="0%" stopColor={m.color}/><stop offset="100%" stopColor={m.color} stopOpacity={.56}/>
+      </linearGradient>)}</defs>
+      <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 5"/>
+      <XAxis dataKey="timestamp" tickMargin={10} tickFormatter={v=>chartDate(v,trend.daily)} tick={{fontSize:11,fill:"var(--muted-foreground)"}} axisLine={false} tickLine={false} minTickGap={32}/>
+      <YAxis allowDecimals={metric==="cost"} tick={{fontSize:11,fill:"var(--muted-foreground)"}} axisLine={false} tickLine={false} tickFormatter={v=>(metric==="cost"?"$":"")+shortValue.format(v)} width={60}/>
+      <Tooltip isAnimationActive={false} cursor={{fill:"var(--muted-foreground)",fillOpacity:.055,radius:8}} content={props=><TrendTooltip {...props} metric={metric} daily={trend.daily}/>}/>
+      {trend.models.map((m,i)=><Bar key={m.id} name={m.provider?m.model+" · "+m.provider:m.model} dataKey={m.key} stackId="models" maxBarSize={64} fill={m.color} isAnimationActive={false}>
+        {trend.points.map(point=><Cell key={point.timestamp} fill={"url(#"+gradient+m.key+")"} radius={trend.models.slice(i+1).some(other=>point[other.key]>0)?0:[6,6,0,0]}/>)}
+      </Bar>)}
+      </BarChart></ResponsiveContainer>:<div className="grid h-full place-items-center text-sm text-muted-foreground">{data.detailStatus==="unavailable"?"Detailed history is unavailable for this runtime.":"No recorded usage yet."}</div>}</div>
       <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2">{trend.models.map(m=><span className="inline-flex min-w-0 max-w-full items-center gap-2 text-xs text-muted-foreground" key={m.id} title={m.provider+" "+m.model}><span className="size-2 rounded-full" style={{background:m.color}}/><span className="truncate">{m.model}</span></span>)}</div>
      </section>
-     <section className="settings-card"><SettingsHeading title="Model usage" action={<SlidingTabs tabs={[{id:"tokens",label:"Tokens"},{id:"requests",label:"Requests"}]} value={shareMetric} onChange={setShareMetric} label="Model usage metric" controls="model-usage-chart"/>} /><div id="model-usage-chart" role="tabpanel" aria-label={`Model share by ${shareMetric}`} className="relative isolate mb-3 h-[210px]">{shareTotal>0?<><ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={shares} dataKey="value" nameKey="model" cx="50%" cy="50%" innerRadius={69} outerRadius={90} startAngle={90} endAngle={-270} stroke="none" isAnimationActive={false} shape={sector => renderModelShareSector(sector, shares.length)}>{shares.map(m => <Cell key={modelKey(m)} fill={m.color}/>)}</Pie><Tooltip wrapperStyle={{zIndex:1}} content={props=><DonutTooltip {...props} metric={shareMetric}/>}/></PieChart></ResponsiveContainer><div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center"><span aria-label={number(shareTotal)} className="text-xl font-semibold tracking-tight tabular-nums">{shortValue.format(shareTotal)}</span><span className="mt-1 text-xs text-muted-foreground">{shareMetric}</span></div></>:<div className="grid h-full place-items-center text-sm text-muted-foreground">No recorded usage yet.</div>}</div>
+     <section className="settings-card"><SettingsHeading title="Model usage" action={<SlidingTabs tabs={[{id:"tokens",label:"Tokens"},{id:"requests",label:"Requests"}]} value={shareMetric} onChange={setShareMetric} label="Model usage metric" controls="model-usage-chart"/>} /><div id="model-usage-chart" role="tabpanel" aria-label={`Model share by ${shareMetric}`} className="relative isolate mb-3 h-[210px]">{shareTotal>0?<><ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={shares} minAngle={shares.length>1?Math.min(6,60/shares.length):0} dataKey="value" nameKey="model" cx="50%" cy="50%" innerRadius={69} outerRadius={90} startAngle={90} endAngle={-270} stroke="none" isAnimationActive={false} shape={sector => renderModelShareSector(sector, shares.length)}>{shares.map(m => <Cell key={modelKey(m)} fill={m.color}/>)}</Pie><Tooltip isAnimationActive={false} wrapperStyle={{zIndex:1,transition:"none"}} content={props=><DonutTooltip {...props} metric={shareMetric}/>}/></PieChart></ResponsiveContainer><div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center"><span aria-label={number(shareTotal)} className="text-xl font-semibold tracking-tight tabular-nums">{shortValue.format(shareTotal)}</span><span className="mt-1 text-xs text-muted-foreground">{shareMetric}</span></div></>:<div className="grid h-full place-items-center text-sm text-muted-foreground">No recorded usage yet.</div>}</div>
+      {shares.some(m=>360*m.value/shareTotal<Math.min(6,60/shares.length)) && <p className="mb-2 text-xs text-muted-foreground">Small slices are enlarged for visibility.</p>}
       <ScrollArea className="usage-model-list--share" viewportClassName="usage-model-list-viewport" role="region" aria-label="Model usage breakdown" viewportTabIndex={shares.length > 4 ? 0 : undefined}>
         {shares.map(m=>{
           const share = m.value/shareTotal*100;
@@ -170,7 +163,7 @@ export default function UsagePanel({ title, description }: { title: string; desc
      <section className="settings-card flex flex-col"><SettingsHeading title="General stats" /><dl className="usage-general-stats">{[["Requests",number(total.totalRequests)],["API-equivalent cost",displayCost(total)],["Cache read tokens",compact(total.totalCacheReadTokens)],["Active days",activity?number(activity.activeDays):"—"]].map(([label,value])=><div key={label} className="flex items-center justify-between gap-4 py-3"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="text-sm font-medium tabular-nums">{value}</dd></div>)}</dl></section>
     </div>
     <div className="settings-card settings-card-flush overflow-x-auto"><table className="w-full text-left text-[13px]"><thead className="bg-secondary/50 text-xs text-muted-foreground"><tr>{["Model","Requests","Input","Output","Cached","Cost"].map(h=><th className="p-4 font-medium" key={h}>{h}</th>)}</tr></thead><tbody>{models.map((m:any)=><tr key={modelKey(m)} className="border-t border-border"><td className="p-4"><span className="flex items-center gap-2"><ProviderIcon provider={m.provider}/><span>{m.model}<small className="block text-muted-foreground">{m.provider}</small></span></span></td><td className="p-4 tabular-nums">{number(m.totalRequests)}</td><td className="p-4 tabular-nums">{compact(m.totalInputTokens)}</td><td className="p-4 tabular-nums">{compact(m.totalOutputTokens)}</td><td className="p-4 tabular-nums">{compact(m.totalCacheReadTokens)}</td><td className="p-4 tabular-nums">{displayCost(m)}</td></tr>)}</tbody></table></div>
-    <UsagePricingCard timeZone={activity?.timeZone || tz} unpricedRequests={total.unpricedRequests} />
+    <UsagePricingCard requested={published} onRequest={()=>published?refresh():setPublished(true)} timeZone={activity?.timeZone || tz} unpricedRequests={total.unpricedRequests} />
    </div>}
   </SkeletonReveal>
   </div>

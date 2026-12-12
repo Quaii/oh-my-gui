@@ -12,9 +12,10 @@ export function runtimeVersion() {
   return version ??= new Promise<string>(resolve => execFile(PI_BINARY, piArgs(["--version"]), { timeout: 10_000, windowsHide: true }, (error, stdout) => resolve(error ? "Unavailable" : String(stdout).trim())));
 }
 let usageCache: { at: number; tz: string; dir?: string; value: any } | null = null;
-export async function runtimeUsage(timeZone = "UTC") {
+export async function runtimeUsage(timeZone = "UTC", published=false) {
   try { new Intl.DateTimeFormat("en", { timeZone }); } catch { timeZone = "UTC"; }
   const dir = customSessionDir();
+  if(published)return readUsageDetails(AGENT_DIR,timeZone,Date.now(),dir,true);
   if (!usageCache || usageCache.tz !== timeZone || usageCache.dir !== dir || Date.now() - usageCache.at >= 20_000) {
     usageCache = { at: Date.now(), tz: timeZone, dir, value: await readUsageDetails(AGENT_DIR, timeZone, Date.now(), dir) };
   }

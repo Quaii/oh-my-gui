@@ -418,7 +418,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       return true;
     }
     if (p === "/api/usage") {
-      json(res, 200, await runtimeUsage(url.searchParams.get("tz") || "UTC"));
+      json(res, 200, await runtimeUsage(url.searchParams.get("tz") || "UTC",url.searchParams.get("published")==="1"));
       return true;
     }
     if (p === "/api/usage/pricing" && req.method === "GET") {

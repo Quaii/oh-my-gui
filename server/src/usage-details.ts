@@ -1,3 +1,4 @@
+import { usagePricing } from "./usage-pricing.ts";
 import { calculateCost } from "@earendil-works/pi-ai";
 import { ModelRegistry } from "@earendil-works/pi-coding-agent";
 import { createModelRuntime } from "./providers.ts";
@@ -41,7 +42,7 @@ async function sessionFiles(dir: string, recursive: boolean): Promise<string[]> 
  * stats database. Match the SDK's message, standalone and summary usage records.
  * Read-only: never writes, migrates or mutates session files.
  */
-export async function readUsageDetails(agentDir: string, timeZone = "UTC", now = Date.now(), sessionsDir?: string) {
+export async function readUsageDetails(agentDir: string, timeZone = "UTC", now = Date.now(), sessionsDir?: string, published = false) {
   try { new Intl.DateTimeFormat("en", { timeZone }); } catch { timeZone = "UTC"; }
   // Match the exact Pi registration, including local model overrides. Only
   // initialize the registry when a transcript actually needs pricing.
@@ -53,6 +54,7 @@ export async function readUsageDetails(agentDir: string, timeZone = "UTC", now =
   const overall = emptyTotals();
   const byModel = new Map<string, Totals & { provider: string; model: string }>();
   const series = new Map<string, { timestamp: number; provider: string; model: string; tokens: number; requests: number; cost: number }>();
+  const missing=new Map<string,Totals & {model:string;provider:string;point:{cost:number};group:Totals}>();
   const activeDays = new Set<string>();
   const format = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
   const dayOf = (stamp: number) => { const p = format.formatToParts(stamp); return `${p.find(v => v.type === "year")!.value}-${p.find(v => v.type === "month")!.value}-${p.find(v => v.type === "day")!.value}`; };
@@ -77,9 +79,9 @@ export async function readUsageDetails(agentDir: string, timeZone = "UTC", now =
       const provider = String(message.provider || entry.provider || (summary ? "Pi" : "Unattributed"));
       const model = String(message.model || message.modelId || entry.modelId || summary || "Unattributed");
       const input = num(usage.input), output = num(usage.output), cacheRead = num(usage.cacheRead), cacheWrite = num(usage.cacheWrite);
-      let cost = num(usage.cost?.total) || ["input","output","cacheRead","cacheWrite"].reduce((sum,k)=>sum+num(usage.cost?.[k]),0);
-      let estimated = false;
       const reported = usage.cost?.totalFromProvider === true && Number.isFinite(usage.cost.total);
+      let cost = reported ? usage.cost.total : num(usage.cost) || num(usage.cost?.total) || ["input","output","cacheRead","cacheWrite"].reduce((sum,k)=>sum+num(usage.cost?.[k]),0);
+      let estimated = false;
       if (!cost && !reported && !summary && model !== "Unattributed") {
         rates ??= await loadRates().catch(() => new Map());
         const match = rates?.get(provider+"\0"+model);
@@ -104,12 +106,32 @@ export async function readUsageDetails(agentDir: string, timeZone = "UTC", now =
       const point = series.get(seriesKey) ?? { timestamp: hour, provider, model, tokens: 0, requests: 0, cost: 0 };
       point.tokens += tokens; point.requests++; point.cost += cost;
       series.set(seriesKey, point);
+      if (published && !cost && !reported && tokens && provider!=="Unattributed" && !summary) {
+        const bucket=missing.get(seriesKey) ?? {...emptyTotals(),model,provider,point,group:byModel.get(modelKey)!};
+        add(bucket);
+        missing.set(seriesKey,bucket);
+      }
       if (tokens > 0) activeDays.add(dayOf(stamp));
       sessionMs += num(message.durationMs);
     }
     longestSessionMs = Math.max(longestSessionMs, sessionMs);
   }
 
+  // Match only the unpriced portion of each hour. Keep recorded charges intact.
+  if(missing.size){
+    const buckets=[...missing.values()];
+    const catalog=await usagePricing(buckets).catch(()=>null);
+    catalog?.rows.forEach(({reference,source,catalogId},i)=>{
+      const b=buckets[i];
+      if(reference===null || (source==="OpenRouter" && b.provider!=="openrouter" && catalogId!==b.provider+"/"+b.model))return;
+      b.point.cost+=reference;
+      for(const row of [overall,b.group]){
+        row.totalCost+=reference;
+        row.estimatedRequests+=b.totalRequests;
+        row.unpricedRequests-=b.totalRequests;
+      }
+    });
+  }
   const modelTokenSeries = [...series.values()].sort((a, b) => a.timestamp - b.timestamp || a.provider.localeCompare(b.provider) || a.model.localeCompare(b.model));
   const hours = new Map<number, number>();
   for (const point of modelTokenSeries) hours.set(point.timestamp, (hours.get(point.timestamp) || 0) + point.tokens);

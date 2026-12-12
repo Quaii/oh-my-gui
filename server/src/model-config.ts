@@ -174,7 +174,19 @@ export async function discoverProviderModels(input:any) {
     if(!id || id.length>512 || seen.has(id))continue;
     seen.add(id);
     const label=row.displayName??row.display_name??row.name;
-    models.push({id,name:typeof label==="string"?label:id,
+    // OpenRouter-compatible prices are USD per token. Pi stores USD per million.
+    const perMillion=(value:unknown)=>{
+      if(typeof value!=="number" && (typeof value!=="string"||!value.trim()))return undefined;
+      const rate=Number(value)*1e6;
+      return Number.isFinite(rate)&&rate>=0?rate:undefined;
+    };
+    const inputRate=perMillion(row.pricing?.prompt),outputRate=perMillion(row.pricing?.completion);
+    const cost=inputRate!==undefined && outputRate!==undefined ? {
+      input:inputRate,output:outputRate,
+      cacheRead:perMillion(row.pricing.input_cache_read)??inputRate,
+      cacheWrite:perMillion(row.pricing.input_cache_write)??inputRate
+    }:undefined;
+    models.push({id,...(cost?{cost}:{}),name:typeof label==="string"?label:id,
       contextWindow:positive(row.context_length??row.contextWindow??row.inputTokenLimit??row.max_model_len),
       maxTokens:positive(row.max_output_tokens??row.maxTokens??row.outputTokenLimit??row.top_provider?.max_completion_tokens),
       reasoning:row.reasoning===true||row.supported_parameters?.includes?.("reasoning")===true,

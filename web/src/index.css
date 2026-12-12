@@ -1901,3 +1901,5 @@ input:disabled + .mcp-choice {opacity:.5}
 .appearance-fold[open]>summary::after,.provider-presets[open]>summary::after{transform:rotate(45deg)}
 @media(prefers-reduced-motion:no-preference){.appearance-fold[open]>div,.provider-presets[open]>div{animation:settings-unfold .2s ease-out}}
 @keyframes settings-unfold{from{opacity:0;transform:translateY(-5px)}to{opacity:1;transform:none}}
+
+.usage-dashboard :is(.recharts-tooltip-wrapper,.chart-tooltip) { animation:none!important;transition:none!important }
