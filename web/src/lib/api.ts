@@ -27,13 +27,31 @@ export function subscribeEvents(
 ): () => void {
   const es = new EventSource(`/api/events?key=${encodeURIComponent(key)}`);
   es.onopen = () => onStatus?.("open");
+  // Batch deltas only. Flush before lifecycle or dialog events so ordering
+  // is preserved, including when a background tab throttles timers.
+  let pending: any[] = [];
+  let timer: number | undefined;
+  function flush() {
+    window.clearTimeout(timer);
+    timer = undefined;
+    const batch = pending;
+    pending = [];
+    for (const record of batch) onRecord(record);
+  }
   es.onmessage = (ev) => {
-    try {
-      onRecord(JSON.parse(ev.data));
-    } catch {}
+    const record = JSON.parse(ev.data);
+    if (record.type === "message_update" || record.type === "tool_execution_update") {
+      pending.push(record);
+      if (pending.length >= 32) flush();
+      else timer ??= window.setTimeout(flush, 40);
+    } else {
+      flush();
+      onRecord(record);
+    }
   };
   es.onerror = () => onStatus?.("error");
   return () => {
+    window.clearTimeout(timer);
     es.close();
     onStatus?.("closed");
   };

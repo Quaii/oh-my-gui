@@ -8,12 +8,6 @@ import { cn } from '@/lib/utils'
 export type StreamingResponseStatus = 'streaming' | 'done' | 'stopped'
 export type StreamingResponseFeedback = 'up' | 'down' | null
 
-const SPEED = 8
-const MAX_CHUNK = 3
-// a backlog this many words long doubles the pace, so a burst drains fast but never jumps
-const CATCH_UP = 16
-const SENTENCE_PAUSE_MS = 240
-const CLAUSE_PAUSE_MS = 90
 const SHARPEN_MS = 260
 const DEVELOP_MS = 520
 const GLIDE_MS = 180
@@ -199,18 +193,6 @@ function parseInline(src: string, final: boolean): Inline[] {
     return out
 }
 
-// only whole words show while streaming, so a word never appears half-typed
-function wordEnds(text: string, final: boolean) {
-    const ends: number[] = []
-    for (const match of text.matchAll(/\S+/g)) {
-        const end = match.index + match[0].length
-        if (end < text.length || final) {
-            ends.push(end)
-        }
-    }
-    return ends
-}
-
 const fresh = { at: 0, n: 0 }
 
 function Word({ animate, ink, children }: { animate: boolean; ink?: string; children: React.ReactNode }) {
@@ -256,6 +238,10 @@ function renderInline(nodes: Inline[], ctx: Ctx): React.ReactNode[] {
     return nodes.flatMap((node): React.ReactNode[] => {
         const key = ctx.i
         if (node.type === 'text') {
+            if (ctx.from === Infinity) {
+                ctx.i += 1
+                return node.text.split('\n').flatMap((line, i) => i ? [<br key={`b${key}-${i}`} />, line] : [line])
+            }
             return node.text.split(/(\s+)/).map((token, t) => {
                 if (!token) {
                     return null
@@ -441,7 +427,7 @@ export type StreamingResponseProps = Omit<React.ComponentProps<'div'>, 'children
 function StreamingResponse({
     text,
     status = 'done',
-    speed = SPEED,
+    speed: _legacySpeed,
     ink,
     actions = true,
     defaultFeedback = null,
@@ -454,69 +440,17 @@ function StreamingResponse({
     const reduced = !!useReducedMotion()
     const streaming = status === 'streaming'
 
-    // text that is already there on mount, like history, shows at once without animating
-    const [initial] = useState(() => (status === 'streaming' ? 0 : text.length))
-    const [shown, setShown] = useState(initial)
-    const [initialWords] = useState(() => {
-        const ctx: Ctx = { i: 0, from: Infinity, ink, caret: null }
-        parseBlocks(text.slice(0, initial)).forEach((block) => renderBlock(block, ctx, false))
-        return ctx.i
-    })
-    const count = useRef(wordEnds(text.slice(0, initial), true).length)
-    const wait = useRef(0)
-    const [run, setRun] = useState(0)
-    const seen = useRef(text.slice(0, initial))
-
-    useEffect(() => {
-        if (status === 'stopped') {
-            return
-        }
-        const ends = wordEnds(text, !streaming)
-        let frame = 0
-        let last = performance.now()
-        const tick = (now: number) => {
-            wait.current -= Math.min(now - last, 100)
-            last = now
-            // anything but an append, like a regenerated answer, starts over
-            if (!text.startsWith(seen.current)) {
-                count.current = 0
-                wait.current = 0
-                setRun((n) => n + 1)
-            }
-            if (reduced) {
-                count.current = ends.length
-            }
-            // words land in uneven chunks after uneven gaps, like tokens off a real model
-            while (wait.current <= 0 && count.current < ends.length) {
-                const backlog = ends.length - count.current
-                const chunk = 1 + Math.floor(Math.random() * MAX_CHUNK) + Math.floor(backlog / CATCH_UP)
-                count.current = Math.min(ends.length, count.current + chunk)
-                const tail = text[ends[count.current - 1] - 1]
-                const pause = /[.!?]/.test(tail) ? SENTENCE_PAUSE_MS : /[,;:]/.test(tail) ? CLAUSE_PAUSE_MS : 0
-                const gap = ((chunk * 1000) / Math.max(speed, 1)) * (0.5 + Math.random())
-                wait.current += (gap + pause) / (1 + backlog / CATCH_UP)
-            }
-            // a finished answer ending in whitespace still counts as fully shown
-            const end = !streaming && count.current >= ends.length ? text.length : (ends[count.current - 1] ?? 0)
-            seen.current = text.slice(0, end)
-            setShown(end)
-            if (count.current < ends.length) {
-                frame = requestAnimationFrame(tick)
-            }
-        }
-        frame = requestAnimationFrame(tick)
-        return () => cancelAnimationFrame(frame)
-    }, [text, status, streaming, speed, reduced])
-
-    const visible = text.slice(0, shown)
-    const settled = status === 'stopped' || (!streaming && shown >= text.length)
+    // The transport already paces updates. Always render the latest authoritative text,
+    // including stops, replacements and the last token of a completed message.
+    const visible = text
+    const settled = !streaming
     const caretTrack = useRef<CaretTrack>(null)
     const caret = !settled ? <Caret key="caret" ink={ink} reduced={reduced} trackRef={caretTrack} /> : null
 
-    const ctx: Ctx = { i: 0, from: reduced ? Infinity : run ? 0 : initialWords, ink, caret }
+    const ctx: Ctx = { i: 0, from: reduced || settled ? Infinity : 0, ink, caret }
     const blocks = parseBlocks(visible)
     const content = blocks.map((block, n) => (
-        <React.Fragment key={`b${run}-${n}`}>{renderBlock(block, ctx, n === blocks.length - 1 && !!caret, !streaming)}</React.Fragment>
+        <React.Fragment key={n}>{renderBlock(block, ctx, n === blocks.length - 1 && !!caret, !streaming)}</React.Fragment>
     ))
 
     const [feedback, setFeedback] = useState<StreamingResponseFeedback>(defaultFeedback)
