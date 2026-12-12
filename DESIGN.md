@@ -504,6 +504,11 @@ per-package update/remove. Installing a package and choosing its scope are expli
 install scope when a package can target a registered project. Extension-owned settings and guarded
 package config files are edited in place.
 
+Floating controls, including Restart session, share the window controls’ backdrop and tint.
+Skeleton cards use the same material. Only the placeholder marks pulse. Over 200ms the
+placeholders fade out as the content comes into focus. Reduced motion switches immediately.
+MCP discovery shows one row per name in each scope and a source picker for distinct configurations.
+
 Desktop workspace cards enter with a 220ms fade and 6px rise and exit in 140ms. Reduced motion removes travel and duration. Streaming updates do not replay this entrance; browser cards retain transition-kit.
 
 The file split animates through one clipped width and opacity transition. Dirty-close guards run before exit. Drag resizing and reduced motion are immediate.

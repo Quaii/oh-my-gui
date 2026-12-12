@@ -710,6 +710,13 @@
 .omp-skeleton-reveal { display: grid; }
 .omp-skeleton-reveal > .t-skel-skeleton, .omp-skeleton-reveal > .t-skel-content { position: relative; grid-area: 1 / 1; min-width: 0; }
 .omp-skeleton-reveal > .t-skel-content { pointer-events: none; }
+[data-slot=skeleton] {
+  background:color-mix(in srgb,var(--foreground) 13%,transparent);
+  animation:loading-pulse 1.4s ease-in-out infinite;
+}
+[data-slot=skeleton]:not(.loading-surface *) {backdrop-filter:var(--floating-filter)}
+@keyframes loading-pulse {50% {opacity:.48}}
+@media (prefers-reduced-motion:reduce) {[data-slot=skeleton] {animation:none}}
 .omp-skeleton-reveal.is-revealed > .t-skel-skeleton { position: absolute; max-height:100%; overflow:hidden; pointer-events: none; }
 .omp-skeleton-reveal.is-revealed > .t-skel-content { pointer-events: auto; }
 .settings-skeleton { display: grid; gap: var(--space-3); }
@@ -946,7 +953,7 @@ svg[data-icon-set=bootstrap] {scale:.88;}
 :is(.project-dialog,.session-controls) [data-slot=tabs-trigger] {height:40px;}
 .session-controls .session-job-input {background:var(--sidebar);}
 .session-controls .session-job-input textarea {font:inherit;font-size:14px;}
-.omp-skeleton-reveal:not(.is-revealed)>.t-skel-content {position:absolute;visibility:hidden;}
+.omp-skeleton-reveal:not(.is-revealed)>.t-skel-content {position:absolute;overflow:hidden;}
 /* Only the main panel is inset. Navigation always reaches the workspace edges. */
 html,body,#root {margin:0;padding:0;border:0;border-radius:0;}
 #root {overflow:hidden;}
@@ -1018,7 +1025,7 @@ html,body,#root {margin:0;padding:0;border:0;border-radius:0;}
   gap: var(--space-content);
 }
 .settings-group > header { margin-block-end: var(--space-content); }
-.settings-main :is(.settings-card, .appearance-options, .icon-theme-card, .workspace-floating-surface) {
+.settings-main :is(.settings-card, .appearance-options, .icon-theme-card) {
   background: var(--sidebar);
   backdrop-filter: none;
 }
@@ -1397,14 +1404,22 @@ html,body,#root {margin:0;padding:0;border:0;border-radius:0;}
 .workspace-main:not(.is-home):not(.is-empty) .transcript-region>div {scroll-padding-bottom:calc(var(--composer-height,190px) + 20px);scrollbar-gutter:stable both-edges;}
 .transcript-region button[aria-label='Jump to latest'] {bottom:calc(var(--composer-height,190px) + 12px);}
 /* Dialogs use menu glass; cards keep their independent, solid default. */
-[data-glass=true] [data-slot=dialog-content].project-dialog {background:color-mix(in srgb,var(--background) 58%,transparent);backdrop-filter:blur(28px) saturate(1.1);}
+[data-glass=true] [data-slot=dialog-content].project-dialog {background:var(--floating-tint);backdrop-filter:var(--floating-filter);}
 [data-glass=true] [data-slot=dialog-content].session-controls {background:color-mix(in srgb,var(--background) 92%,transparent);backdrop-filter:blur(28px) saturate(1.1);}
 .settings-floating-toolbar .restart-session-button {width:var(--control-height);gap:0;padding:0 calc((var(--control-height) - 14px) / 2);justify-content:flex-start;overflow:hidden;transition:width 220ms cubic-bezier(.22,1,.36,1);}
 .restart-session-button>span {max-width:0;opacity:0;white-space:nowrap;transition:opacity 150ms,max-width 220ms,margin 220ms;}
 .settings-floating-toolbar .restart-session-button:hover,.settings-floating-toolbar .restart-session-button:focus-visible {width:146px;}
 .restart-session-button:hover>span,.restart-session-button:focus-visible>span {max-width:120px;opacity:1;margin-left:var(--space-2);}
 @media(prefers-reduced-motion:reduce){.restart-session-button,.restart-session-button>span{transition:none!important}}
-.settings-floating-toolbar>div.flex {background:transparent;backdrop-filter:none;box-shadow:none;}
+
+/* Keep this on the element that owns the tint so it samples the scene behind it. */
+:root,.workspace-main,.file-workspace,[data-theme] {
+  --floating-tint:color-mix(in srgb,var(--background) 58%,transparent);
+  --floating-filter:blur(28px) saturate(1.1);
+}
+@supports not (backdrop-filter:blur(1px)) {
+  :root,.workspace-main,.file-workspace,[data-theme] {--floating-tint:var(--sidebar)}
+}
 /* Header geometry is measured from the floating panel, equally on every edge. */
 .workspace-header {height:var(--toolbar-height);padding:var(--space-toolbar);gap:var(--space-toolbar-actions);align-items:flex-start;}
 .workspace-header>.workspace-breadcrumb {height:var(--control-height);padding-inline:var(--space-toolbar);}
@@ -1416,7 +1431,7 @@ html,body,#root {margin:0;padding:0;border:0;border-radius:0;}
 .appearance-controls [data-slot=theme-selector-item]>span {border-radius:var(--radius-control);}
 .appearance-controls [data-slot=theme-selector-item] {border-radius:var(--radius-control);}
 .session-scroll [data-slot=scroll-area-viewport] {mask-image:none;}
-.workspace-floating-surface,.workspace-header>.workspace-breadcrumb,.message-actions,.welcome .sliding-tabs {background:color-mix(in srgb,var(--background) 58%,transparent);backdrop-filter:blur(28px) saturate(1.1);border-color:color-mix(in srgb,var(--foreground) 10%,transparent);border-radius:var(--radius-floating);}
+.workspace-floating-surface,.workspace-header>.workspace-breadcrumb,.message-actions,.welcome .sliding-tabs {background:var(--floating-tint);backdrop-filter:var(--floating-filter);border-color:color-mix(in srgb,var(--foreground) 10%,transparent);border-radius:var(--radius-floating);}
 .workspace-header>.workspace-context-cards {height:auto;padding:0;border:0;background:none;backdrop-filter:none;box-shadow:none;pointer-events:none;}
 .context-card-stack {background:none;pointer-events:none;}
 .context-card {pointer-events:auto;}
@@ -1563,7 +1578,7 @@ html,body,#root {margin:0;padding:0;border:0;border-radius:0;}
 
 /* Floating controls own their glass; ordinary scroll lists keep clear edges. */
 .composer-frame>*{position:relative;z-index:1}
-.floating-toolbar-button,.floating-action-button,.desktop-window-controls{border:0;border-radius:var(--radius-control);background:color-mix(in srgb,var(--background) 58%,transparent);backdrop-filter:blur(28px) saturate(1.1);box-shadow:0 3px 12px #0001}
+.floating-toolbar-button,.floating-action-button,.desktop-window-controls{border:0;border-radius:var(--radius-control);background:var(--floating-tint);backdrop-filter:var(--floating-filter);box-shadow:0 3px 12px #0001}
 .floating-toolbar-button:hover,.floating-action-button:hover{background:color-mix(in srgb,var(--sidebar-accent) 74%,transparent)}
 .workspace-header>.workspace-header-actions{border-radius:0}
 .appearance-menu-viewport{overscroll-behavior:contain}.background-gallery-scroll{border-radius:var(--radius-item)}.background-gallery{padding:var(--space-1) var(--space-2) var(--space-2) var(--space-1);scrollbar-width:none}
@@ -1605,8 +1620,8 @@ html,body,#root {margin:0;padding:0;border:0;border-radius:0;}
 
 /* The explorer sits on the canvas; the editing surface owns the glass. */
 .file-browser{position:relative;background:transparent;border-right:0}
-.file-root-picker,.file-browser input{background:color-mix(in srgb,var(--background) 58%,transparent);backdrop-filter:blur(28px) saturate(1.1);border:0;border-radius:var(--radius-control)}
-.file-editor{margin:var(--space-2) var(--space-3) var(--space-3)}.file-editor-tabs{padding:0 0 var(--space-2);min-height:40px}.file-editor-card.workspace-floating-surface{display:flex;flex:1;flex-direction:column;min-width:0;min-height:0;overflow:hidden;border-radius:var(--radius-card);background:color-mix(in srgb,var(--background) 58%,transparent);backdrop-filter:blur(28px) saturate(1.1);}
+.file-root-picker,.file-browser input{background:var(--floating-tint);backdrop-filter:var(--floating-filter);border:0;border-radius:var(--radius-control)}
+.file-editor{margin:var(--space-2) var(--space-3) var(--space-3)}.file-editor-tabs{padding:0 0 var(--space-2);min-height:40px}.file-editor-card.workspace-floating-surface{display:flex;flex:1;flex-direction:column;min-width:0;min-height:0;overflow:hidden;border-radius:var(--radius-card);background:var(--floating-tint);backdrop-filter:var(--floating-filter);}
 .file-editor-card.workspace-floating-surface .file-editor-content,.file-editor-card.workspace-floating-surface .file-editor-footer{background:transparent;backdrop-filter:none}
 
 .app-shell .workspace-main,.app-shell .file-workspace{border:0;box-shadow:none}
@@ -1617,7 +1632,7 @@ html,body,#root {margin:0;padding:0;border:0;border-radius:0;}
 /* File names and document mode share the row above the editing surface. */
 .file-editor-topline{display:flex;align-items:flex-start;gap:var(--space-3);flex-shrink:0;min-width:0;padding-bottom:var(--space-2)}
 .file-editor-topline .file-editor-tabs{flex:1;min-width:0;padding:0;min-height:32px}
-.file-editor-tab{background:color-mix(in srgb,var(--background) 58%,transparent);backdrop-filter:blur(28px) saturate(1.1);}
+.file-editor-tab{background:var(--floating-tint);backdrop-filter:var(--floating-filter);}
 .file-editor-tab.is-active{background:color-mix(in srgb,var(--background) 74%,transparent)}
 .file-editor-mode-slot{margin-left:auto;flex-shrink:0}.file-editor-mode-slot:empty{display:none}
 .file-editor-mode-slot .markdown-mode-switch{padding:0;align-items:flex-end;gap:var(--space-1)}.file-editor-mode-slot [data-slot=tabs-list]{height:32px;background:color-mix(in srgb,var(--background) 58%,transparent);backdrop-filter:blur(28px)}
@@ -1874,19 +1889,19 @@ input:disabled + .mcp-choice {opacity:.5}
 .settings-toolbar {flex-wrap:wrap}
 .settings-filter {position:relative;flex:1 1 190px}
 .settings-filter>svg {position:absolute;left:10px;width:14px;height:14px;z-index:1;pointer-events:none;color:var(--muted-foreground)}
-.settings-toolbar :is([data-slot=input],[data-slot=select-trigger],button:not([role=tab]),.sliding-tabs),
-.settings-status,.settings-filter,.settings-floating-toolbar>div:not(.flex),.settings-main .settings-notice:not([role=alert]) {
-  background:color-mix(in srgb,var(--sidebar) 86%,transparent);
-  backdrop-filter:blur(16px);border-radius:var(--radius-floating);box-shadow:none;
+.settings-main .settings-toolbar :is([data-slot=input],[data-slot=select-trigger],button:not([role=tab]),.sliding-tabs),
+.settings-status,.settings-filter,.settings-floating-toolbar>div,.settings-floating-toolbar>button[data-slot=button],.settings-main .settings-notice:not([role=alert]),.package-open {
+  background:var(--floating-tint);backdrop-filter:var(--floating-filter);border-radius:var(--radius-floating);box-shadow:none;
 }
 .settings-toolbar :is([data-slot=input],[data-slot=select-trigger],button:not([role=tab]),.sliding-tabs),.settings-status,.settings-filter {
   height:var(--control-height);font-size:13px;color:var(--foreground);
 }
 .settings-status {display:inline-flex;align-items:center;max-width:100%;height:auto;min-height:var(--control-height)}
 .settings-toolbar>button:disabled {opacity:1;color:var(--muted-foreground)}
-.settings-toolbar>button:disabled:hover {background:color-mix(in srgb,var(--sidebar) 86%,transparent)}
-.settings-toolbar button:not([role=tab]):hover {background:var(--sidebar-accent)}
-.settings-filter [data-slot=input],.settings-toolbar .settings-filter [data-slot=input] {background:transparent;backdrop-filter:none;padding-left:32px;height:100%;border:0;box-shadow:none;font-size:13px;width:100%}
+.settings-floating-toolbar>button[data-slot=button]:hover {background:color-mix(in srgb,var(--sidebar-accent) 74%,transparent);color:var(--foreground)}
+.settings-toolbar>button:disabled:hover {background:var(--floating-tint)}
+.settings-main .settings-toolbar button:not([role=tab]):enabled:hover {background:var(--sidebar-accent)}
+.settings-filter [data-slot=input],.settings-main .settings-toolbar .settings-filter [data-slot=input] {background:transparent;backdrop-filter:none;padding-left:32px;height:100%;border:0;box-shadow:none;font-size:13px;width:100%}
 .settings-filter:focus-within {outline:2px solid color-mix(in srgb,var(--foreground) 15%,transparent)}
 .settings-nav [data-slot=scroll-area-viewport]{overflow-anchor:none}
 
@@ -1925,3 +1940,7 @@ input:disabled + .mcp-choice {opacity:.5}
   .package-artwork:is(:hover,:focus-visible) .package-open {opacity:1}
 }
 @media (prefers-reduced-motion:no-preference) {.package-open {transition:opacity 160ms ease}}
+
+.settings-main .loading-surface, .app-shell .loading-surface, .loading-surface {
+  background:var(--floating-tint);backdrop-filter:var(--floating-filter);
+}

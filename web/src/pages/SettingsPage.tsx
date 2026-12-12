@@ -280,9 +280,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
           <SettingsMobileNavigation panel={panel} onSelect={selectPanel} locked={preview} />
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 md:ml-auto">
-          <Button variant="ghost" onClick={onRestart} disabled={preview} aria-label="Restart session" className="restart-session-button h-9 rounded-xl"><RotateCcw className="size-3.5 shrink-0"/><span aria-hidden="true">Restart session</span></Button>
-        </div>
+        <Button variant="ghost" onClick={onRestart} disabled={preview} aria-label="Restart session" className="restart-session-button md:ml-auto h-9 rounded-xl"><RotateCcw className="size-3.5 shrink-0"/><span aria-hidden="true">Restart session</span></Button>
         <DesktopWindowControls/>
       </header>
       {(note || err) && (

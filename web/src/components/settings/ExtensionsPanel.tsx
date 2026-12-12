@@ -1,7 +1,6 @@
 import {SettingsFilter} from "./SettingsHeading";
 import type { GalleryPage, GalleryPackage } from "../../../../shared/marketplace";
-import { Skeleton } from "@/components/ui/skeleton";
-import { PanelSkeleton } from "@/components/ui/loading-shapes";
+import { galleryGrid, GallerySkeleton, ListSkeleton } from "@/components/ui/loading-shapes";
 import { SlidingTabs } from "@/components/ui/sliding-tabs";
 import { Download, ExternalLink, RefreshCw } from "lucide-react";
 import { SettingsHeading } from "./SettingsHeading";
@@ -23,7 +22,6 @@ type ConfigDraft = { source: string; scope: Scope; path: string | null; text: st
 
 const npmNameOf = (source: string) => source.startsWith("npm:") ? source.slice(4).replace(/@[^@/]+$/, "") : null;
 const monthly = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
-const galleryGrid = "grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr))]";
 
 function age(date?: string) {
   if (!date || !Number.isFinite(Date.parse(date))) return "";
@@ -42,16 +40,6 @@ function PackageArtwork({ pkg }: { pkg: GalleryPackage }) {
       src={pkg.preview} onError={() => setFailed(pkg.preview!)} />}
     <span className="package-open"><ExternalLink className="size-4"/>Open</span>
   </a>;
-}
-
-function GallerySkeleton() {
-  return <div className={galleryGrid}>{Array.from({ length: 6 }, (_, index) =>
-    <div key={index} className="settings-card flex flex-col gap-3">
-      <Skeleton className="aspect-[2/1] w-full rounded-xl"/>
-      <Skeleton className="h-5 w-3/5"/>
-      <Skeleton className="h-3 w-full"/><Skeleton className="h-3 w-4/5"/>
-      <div className="mt-4 flex items-center justify-between"><Skeleton className="h-3 w-2/5"/><Skeleton className="h-8 w-16"/></div>
-    </div>)}</div>;
 }
 
 export default function ExtensionsPanel({ cwd, projectPath, onRestart }: { cwd: string; projectPath?: string; onRestart: () => void }) {
@@ -240,7 +228,7 @@ export default function ExtensionsPanel({ cwd, projectPath, onRestart }: { cwd: 
       <SettingsHeading title="Installed packages" action={<div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" disabled={busy} onClick={() => void run("check-updates")}>Check updates</Button><Button variant="outline" size="sm" disabled={busy || !packages.length} onClick={() => void run("update")}>Update all</Button><Button variant="outline" size="sm" onClick={onRestart}>Reload session</Button></div>} />
       <Notice error={installedList.error} />
       {updates && updates.length > 0 && <p className="text-xs text-muted-foreground" role="status">Updates available: {updates.map(update => `${update.displayName} (${update.scope})`).join(", ")}</p>}
-      <SkeletonReveal loading={installedList.loading} skeleton={<PanelSkeleton panel="extensions" />} label="Loading installed packages">
+      <SkeletonReveal loading={installedList.loading} skeleton={<ListSkeleton/>} label="Loading installed packages">
         <div className="divide-y divide-border">
           {packages.map(pkg => <div key={`${pkg.source}-${pkg.scope}`} className="flex flex-wrap items-center gap-2 py-3">
             <div className="min-w-0 flex-1">
