@@ -59,7 +59,7 @@ export async function readModelConfig() {
 }
 
 export function validateProvider(value: any) {
-  if (typeof value?.id !== "string" || !PROVIDER_ID.test(value.id)) throw new Error("Use a provider ID made of letters, numbers, dashes, dots, or underscores");
+  if (typeof value?.id !== "string" || !PROVIDER_ID.test(value.id)) throw new Error("Use a provider name made of letters, numbers, dashes, dots, or underscores");
   let url: URL;
   try { url = new URL(value.baseUrl); } catch { throw new Error("Enter a valid provider base URL"); }
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error("Provider URL must use HTTP or HTTPS without embedded credentials");
@@ -97,6 +97,7 @@ export async function saveProvider(input: unknown) {
   return updateConfig(data => {
     const previous: any = data.providers?.[value.id] ?? {};
     const models = value.models.map((m: any) => ({ ...(previous.models ?? []).find((existing: any) => existing.id === m.id), ...m }));
+    if(previous.baseUrl && previous.baseUrl!==value.baseUrl && value.auth==="apiKey" && !value.apiKey?.trim())throw Error("Enter the key for the new endpoint.");
     const next = { ...previous, baseUrl: value.baseUrl, api: value.api, models };
     delete next.auth;
     delete next.discovery;
@@ -141,6 +142,7 @@ export async function discoverProviderModels(input:any) {
     else if(anthropic)headers["x-api-key"]=key;
     else headers.authorization="Bearer "+key;
   }
+  if(anthropic && url.pathname.replace(/\/+$/,"")==="")url.pathname="/v1";
   url.pathname=url.pathname.replace(/\/+$/,"").replace(/\/models$/,"")+"/models";
   const response=await fetch(url,{headers,redirect:"error",signal:AbortSignal.timeout(12000)}).catch(()=>{
     throw Error("Could not reach the model catalog. Check the URL and provider availability.");

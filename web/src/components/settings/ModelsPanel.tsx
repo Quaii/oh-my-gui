@@ -29,16 +29,22 @@ export function ModelRolesPanel({ chatKey, settings, settingsLoading=false, onSa
   return <section className="settings-card-stack"><SettingsHeading title="Model for GUI workflows" description="Pi has no native model roles. The GUI uses a small model for follow-up suggestions; classifier routing picks its own model in Routing." /><Notice error={error} text={saved ? "Saved. New suggestion requests use this model." : ""} /><SkeletonReveal loading={loading || settingsLoading} skeleton={<ModelsSkeleton/>} label="Loading available models"><div className="settings-stack"><div className="settings-card settings-card-list divide-y divide-border"><div className="grid gap-3 py-4 lg:grid-cols-[100px_minmax(0,1fr)_128px]"><Label>Smol</Label><div className="flex min-w-0 gap-2"><div className="min-w-0 flex-1"><ModelPicker models={data?.models || []} {...value} label="Smol model for suggestions" onChange={(provider, modelId) => setSmol(`${provider}/${modelId}${value.thinking === "inherit" ? "" : ":" + value.thinking}`)} /></div>{roles.smol && <Button variant="ghost" size="sm" onClick={() => setSmol("")}>Reset</Button>}</div><ThinkingPicker value={value.thinking} label="Smol thinking level" onChange={thinking => { if (!value.modelId) return; setSmol(`${value.provider}/${value.modelId}${thinking === "inherit" ? "" : ":" + thinking}`); }} /></div></div><Button className="self-start" disabled={busy} onClick={async () => { setBusy(true); try { await onSave("modelRoles", roles); setSaved(true); } finally { setBusy(false); } }}>{busy ? "Saving…" : "Save"}</Button></div></SkeletonReveal></section>;
 }
 
-const newProvider = () => ({ id: "", originalId: "", baseUrl: "http://127.0.0.1:1234/v1", api: "openai-completions", auth: "none", apiKey: "", apiKeyConfigured: false, models: [] as any[] });
+const newProvider = () => ({ id: "", originalId: "", baseUrl: "", api: "openai-completions", auth: "apiKey", apiKey: "", apiKeyConfigured: false, models: [] as any[] });
+const providerName=(name:string)=>name.trim().replace(/\s+/g,"-");
+const protocols=[
+ ["OpenAI compatible","openai-completions","openai"],
+ ["Anthropic","anthropic-messages","anthropic"],
+ ["Google Gemini","google-generative-ai","google"]
+];
 const presets=[
   ["LM Studio","lm-studio","http://127.0.0.1:1234/v1","openai-completions"],
   ["Ollama","ollama","http://127.0.0.1:11434/v1","openai-completions"],
   ["OpenAI","openai","https://api.openai.com/v1","openai-responses"],
-  ["Anthropic","anthropic","https://api.anthropic.com/v1","anthropic-messages"],
+  ["Anthropic","anthropic","https://api.anthropic.com","anthropic-messages"],
   ["Gemini","google","https://generativelanguage.googleapis.com/v1beta","google-generative-ai"],
   ["OpenRouter","openrouter","https://openrouter.ai/api/v1","openai-completions"]
 ];
-function Catalog({draft,change}:{draft:any;change:(models:any[])=>void}){
+function Catalog({draft,change}:{draft:any;change:(models:any[],automatic?:boolean)=>void}){
   const mounted=useRef(false);
   useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
   const [results,setResults]=useState<any[]>([]);
@@ -50,23 +56,38 @@ function Catalog({draft,change}:{draft:any;change:(models:any[])=>void}){
   const matches=results.filter(m=>(m.name+" "+m.id).toLowerCase().includes(query.trim().toLowerCase()));
   const available=matches.filter(m=>!registered.has(m.id));
   const capacity=100-draft.models.length;
-  async function load(){
+  const timer=useRef<number|undefined>(undefined);
+  // Connection edits remount this catalog. Never auto-use a stored credential.
+  useEffect(()=>{
+    if(draft.originalId && !draft.apiKey)return;
+    if(!["openai-completions","openai-responses","anthropic-messages","google-generative-ai","mistral-conversations"].includes(draft.api))return;
+    if(!URL.canParse(draft.baseUrl))return;
+    const url=new URL(draft.baseUrl);
+    if(!url.hostname.includes(".") && !["localhost","[::1]"].includes(url.hostname))return;
+    const key=draft.apiKey?.trim();
+    if(key && (/^[A-Z][A-Z0-9_]*$/.test(key)||key.startsWith("!")))return;
+    timer.current=window.setTimeout(()=>void load(true),650);
+    return ()=>window.clearTimeout(timer.current);
+  },[]);
+  async function load(automatic=false){
+    window.clearTimeout(timer.current);
     setBusy(true);setError("");setQuery("");
     try{
       const {id,originalId,baseUrl,api,auth,apiKey}=draft;
-      const {models}=await post("/api/model-config/discover",{id,originalId,baseUrl:baseUrl.trim(),api,auth,apiKey});
+      const publicLookup=automatic && !apiKey?.trim() && auth==="apiKey";
+      const {models}=await post("/api/model-config/discover",{id,originalId,baseUrl:baseUrl.trim(),api,auth:publicLookup?'none':auth,apiKey});
       if(!mounted.current)return;
       setResults(models);setLoaded(true);
       const additions=models.filter((m:any)=>!registered.has(m.id));
-      if(!originalId && !draft.models.length && additions.length<=capacity)change(additions);
-    }catch(e){setError(e instanceof Error?e.message:"Unable to load models.");}
+      if(!originalId && !draft.models.length && additions.length<=capacity)change(additions,true);
+    }catch(e){if(!mounted.current || (automatic && draft.auth==="apiKey" && !draft.apiKey?.trim()))return;setError(e instanceof Error?e.message:"Unable to load models.");}
     finally{setBusy(false);}
   }
   return <section className="space-y-3 rounded-xl bg-secondary/50 p-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><h3 className="text-sm font-medium">Model catalog</h3>
         <p className="text-xs text-muted-foreground">{loaded?results.length+" available · "+draft.models.length+" selected":"Fetch models and their published limits from this endpoint."}</p></div>
-      <Button size="sm" variant="outline" disabled={busy||!draft.baseUrl} onClick={load}>{busy?"Connecting…":loaded?"Refresh":"Find models"}</Button>
+      <Button size="sm" variant="outline" disabled={busy||!draft.baseUrl} onClick={()=>void load()}>{busy?"Connecting…":loaded?"Refresh":"Find models"}</Button>
     </div>
     <Notice error={error}/>
     {loaded && <>
@@ -92,11 +113,20 @@ export function CustomProvidersPanel({ onRestart }: { onRestart: () => void }) {
   const [draft, setDraft] = useState<any>(null); const [busy, setBusy] = useState(false); const [failure, setFailure] = useState(""); const [notice, setNotice] = useState("");
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [connection,setConnection]=useState(0);
-  const connect=(patch:any)=>{setConnection(v=>v+1);setDraft({...draft,...patch});};
+  const autoModels=useRef(new Set<any>());
+  const connect=(patch:any)=>{
+    const next={...draft,...patch};
+    if(patch.baseUrl!==undefined && draft.baseUrl && patch.baseUrl!==draft.baseUrl){
+      next.apiKey="";next.apiKeyConfigured=false;
+    }
+    if(!draft.originalId && !patch.models)next.models=draft.models.filter((m:any)=>!autoModels.current.has(m));
+    autoModels.current.clear();
+    setConnection(v=>v+1);setDraft(next);
+  };
   const hasModels = draft && draft.models.length > 0;
   async function save() {
     setBusy(true); setFailure("");
-    try { setData(await put("/api/model-config", {...draft,id:draft.id.trim(),baseUrl:draft.baseUrl.trim(),models:draft.models.map((m:any)=>({...m,id:m.id.trim(),name:m.name?.trim()||m.id.trim()}))})); setDraft(null); setNotice("Provider saved. Restart the session to refresh its model catalog."); } catch (e: any) { setFailure(e.message); } finally { setBusy(false); }
+    try { setData(await put("/api/model-config", {...draft,id:providerName(draft.id),baseUrl:draft.baseUrl.trim(),models:draft.models.map((m:any)=>({...m,id:m.id.trim(),name:m.name?.trim()||m.id.trim()}))})); setDraft(null); setNotice("Provider saved. Restart the session to refresh its model catalog."); } catch (e: any) { setFailure(e.message); } finally { setBusy(false); }
   }
   async function remove() {
     setBusy(true);
@@ -113,25 +143,30 @@ export function CustomProvidersPanel({ onRestart }: { onRestart: () => void }) {
     }
   }
   return <section className="settings-card-stack"><SettingsHeading title="Custom API providers" description="Connect an API endpoint. Saved keys stay on this device." action={<Button variant="outline" size="sm" onClick={() => { setDraft(newProvider()); setFailure(""); }}><Plus className="size-4" />Add provider</Button>} /><Notice error={error} text={notice} /><SkeletonReveal loading={loading} skeleton={<CustomProvidersSkeleton/>} label="Loading provider configuration"><div className="settings-card-stack">{data?.providers.map((p: any) => <button key={p.id} onClick={() => { setDraft({ ...p, originalId: p.id, models: [...p.models], apiKey: "" }); setFailure(""); }} className="settings-card settings-card-action flex w-full items-center gap-3 text-left transition-colors"><ProviderIcon provider={p.id} website={p.baseUrl} className="size-6" /><div className="min-w-0 flex-1"><span className="block text-sm font-medium">{p.id}</span><span className="mt-1 block truncate text-xs text-muted-foreground">{p.baseUrl}</span></div><span className="text-xs text-muted-foreground">{p.models.length} models</span></button>)}</div>{!data?.providers.length && <div className="settings-card border-dashed text-sm text-muted-foreground">Add a local OpenAI-compatible server, Ollama, LM Studio, or a custom endpoint.</div>}{notice && <Button variant="outline" size="sm" className="mt-4" onClick={onRestart}>Restart session</Button>}</SkeletonReveal>
-    <Dialog open={!!draft} onOpenChange={v => { if (!v && !busy) { setConfirmRemove(false); setDraft(null); } }}><DialogContent className="provider-config-dialog max-h-[85vh] max-w-2xl overflow-y-auto overflow-x-hidden"><DialogHeader><DialogTitle>{confirmRemove ? "Remove provider?" : draft?.originalId ? "Edit provider" : "Add provider"}</DialogTitle><DialogDescription>{confirmRemove ? `Remove ${draft?.originalId} and its model registrations from Pi. Files stored by the provider stay on disk.` : "Choose a preset or enter an API endpoint. Review the models before saving."}</DialogDescription></DialogHeader><Notice error={failure} />{confirmRemove ? <DialogFooter>
+    <Dialog open={!!draft} onOpenChange={v => { if (!v && !busy) { setConfirmRemove(false); setDraft(null); } }}><DialogContent className="provider-config-dialog max-h-[85vh] max-w-2xl overflow-y-auto overflow-x-hidden"><DialogHeader><DialogTitle>{confirmRemove ? "Remove provider?" : draft?.originalId ? "Edit provider" : "Add provider"}</DialogTitle><DialogDescription>{confirmRemove ? `Remove ${draft?.originalId} and its model registrations from Pi. Files stored by the provider stay on disk.` : "Choose the protocol your endpoint supports. Review the detected models before saving."}</DialogDescription></DialogHeader><Notice error={failure} />{confirmRemove ? <DialogFooter>
       <Button variant="outline" autoFocus disabled={busy} onClick={() => { setConfirmRemove(false); setFailure(""); }}>Cancel</Button>
       <Button variant="destructive" disabled={busy} onClick={remove}>{busy ? "Removing…" : "Remove provider"}</Button>
     </DialogFooter> : draft && <div className="space-y-5">
-      {!draft.originalId && <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{presets.map(([label,id,baseUrl,api])=>
+      {!draft.originalId && <><Label>Compatible with</Label>
+      <div className="grid gap-2 sm:grid-cols-3">{protocols.map(([label,api,icon])=>
+        <Button key={api} variant={draft.api===api || (icon==="openai" && draft.api==="openai-responses")?"default":"outline"}
+          onClick={()=>connect({api})}><ProviderIcon provider={icon}/>{label}</Button>)}</div>
+      <details><summary className="cursor-pointer text-sm text-muted-foreground">Use a provider preset</summary>
+      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">{presets.map(([label,id,baseUrl,api])=>
         <Button key={id} size="sm" variant={draft.baseUrl===baseUrl?"secondary":"outline"} onClick={()=>connect({...newProvider(),id,baseUrl,api,auth:baseUrl.startsWith("https:")?"apiKey":"none"})}>
           <ProviderIcon provider={id}/>{label}
-        </Button>)}</div>}
-      <label className="block space-y-2 text-[13px] font-medium">Provider ID<Input disabled={!!draft.originalId} value={draft.id} onChange={e => connect({id:e.target.value})} placeholder="local-studio" /></label>
+        </Button>)}</div></details></>}
+      <label className="block space-y-2 text-[13px] font-medium">Provider name<Input disabled={!!draft.originalId} value={draft.id} onChange={e => setDraft({...draft,id:e.target.value})} placeholder="My provider" /></label>
       <label className="block space-y-2 text-[13px] font-medium">Base URL<Input value={draft.baseUrl} onChange={e => connect({baseUrl:e.target.value})} placeholder="http://127.0.0.1:1234/v1" /></label>
       <div className="grid gap-4 sm:grid-cols-2"><div><Label className="mb-2">API protocol</Label><Select value={draft.api} onValueChange={api => connect({api})}><SelectTrigger aria-label="API protocol"><SelectValue /></SelectTrigger><SelectContent>{data?.apis.map((api: string) => <SelectItem key={api} value={api}>{api}</SelectItem>)}</SelectContent></Select></div><div><Label className="mb-2">Authentication</Label><Select value={draft.auth} onValueChange={auth => connect({auth,apiKey:""})}><SelectTrigger aria-label="Provider authentication"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">None — local endpoint</SelectItem><SelectItem value="apiKey">API key / environment variable</SelectItem></SelectContent></Select></div></div>
       {draft.auth === "apiKey" && <label className="block space-y-2 text-[13px] font-medium">API key or environment variable name<Input type="password" autoComplete="new-password" value={draft.apiKey} onChange={e => connect({apiKey:e.target.value})} placeholder={draft.apiKeyConfigured ? "Leave blank to keep the saved key" : "MY_PROVIDER_API_KEY"} /></label>}
-      <Catalog key={connection} draft={draft} change={models=>setDraft((current:any)=>current && current.models===draft.models?{...current,models}:current)}/>
+      <Catalog key={connection} draft={draft} change={(models,automatic)=>{if(automatic)autoModels.current=new Set(models);setDraft((current:any)=>current && current.models===draft.models?{...current,models}:current);}}/>
       <section><div className="mb-3 flex items-center justify-between"><Label>Selected models ({draft.models.length})</Label><Button disabled={draft.models.length>=100} variant="outline" size="sm" onClick={() => setDraft({ ...draft, models: [...draft.models, { id: "", name: "", contextWindow: 128000, maxTokens: 16384, reasoning: false, input: ["text"] }] })}><Plus className="size-3" />Add manually</Button></div>{draft.models.map((m: any, i: number) => <details key={i} className="mb-2 space-y-3 rounded-xl bg-secondary/50 p-3" ref={el=>{if(el&&!m.id)el.open=true;}}><summary className="cursor-pointer truncate text-sm">{m.name||m.id||"New model"}</summary><Input aria-label={`Model ${i + 1} ID`} value={m.id} onChange={e => setDraft({ ...draft, models: draft.models.map((x: any, j: number) => j === i ? { ...x, id: e.target.value, name: !x.name || x.name===x.id ? e.target.value : x.name } : x) })} placeholder="Model ID, e.g. qwen3-coder" /><Input aria-label="Display name" placeholder="Display name" value={m.name||""} onChange={e=>setDraft({...draft,models:draft.models.map((x:any,j:number)=>i===j?{...x,name:e.target.value}:x)})}/><div className="grid grid-cols-2 gap-3">{["contextWindow", "maxTokens"].map(k => <label key={k} className="text-xs text-muted-foreground">{k === "contextWindow" ? "Context window" : "Max output tokens"}<Input className="mt-1" type="number" min={1} placeholder="Pi default" value={m[k] || ""} onChange={e => setDraft({ ...draft, models: draft.models.map((x: any, j: number) => j === i ? { ...x, [k]: e.target.value ? Number(e.target.value) : undefined } : x) })} /></label>)}</div><label className="flex items-center justify-between text-xs">Supports thinking<Switch checked={!!m.reasoning} onCheckedChange={v => setDraft({ ...draft, models: draft.models.map((x: any, j: number) => j === i ? { ...x, reasoning: v } : x) })} aria-label={`Model ${i + 1} supports thinking`} /></label><Button variant="ghost" size="sm" onClick={() => setDraft({ ...draft, models: draft.models.filter((_: any, j: number) => j !== i) })}>Remove model</Button></details>)}</section>
-      {!draft.originalId && data?.providers.some((p:any)=>p.id===draft.id.trim()) && <Notice error="This ID already exists. Edit the existing provider or choose a new ID."/>}
+      {!draft.originalId && data?.providers.some((p:any)=>p.id===providerName(draft.id)) && <Notice error="This provider name is taken. Edit the existing provider or choose another name."/>}
       {!hasModels && draft.originalId && <p className="text-xs text-muted-foreground">To remove the last model, remove the provider.</p>}
       <DialogFooter className="sm:justify-between">
         {draft.originalId && <Button variant="ghost" className="text-destructive" disabled={busy} onClick={() => { setFailure(""); setConfirmRemove(true); }}>Remove provider</Button>}
-        <Button className="sm:ml-auto" onClick={save} disabled={busy || !draft.id.trim() || !draft.baseUrl.trim() || !hasModels || draft.models.some((m:any)=>!m.id.trim()) || (!draft.originalId && data?.providers.some((p:any)=>p.id===draft.id.trim()))}>{busy ? "Saving…" : "Save provider"}</Button>
+        <Button className="sm:ml-auto" onClick={save} disabled={busy || (draft.auth==="apiKey" && !draft.apiKeyConfigured && !draft.apiKey?.trim()) || !providerName(draft.id) || !draft.baseUrl.trim() || !hasModels || draft.models.some((m:any)=>!m.id.trim()) || (!draft.originalId && data?.providers.some((p:any)=>p.id===providerName(draft.id)))}>{busy ? "Saving…" : "Save provider"}</Button>
       </DialogFooter>
     </div>}</DialogContent></Dialog>
   </section>;
