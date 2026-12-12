@@ -1,5 +1,7 @@
 # OMP GUI coverage audit
 
+> For the current Pi integration, see the [0.2.0 desktop audit](docs/desktop-0.2-audit.md). It distinguishes available commands from visible controls and includes Windows performance measurements.
+
 > **Pi branch note (tauri-pi):** this document is the historical OMP-era audit. The
 > runtime bridge is now the in-process Pi SDK ([server/src/sdk-bridge.ts](server/src/sdk-bridge.ts));
 > [server/src/pi.ts](server/src/pi.ts) is retained only for optional Pi CLI operations.
