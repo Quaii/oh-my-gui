@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { get, put } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import { Dialog,DialogContent,DialogTitle,DialogDescription } from "@/components/ui/dialog";
 import { SkeletonReveal, SettingsSkeleton } from "@/components/ui/skeleton-reveal";
 import { useRemote, Notice } from "./ManagementShared";
 import { post } from "@/lib/api";
@@ -18,7 +19,8 @@ type ContextCatalog = {
 };
 
 export default function ContextFilesPanel({ cwd, onRestart, chatKey }: { cwd: string; onRestart: () => void; chatKey?: string | null }) {
-  const { data, loading, error } = useRemote(`/api/context?cwd=${encodeURIComponent(cwd)}`);
+  const [expanded,setExpanded]=useState(false);
+  const { data, loading, error, setData } = useRemote(`/api/context?cwd=${encodeURIComponent(cwd)}`);
   const [catalog, setCatalog] = useState<ContextCatalog | null>(null);
   const [catalogError, setCatalogError] = useState("");
   useEffect(() => {
@@ -33,19 +35,50 @@ export default function ContextFilesPanel({ cwd, onRestart, chatKey }: { cwd: st
   const [fileLoading, setFileLoading] = useState(false); const [busy, setBusy] = useState(false); const [notice, setNotice] = useState(""); const [failure, setFailure] = useState("");
   useEffect(() => { if (data?.files?.length && !id) setId(data.files[0].id); }, [data]);
   useEffect(() => {
-    if (!id) return; let active = true; setFileLoading(true); setFailure("");
+    if (!id) return; let active = true; setFileLoading(true); setFailure("");setText("");setOriginal("");
     get(`/api/context/file?cwd=${encodeURIComponent(cwd)}&id=${encodeURIComponent(id)}`).then(result => { if (active) { setText(result.text); setOriginal(result.text); } }).catch(e => active && setFailure(e.message)).finally(() => active && setFileLoading(false));
     return () => { active = false; };
   }, [id, cwd]);
   async function save() {
     setBusy(true); setFailure("");
-    try { await put("/api/context/file", { cwd, id, text }); setOriginal(text); setNotice("Saved with a .bak backup. Restart the session to load the updated context."); } catch (e: any) { setFailure(e.message); } finally { setBusy(false); }
+    try { await put("/api/context/file", { cwd, id, text }); setOriginal(text); setData({...data,files:data.files.map((f:any)=>f.id===id?{...f,exists:true}:f)}); setNotice("Saved with a .bak backup. Restart the session to load the updated context."); } catch (e: any) { setFailure(e.message); } finally { setBusy(false); }
   }
+  const unsaved=text!==original;
+  async function toggle(file:any,enabled:boolean){
+    setBusy(true);setFailure("");setNotice("");
+    try{
+      const changed=await put("/api/context/file",{cwd,id:file.id,enabled});
+      setData({...data,files:data.files.map((item:any)=>item.id===file.id?changed:item)});
+      if(id===file.id)setId(changed.id);
+      setNotice("Restart the session to apply the prompt change.");
+    }catch(e:any){setFailure(e.message)}finally{setBusy(false)}
+  }
+  const editor=(large:boolean)=><Textarea aria-label="Context file content" value={text} disabled={busy||fileLoading||!id}
+    onChange={e=>setText(e.target.value)} spellCheck={false} style={{fieldSizing:"fixed",height:large?"64vh":"12rem",resize:"none",overflowY:"auto"} as React.CSSProperties}
+    className="font-mono text-[13px] leading-relaxed"/>;
+  const saveButton=<Button disabled={busy||fileLoading||!id||!unsaved} onClick={save}>{busy?"Saving…":"Save file"}</Button>;
   return <section className="settings-stack"><Notice error={error || failure} text={notice} /><SkeletonReveal loading={loading} skeleton={<PanelSkeleton panel="context-files"/>} label="Loading context files"><div className="settings-card settings-card-stack">
-    <div className="flex flex-wrap items-center gap-3"><Select value={id} onValueChange={setId}><SelectTrigger className="w-full max-w-sm" aria-label="Context or prompt file"><SelectValue placeholder="Choose a context file" /></SelectTrigger><SelectContent>{data?.files?.map((f: any) => <SelectItem key={f.id} value={f.id}>{f.scope === "user" ? "User" : "Project"} · {f.name}{f.exists ? "" : " (create)"}</SelectItem>)}</SelectContent></Select><span className="text-xs text-muted-foreground">{text !== original ? "Unsaved changes" : "Saved"}</span></div>
-    <SkeletonReveal loading={fileLoading} skeleton={<PanelSkeleton panel="context-files"/>} label="Reading context file"><Textarea aria-label="Context file content" value={text} onChange={e => setText(e.target.value)} rows={16} spellCheck={false} className="min-h-80 resize-y font-mono text-[12px] leading-relaxed" /></SkeletonReveal>
-    <div className="flex gap-2"><Button disabled={busy || fileLoading || !id || text === original} onClick={save}>{busy ? "Saving…" : "Save file"}</Button><Button variant="outline" onClick={onRestart}>Restart session</Button></div>
-    <p className="text-xs leading-relaxed text-muted-foreground">Pi discovers these user and project files (AGENTS.md, CLAUDE.md) and prompt templates according to your context settings.</p>
+    <h2 className="settings-heading-title">Rules and local prompts</h2>
+    <div className="max-h-60 overflow-y-auto">
+      {data?.files?.map((file:any)=><div key={file.id} className={"flex items-center gap-3 rounded-xl px-3 "+(file.id===id?"bg-secondary":"hover:bg-secondary/50")}>
+        <button className="min-w-0 flex-1 truncate py-3 text-left text-sm" disabled={busy||fileLoading||unsaved}
+          aria-pressed={file.id===id} onClick={()=>{setId(file.id);setNotice("");}}>
+          <span className="mr-3 inline-block w-14 text-xs text-muted-foreground">{file.scope==="user"?"User":"Project"}</span>
+          {file.name}{!file.exists?" · Create":""}
+        </button>
+        {file.template && <Switch aria-label={"Enable "+file.name} checked={file.enabled} disabled={busy||fileLoading||unsaved} onCheckedChange={v=>toggle(file,v)}/>}
+      </div>)}
+    </div>
+    <div className="flex items-center justify-between gap-3">
+      <span className="truncate text-sm font-medium">{data?.files?.find((f:any)=>f.id===id)?.name}{unsaved?" · Unsaved changes":""}</span>
+      <Button variant="secondary" disabled={fileLoading||!id} onClick={()=>setExpanded(true)}>Expand editor</Button>
+    </div>
+    <SkeletonReveal loading={fileLoading} skeleton={<SettingsSkeleton rows={2}/>} label="Reading context file">{editor(false)}</SkeletonReveal>
+    <div className="flex flex-wrap gap-2">{saveButton}{unsaved&&<Button variant="ghost" disabled={busy} onClick={()=>setText(original)}>Discard changes</Button>}<Button variant="outline" disabled={busy||unsaved} onClick={onRestart}>Restart session</Button></div>
+    <Dialog open={expanded} onOpenChange={setExpanded}><DialogContent className="w-[90vw] sm:max-w-[90vw] max-h-[92vh] overflow-y-auto">
+      <DialogTitle>Prompt editor</DialogTitle><DialogDescription>{data?.files?.find((f:any)=>f.id===id)?.path}</DialogDescription>
+      {editor(true)}<Notice error={failure} text={notice}/><div className="flex gap-2">{saveButton}<Button variant="secondary" onClick={()=>setExpanded(false)}>Collapse</Button></div>
+    </DialogContent></Dialog>
   </div></SkeletonReveal>
   {chatKey && <div className="settings-card settings-card-stack">
     <h2 className="settings-heading-title">Loaded in this session</h2>

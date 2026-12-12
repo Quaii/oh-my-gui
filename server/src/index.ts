@@ -359,7 +359,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     }
     if (p === "/api/context/file") {
       const body = req.method === "PUT" ? await readBody(req) : {};
-      json(res, 200, await contextFile(String(body.cwd || url.searchParams.get("cwd") || process.cwd()), String(body.id || url.searchParams.get("id") || ""), req.method === "PUT" ? String(body.text ?? "") : undefined));
+      json(res, 200, await contextFile(String(body.cwd || url.searchParams.get("cwd") || process.cwd()), String(body.id || url.searchParams.get("id") || ""), req.method === "PUT" && typeof body.text==="string" ? body.text : undefined, body.enabled));
       return true;
     }
     if (p === "/api/project") {

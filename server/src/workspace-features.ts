@@ -10,29 +10,45 @@ export function runCommand(bin: string, args: string[], cwd?: string, timeout = 
 
 export async function contextFiles(cwd: string) {
   const roots = [{ scope: "project", root: path.resolve(cwd) }, { scope: "user", root: AGENT_DIR }];
-  const files: { id: string; scope: string; name: string; path: string; exists: boolean }[] = [];
+  const files: { id: string; scope: string; name: string; path: string; exists: boolean; template:boolean; enabled:boolean }[] = [];
   for (const { scope, root } of roots) {
     const names = ["AGENTS.md", "CLAUDE.md", ...(scope === "user" ? ["AGENTS.override.md"] : [])];
     const promptDir = path.join(root, scope === "project" ? ".pi/prompts" : "prompts");
     const prompts = await fs.readdir(promptDir, { withFileTypes: true }).catch(() => []);
-    for (const prompt of prompts.slice(0, 100)) if (prompt.isFile() && prompt.name.endsWith(".md")) names.push(path.relative(root, path.join(promptDir, prompt.name)));
+    for (const prompt of prompts) if (prompt.isFile() && /\.md(?:\.disabled)?$/.test(prompt.name)) names.push(path.relative(root, path.join(promptDir, prompt.name)));
     for (const name of names) {
       const file = path.join(root, name);
       const stat = await fs.lstat(file).catch(() => null);
       // Editing a symlink could write outside the selected project/user context roots.
       if (stat?.isSymbolicLink()) continue;
-      files.push({ id: Buffer.from(`${scope}:${name}`).toString("base64url"), scope, name, path: file, exists: !!stat?.isFile() });
+      files.push({ id: Buffer.from(`${scope}:${name}`).toString("base64url"), scope, name:name.replace(/\.disabled$/,""), template:path.dirname(name)!==".", enabled:!name.endsWith(".disabled"), path: file, exists: !!stat?.isFile() });
     }
   }
   return files;
 }
-export async function contextFile(cwd: string, id: string, text?: string) {
+export async function contextFile(cwd: string, id: string, text?: string, enabled?: boolean) {
   const file = (await contextFiles(cwd)).find(entry => entry.id === id);
   if (!file) throw new Error("Choose a listed context file");
   const realRoot = await fs.realpath(file.scope === "project" ? cwd : AGENT_DIR);
   const parent = await fs.realpath(path.dirname(file.path)).catch(() => path.dirname(file.path));
   const relative = path.relative(realRoot, parent);
   if (relative.startsWith("..") || path.isAbsolute(relative)) throw new Error("Context file is outside the selected root");
+  if (enabled !== undefined) {
+    if(!file.template || !file.exists || typeof enabled!=="boolean") throw Error("Choose a local prompt template.");
+    if(file.enabled!==enabled){
+      const target=enabled?file.path.slice(0,-".disabled".length):file.path+".disabled";
+      // Link first so a different template at the destination can never be overwritten.
+      await fs.link(file.path,target).catch(error=>{
+        if(error.code==="EEXIST")throw Error("A template with that name already exists.");
+        throw error;
+      });
+      await fs.unlink(file.path);
+      const updated=(await contextFiles(cwd)).find(entry=>entry.path===target);
+      if(!updated)throw Error("Refresh the prompt list.");
+      return updated;
+    }
+    return file;
+  }
   if (text !== undefined) {
     if (Buffer.byteLength(text) > 512_000) throw new Error("Context file is too large");
     await fs.mkdir(path.dirname(file.path), { recursive: true });
