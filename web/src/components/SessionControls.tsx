@@ -29,6 +29,20 @@ export function SessionControls({ chatKey, sessionId, count, locked, features }:
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [restore, setRestore] = useState("");
+  const [preview, setPreview] = useState<{current: string; restored: string | null}>();
+  async function reviewRestore(id: string) {
+    const token = ++sequence.current;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await post("/api/cmd", { key: chatKey, cmd: { type: "session_controls", sessionId, action: "preview", id } });
+      if (!result.ok) throw new Error(result.error);
+      if (token !== sequence.current) return;
+      setPreview(result.data);
+      setRestore(id);
+    } catch (e) { if (token === sequence.current) setError((e as Error).message); }
+    finally { if (token === sequence.current) setBusy(false); }
+  }
   const [message, setMessage] = useState("");
   const [kind, setKind] = useState<JobKind>();
   const [inputs, setInputs] = useState<Partial<Record<JobKind, string>>>({});
@@ -127,9 +141,16 @@ export function SessionControls({ chatKey, sessionId, count, locked, features }:
                       <p className={note}>{change.added ? "Created" : "Edited"} · {new Date(change.created).toLocaleString()}</p>
                     </div>
                     {latest && !confirming && <Button size="sm" variant="outline" disabled={locked || busy || !!running}
-                      onClick={() => setRestore(change.id)}>Restore</Button>}
+                      onClick={() => void reviewRestore(change.id)}>Review restore</Button>}
                   </div>
-                  {confirming && latest && <>
+                  {confirming && latest && preview && <>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {[["On disk", preview.current], ["After restore", preview.restored ?? "File removed"]].map(([label, text]) =>
+                        <div className="min-w-0" key={label}>
+                          <p className={note}>{label}</p>
+                          <pre className="mt-1 max-h-52 overflow-auto rounded-lg bg-muted p-2 text-xs">{text}</pre>
+                        </div>)}
+                    </div>
                     <p className="break-words">{change.added ? "Remove " + change.file + " from disk?" : "Restore the previous version of " + change.file + " on disk?"}</p>
                     <div className="flex justify-end gap-2">
                       <Button size="sm" variant="ghost" onClick={() => setRestore("")}>Cancel</Button>

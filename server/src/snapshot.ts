@@ -10,7 +10,7 @@ export async function openSessionFile(client: RpcClient, sessionPath: string) {
 export async function readChatSnapshot(client: RpcClient) {
   await client.protocolReady;
   const [state, transcript] = await Promise.all([
-    client.send({ type: "get_state" }, 30_000),
+    client.send({ type: "get_state", light: true }, 30_000),
     readMessages(client),
   ]);
   if (!Array.isArray(transcript?.messages)) throw new Error("Pi returned an invalid transcript");

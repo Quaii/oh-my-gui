@@ -11,6 +11,7 @@
  * "record"/"event"/"ui_request"/"ready"/"exit" events, and command-shaped
  * responses. Pi runs inside this server process instead of a child process.
  */
+import { calculateCost } from "@earendil-works/pi-ai";
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -177,6 +178,12 @@ export class SdkBridge extends EventEmitter {
     this.key = key;
     this.cwd = cwd;
     this.setMaxListeners(0);
+  }
+
+  get busy(): boolean {
+    const session = this.#session;
+    return this.#restoring || this.#pendingUi.size > 0 ||
+      !!(session && this.#controls.get(session)?.jobs.running);
   }
 
   get alive(): boolean {
@@ -468,7 +475,10 @@ export class SdkBridge extends EventEmitter {
       setFooter: () => {},
       setHeader: () => {},
       setTitle: (title: string) => fire({ method: "setTitle", title }),
-      custom: async () => undefined,
+      custom: async () => {
+        fire({ method: "notify", notifyType: "warning", message: "This extension requires an interactive Pi terminal view." });
+        return undefined;
+      },
       pasteToEditor(text: string) { this.setEditorText(text); },
       setEditorText: (text: string) => fire({ method: "set_editor_text", text }),
       getEditorText: () => "",
@@ -520,6 +530,8 @@ export class SdkBridge extends EventEmitter {
       case "cancel":
         jobs.cancel(cmd.id);
         break;
+      case "preview":
+        return history.preview(String(cmd.id));
       case "restore":
         if (!policy || policy.mode === "readOnly" || policy.planning || !session.isIdle || jobs.running) {
           throw new Error("Exit read-only mode and wait for Pi and all background jobs to finish.");
@@ -537,13 +549,44 @@ export class SdkBridge extends EventEmitter {
     };
   }
 
-  #state() {
+  #sessionStats(session: AgentSession) {
+    const stats = session.getSessionStats();
+    let estimated = 0, unpriced = 0, requests = 0, total = 0;
+    const rates = new Map(session.modelRuntime.getAvailableSnapshot().map(model =>
+      [model.provider + "/" + model.id, model] as const));
+    for (const entry of session.sessionManager.getEntries() as any[]) {
+      const row = entry.type === "message" ? entry.message : entry;
+      const usage = row?.usage;
+      if (!usage) continue;
+      requests++;
+      const amount = typeof usage.cost === "number" ? usage.cost : usage.cost?.total;
+      if (Number.isFinite(amount) && usage.cost?.totalFromProvider === true) {
+        total += amount;
+        continue;
+      }
+      // Pi computes cost from rates when the provider did not send a bill.
+      let value = Number.isFinite(amount) ? amount : 0;
+      const rate = rates.get(row.provider + "/" + (row.model || row.modelId));
+      if (!value && rate?.cost) {
+        try { value = calculateCost(rate, { ...usage, cost: {} }).total; } catch { value = 0; }
+      }
+      if (Number.isFinite(value) && value > 0) {
+        estimated++;
+        total += value;
+      } else unpriced++;
+    }
+    return { ...stats, cost: total, pricing: { estimated, unpriced, requests } };
+  }
+
+  #state(includePrompt = false) {
     const session = this.#session;
     if (!session) return {};
     return {
       model: session.model,
       thinkingLevel: session.thinkingLevel,
       isStreaming: session.isStreaming,
+      isSettled: session.isIdle && !session.isRetrying,
+      isRetrying: session.isRetrying,
       isCompacting: session.isCompacting,
       steeringMode: session.steeringMode,
       followUpMode: session.followUpMode,
@@ -554,7 +597,7 @@ export class SdkBridge extends EventEmitter {
       messageCount: session.messages.length,
       pendingMessageCount: session.pendingMessageCount,
       // SDK extras the GUI displays (not part of the RPC state shape).
-      systemPrompt: session.systemPrompt,
+      ...(includePrompt ? { systemPrompt: session.systemPrompt } : {}),
       projectTrusted: session.settingsManager.isProjectTrusted(),
       trustOverride: this.#trustOverride,
       activeToolNames: session.getActiveToolNames(),
@@ -621,7 +664,7 @@ export class SdkBridge extends EventEmitter {
         return result;
       }
       case "get_state":
-        return this.#state();
+        return this.#state(!cmd.light);
       case "set_model": {
         const model = session.modelRuntime.getAvailableSnapshot().find((m: any) => m.provider === cmd.provider && m.id === cmd.modelId);
         if (!model) throw new Error(`Model not found: ${cmd.provider}/${cmd.modelId}`);
@@ -679,7 +722,7 @@ export class SdkBridge extends EventEmitter {
         session.abortBash();
         return {};
       case "get_session_stats":
-        return session.getSessionStats();
+        return this.#sessionStats(session);
       case "export_html":
         return { path: await session.exportToHtml(cmd.outputPath) };
       case "switch_session": {
@@ -704,6 +747,24 @@ export class SdkBridge extends EventEmitter {
       case "get_entries": {
         const manager = session.sessionManager;
         let entries = manager.getEntries();
+        // Linear histories only need IDs for restore. Branched histories also
+        // need the alternate messages for the version picker.
+        if (cmd.transcriptIndex) {
+          const parents = new Set();
+          const branched = entries.some(entry => {
+            if (entry.type !== "message" || entry.message.role !== "user") return false;
+            if (parents.has(entry.parentId)) return true;
+            parents.add(entry.parentId);
+            return false;
+          });
+          if (!branched) return {
+            leafId: manager.getLeafId(),
+            entries: entries.flatMap(entry => entry.type === "message"
+              ? [{ type: entry.type, id: entry.id, parentId: entry.parentId,
+                  message: { role: entry.message.role, timestamp: entry.message.timestamp } }]
+              : []),
+          };
+        }
         if (cmd.since !== undefined) {
           const index = entries.findIndex((entry: any) => entry.id === cmd.since);
           if (index === -1) throw new Error(`Entry not found: ${cmd.since}`);
@@ -761,10 +822,27 @@ export class SdkBridge extends EventEmitter {
         for (const template of session.promptTemplates) {
           commands.push({ name: template.name, description: template.description, source: "prompt", sourceInfo: template.sourceInfo });
         }
-        for (const skill of session.resourceLoader.getSkills().skills) {
+        if (session.settingsManager.getSettings().enableSkillCommands !== false) for (const skill of session.resourceLoader.getSkills().skills) {
           commands.push({ name: `skill:${skill.name}`, description: skill.description, source: "skill", sourceInfo: skill.sourceInfo });
         }
         return { commands };
+      }
+      case "get_session_preferences": {
+        const settings = session.settingsManager;
+        const global = settings.getGlobalSettings();
+        const project = settings.isProjectTrusted() ? settings.getProjectSettings() : {};
+        const effective = settings.getSettings();
+        // Keep extension payloads and private provider data out of this view.
+        const keys = ["defaultModel", "defaultProvider", "defaultThinkingLevel", "steeringMode",
+          "followUpMode", "compaction.enabled", "retry.enabled", "enableSkillCommands"];
+        const value = (obj: any, key: string) => key.split(".").reduce((v, part) => v?.[part], obj);
+        const live: Record<string, unknown> = {
+          defaultModel: session.model?.id, defaultProvider: session.model?.provider,
+          defaultThinkingLevel: session.thinkingLevel, steeringMode: session.steeringMode,
+          followUpMode: session.followUpMode, "compaction.enabled": session.autoCompactionEnabled,
+        };
+        return keys.map(key => ({ key, global: value(global, key), project: value(project, key),
+          current: live[key] ?? value(effective, key) }));
       }
       case "get_context_catalog": {
         // Authoritative loaded context from the live session's resource loader.

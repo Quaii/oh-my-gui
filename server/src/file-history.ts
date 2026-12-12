@@ -127,7 +127,7 @@ export class FileHistory {
     } catch (error) { this.notice = "File history or check unavailable. " + (error as Error).message; }
   }
 
-  async restore(id: string) {
+  private async checkpoint(id: string) {
     if (!this.persistent) throw new Error("File history is disabled.");
     const entry = this.use(db => db.prepare(`SELECT * FROM history AS h WHERE session=? AND root=? AND id=?
       AND NOT EXISTS (SELECT 1 FROM history newer WHERE newer.session=h.session AND newer.root=h.root
@@ -137,6 +137,16 @@ export class FileHistory {
     const root = await fs.realpath(this.root);
     const current = await inspect(root, path.resolve(root, entry.file));
     if (current.version !== entry.version) throw new Error("File changed on disk. Restore the latest change first or review the file manually.");
+    return { root, entry, current };
+  }
+
+  async preview(id: string) {
+    const { entry, current } = await this.checkpoint(id);
+    return { current: current.content, restored: entry.before };
+  }
+
+  async restore(id: string) {
+    const { entry, root, current } = await this.checkpoint(id);
     if (entry.before === null) {
       // Only remove a file newly created by the original write, with its exact recorded content.
       await fs.unlink(current.path);
