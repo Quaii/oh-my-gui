@@ -78,21 +78,21 @@ export function McpPanel({ cwd, projectPath, onRestart }: { cwd: string; project
     refreshLive();
   }, [refreshLive]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (selected:"user"|"project") => {
     setErr(null);
     try {
       const r = await get<{ user: ScopePayload; project: ScopePayload }>(`/api/mcp?cwd=${encodeURIComponent(configCwd)}`);
       setData(r);
-      setServers(r[scope].servers ?? {});
-      setRaw(JSON.stringify(r[scope].servers ?? {}, null, 2));
+      setServers(r[selected].servers ?? {});
+      setRaw(JSON.stringify(r[selected].servers ?? {}, null, 2));
       setDirty(false);
     } catch (e: any) {
       setErr(String(e?.message ?? e));
     }
-  }, [configCwd, scope]);
+  }, [configCwd]);
 
   useEffect(() => {
-    load();
+    setScope("user");void load("user");
   }, [load]);
 
   const current = data?.[scope];
@@ -117,7 +117,7 @@ export function McpPanel({ cwd, projectPath, onRestart }: { cwd: string; project
       const r = await put<{ ok: boolean; path: string; backup?: string }>("/api/mcp", { scope, cwd: configCwd, servers: body });
       setNote(`saved ${r.path}${r.backup ? " (backup .bak)" : ""}`);
       setDirty(false);
-      await load();
+      await load(scope);
       refreshLive();
     } catch (e: any) {
       setErr(String(e?.message ?? e));
@@ -130,7 +130,7 @@ export function McpPanel({ cwd, projectPath, onRestart }: { cwd: string; project
     setBusy(true);
     try {
       const result = await post<{ imported: string[]; skipped: string[] }>("/api/mcp/import", { cwd, scope, ids });
-      await load();
+      await load(scope);
       return result;
     } finally {
       setBusy(false);
@@ -151,10 +151,12 @@ export function McpPanel({ cwd, projectPath, onRestart }: { cwd: string; project
     <fieldset id="mcp-servers" className="settings-stack" disabled={busy}>
       <div className="flex flex-wrap items-center gap-2">
         <SlidingTabs tabs={[{id:"user",label:"User"},{id:"project",label:"Project"}]} label="Server scope" controls="mcp-servers" value={scope} onChange={v=>{
-          if(dirty || !data)return;
+          if(dirty){setErr("Save your changes before switching scope.");return;}
+          if(!data)return;
+          setErr(null);setProbes({});
           const next=v as "user"|"project";
           setServers(data[next].servers??{});setRaw(JSON.stringify(data[next].servers??{},null,2));
-          setScope(next);setOpenName(null);setNote("");
+          setScope(next);setOpenName(null);setNote(null);
         }}/>
         <span className="settings-status truncate font-mono">{current?.path}</span>
         <Btn onClick={refreshLive} disabled={liveBusy} title="ask the runtime for live server state (/mcp list)">

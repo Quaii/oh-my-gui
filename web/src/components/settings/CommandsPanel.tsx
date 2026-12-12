@@ -1,5 +1,4 @@
 import {useEffect} from "react";
-import {post} from "@/lib/api";
 import { useMemo, useState, useSyncExternalStore } from "react";
 import type { Setting } from "../../lib/settings";
 import { getPalettePrefs, setPalettePrefs, subscribePalette, isInChatPalette } from "../../lib/settings";
@@ -9,28 +8,19 @@ import { Group, Segmented, Toggle } from "./Controls";
 import { ConfigList } from "./ConfigList";
 
 export function CommandsPanel({
-  commands:initialCommands,chatKey,
+  commands,chatKey,refreshCommands,
   settings,
   onSave,
   onReset,
   onRun,
 }: {
-  commands: any[]; chatKey:string|null;
+  commands: any[]; chatKey:string|null; refreshCommands:()=>void;
   settings: Setting[];
   onSave: (key: string, value: unknown) => void;
   onReset: (key: string) => void;
   onRun: (name: string) => void;
 }) {
-  const [fresh,setFresh]=useState<any[]|null>(null);
-  useEffect(()=>{
-    let active=true;
-    setFresh(null);
-    if(chatKey)void post("/api/cmd",{key:chatKey,cmd:{type:"get_commands"}}).then(r=>{
-      if(active && r.ok && Array.isArray(r.data?.commands))setFresh(r.data.commands);
-    }).catch(()=>{});
-    return ()=>{active=false;};
-  },[chatKey]);
-  const commands=fresh??initialCommands;
+  useEffect(()=>{if(chatKey)refreshCommands();},[chatKey,refreshCommands]);
   const prefs = useSyncExternalStore(subscribePalette, getPalettePrefs, getPalettePrefs);
   const [q, setQ] = useState("");
 
@@ -74,6 +64,7 @@ export function CommandsPanel({
         />
         <Segmented value={prefs.mode} options={[{ value: "curated", label: "Curated" }, { value: "all", label: "All" }]}
           onChange={mode => setPalettePrefs({ mode: mode === "all" ? "all" : "curated" })} />
+        <Button variant="secondary" disabled={!chatKey} onClick={refreshCommands}>Refresh</Button>
         <Button variant="ghost" size="sm" disabled={!Object.keys(prefs.overrides).length} onClick={() => setPalettePrefs({ overrides: {} })}>Reset overrides</Button>
       </div>
 

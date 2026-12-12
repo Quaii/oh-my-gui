@@ -55,18 +55,18 @@ export function SkillsPanel({
   const request = useRef<AbortController | null>(null);
   const query = new URLSearchParams({ cwd }).toString();
 
-  const load = useCallback(async (refresh = false) => {
+  const load = useCallback(async (refresh = false, report = true) => {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
     try {
-      const r = await api<{ skills: SkillInfo[]; ignored: string[] }>(`/api/skills?${query}${refresh ? "&refresh=1&scan="+Date.now()+"" : ""}`, {
+      const r = await api<{ skills: SkillInfo[]; ignored: string[] }>(`/api/skills?${query}${refresh ? "&refresh=1&scan="+Date.now() : ""}`, {
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]),
       });
       if (controller.signal.aborted) return;
       setSkills(r.skills);
-      if(refresh)setStatus(`Scan complete · ${r.skills.length} skills found at ${new Date().toLocaleTimeString()}`);
+      if(refresh&&report)setStatus(`Scan complete · ${r.skills.length} skills found at ${new Date().toLocaleTimeString()}`);
       setIgnored(Array.isArray(r.ignored) ? r.ignored.filter(v=>typeof v === "string") : []);
       setErr(null);
     } catch (e: any) {
@@ -120,7 +120,7 @@ export function SkillsPanel({
       const result = await post(`/api/skills/remove?${query}`, { name, filePath });
       setStatus(result.archivedPath ? `Moved ${name} to ${result.archivedPath}.` : `Uninstalled ${name}.`);
       setDialog(null);
-      await load(true);
+      await load(true,false);
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "Could not complete the skill change.");
     } finally {
@@ -141,13 +141,13 @@ export function SkillsPanel({
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input value={q} onChange={event => setQ(event.target.value)} placeholder="Search skills" aria-label="Search skills" className="pl-9" />
           </div>
-          <Select value={source} onValueChange={setSource}>
+          {(source!=="all" || new Set(skills.map(s=>s.source)).size>1) && <Select value={source} onValueChange={setSource}>
             <SelectTrigger aria-label="Skill source" className="w-40"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All sources</SelectItem>
               {[...new Set(skills.map(skill => skill.source || "unknown"))].map(value => <SelectItem value={value} key={value}>{value}</SelectItem>)}
             </SelectContent>
-          </Select>
+          </Select>}
           <Select value={visibility} onValueChange={setVisibility}>
             <SelectTrigger aria-label="Skill visibility" className="w-36"><SelectValue /></SelectTrigger>
             <SelectContent>

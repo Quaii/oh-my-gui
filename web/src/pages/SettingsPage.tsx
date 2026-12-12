@@ -132,7 +132,6 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
   const [q, setQ] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const [exportUrl, setExportUrl] = useState('');
   const [providersLoading,setProvidersLoading]=useState(true);
   const [providersError,setProvidersError]=useState("");
   const [providers, setProviders] = useState<LoginProvider[]>([]);
@@ -198,18 +197,6 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
     };
   }, [panel, refreshProviders]);
 
-  const cmd = useCallback(
-    async (c: any) => {
-      setErr(null);
-      const r = await post("/api/cmd", { key: chat.key, cmd: c }).catch((e) => ({ ok: false, error: String(e) }));
-      if (!r.ok) setErr((r as any).error);
-      if (r.ok && r.data?.downloadUrl) setExportUrl(r.data.downloadUrl);
-      onRefreshState();
-      return r;
-    },
-    [chat.key, onRefreshState]
-  );
-
   const save = useCallback(async (key: string, value: unknown) => {
     setErr(null);
     setPayload((p) =>
@@ -248,7 +235,6 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
   const usagePage = !searching && panel === "usage";
   const pageHeading = <SettingsHeading level="h1" title={searching ? "Search results" : current} description={pageDescription} />;
 
-  const st = chat.state;
   const selectPanel = (id: PanelId) => { if (!preview) transitionUpdate(() => { setPanel(id); setQ(""); }); };
 
   return (
@@ -294,7 +280,6 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
       {(note || err) && (
         <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-1.5">
           {note && <span className="truncate text-[11.5px] text-ok">{note}</span>}
-          {exportUrl && <a href={exportUrl} className="text-xs underline" download>Download session HTML</a>}
           {err && (
             <span className="truncate text-[11.5px] text-destructive" title={err}>
               {err}
@@ -367,7 +352,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
               <McpPanel cwd={info?.cwd ?? ""} projectPath={info?.projectPath} onRestart={onRestart} />
             ) : panel === "commands" ? (
               <CommandsPanel
-                commands={chat.commands ?? []} chatKey={chat.loaded?chat.key:null}
+                commands={chat.commands ?? []} refreshCommands={onRefreshState} chatKey={chat.loaded?chat.key:null}
                 settings={settings}
                 onSave={save}
                 onReset={reset}
