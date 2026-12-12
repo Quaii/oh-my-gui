@@ -1039,6 +1039,12 @@ const GhostFibers = ({
       raf = 0;
       if (!alive || !visible || document.hidden) return;
       const s = settingsRef.current;
+      // Keep time-based shader motion independent of high-refresh monitors.
+      const interval = document.hasFocus() ? 1000 / 30 : 1000 / 10;
+      if (last && !s.paused && !reduce && now - last < interval - 1) {
+        raf = requestAnimationFrame(frame);
+        return;
+      }
       const elapsed = last ? (now - last) / 1000 : 1 / 60;
       const dt = Math.min(0.05, elapsed);
       last = now;
