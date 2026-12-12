@@ -6,6 +6,7 @@ import './LightTunnel.css';
 export type FlowDirection = 'inward' | 'outward';
 
 export interface LightTunnelProps extends HTMLAttributes<HTMLDivElement> {
+  paused?: boolean;
   cableColor?: string;
   pulseColor?: string;
   tunnelColor?: string;
@@ -277,6 +278,7 @@ const link = (gl: WebGL2RenderingContext): Program | null => {
 };
 
 const LightTunnel = ({
+  paused = false,
   cableColor = '#ffffff',
   pulseColor = '#ffffff',
   tunnelColor = '#ffffff',
@@ -491,7 +493,7 @@ const LightTunnel = ({
       render();
       const settled = Math.abs(target[0] - steer.x) < 0.0005 && Math.abs(target[1] - steer.y) < 0.0005;
       const busy = motion > 0 || !settled || reveal < 1 || surge.age < 2.4;
-      if (busy) raf = requestAnimationFrame(frame);
+      if (!paused && busy) raf = requestAnimationFrame(frame);
       else last = 0;
     };
 

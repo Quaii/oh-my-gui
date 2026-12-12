@@ -7,6 +7,7 @@ type Shape = 'capsule' | 'sphere' | 'box' | 'tetrahedron';
 type ColorMode = 'conic' | 'radial' | 'random';
 
 export interface AntigravityProps {
+  paused?: boolean;
   count?: number;
   magnetRadius?: number;
   ringRadius?: number;
@@ -363,6 +364,7 @@ const retire = (gl: WebGL2RenderingContext, parallel: KHR_parallel_shader_compil
 };
 
 const Antigravity = ({
+  paused = false,
   count = 1500,
   magnetRadius = 9,
   ringRadius = 7,
@@ -764,7 +766,7 @@ const Antigravity = ({
       gl.uniform1f(u.uOpacity, s.opacity);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, field.total);
 
-      if (visible && pageVisible) raf = requestAnimationFrame(frame);
+      if (!paused && visible && pageVisible) raf = requestAnimationFrame(frame);
     };
 
     const wake = () => {

@@ -8,6 +8,7 @@ export type GradientASCIIShape = 'horizon' | 'pinch' | 'rise' | 'eclipse';
 export type GradientASCIIClickEffect = 'wave' | 'burst' | 'none';
 
 export interface GradientASCIIProps extends Omit<HTMLAttributes<HTMLDivElement>, 'style'> {
+  paused?: boolean;
   colors?: string[];
   shape?: GradientASCIIShape;
   characters?: string;
@@ -491,6 +492,7 @@ const buildAtlas = (gl: WebGL2RenderingContext, characters: string, fontFamily: 
 };
 
 const GradientASCII = ({
+  paused = false,
   colors = DEFAULT_COLORS,
   shape = 'horizon',
   characters = DEFAULT_CHARACTERS,
@@ -840,7 +842,7 @@ const GradientASCII = ({
       updateInput(dt);
       draw();
       const busy = !reduce || introClock < 1 || clicks.length > 0 || trail.length > 0;
-      if (busy) raf = requestAnimationFrame(frame);
+      if (!paused && busy) raf = requestAnimationFrame(frame);
       else last = 0;
     };
 

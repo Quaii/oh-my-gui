@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import './LiquidEther.css';
 
 export interface LiquidEtherProps {
+  paused?: boolean;
   colors?: string[];
   intensity?: number;
   mouseForce?: number;
@@ -335,6 +336,7 @@ const link = (gl: WebGL2RenderingContext, fragmentSource: string): Program | nul
 };
 
 const LiquidEther = ({
+  paused = false,
   colors = ['#5227FF', '#FF9FFC', '#B497CF'],
   intensity = 1,
   mouseForce = 20,
@@ -692,7 +694,7 @@ const LiquidEther = ({
 
       energy *= keepFor(s.persistence, dt);
       const busy = opening.active || (s.autoDemo && !reduced) || energy > 0.002 || puffs.length > 0 || pointer.moved;
-      if (busy && visible && pageVisible) raf = requestAnimationFrame(frame);
+      if (!paused && busy && visible && pageVisible) raf = requestAnimationFrame(frame);
     };
 
     const wake = () => {

@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import './ColorBends.css';
 
 type ColorBendsProps = {
+  paused?: boolean;
   className?: string;
   style?: React.CSSProperties;
   rotation?: number;
@@ -135,6 +136,7 @@ void main() {
 `;
 
 export default function ColorBends({
+  paused = false,
   className,
   style,
   rotation = 90,
@@ -275,7 +277,7 @@ export default function ColorBends({
       cur.lerp(tgt, amt);
       (material.uniforms.uPointer.value as THREE.Vector2).copy(cur);
       renderer.render(scene, camera);
-      rafRef.current = requestAnimationFrame(loop);
+      rafRef.current = paused ? null : requestAnimationFrame(loop);
     };
 
     const wake = () => {

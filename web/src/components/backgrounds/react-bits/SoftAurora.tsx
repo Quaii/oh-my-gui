@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import './SoftAurora.css';
 
 export interface SoftAuroraProps {
+  paused?: boolean;
   speed?: number;
   scale?: number;
   brightness?: number;
@@ -300,6 +301,7 @@ const smoother = (t: number) => {
 };
 
 const SoftAurora = ({
+  paused = false,
   speed = 0.6,
   scale = 1.5,
   brightness = 1.0,
@@ -486,7 +488,7 @@ const SoftAurora = ({
         Math.abs((tracking ? 1 : 0) - mouse.presence) > 1e-3 ||
         pulses.length > 0;
       const busy = s.speed > 0 || opening < 1 || settling;
-      if (busy && visible && pageVisible) raf = requestAnimationFrame(frame);
+      if (!paused && busy && visible && pageVisible) raf = requestAnimationFrame(frame);
     };
 
     const wake = () => {

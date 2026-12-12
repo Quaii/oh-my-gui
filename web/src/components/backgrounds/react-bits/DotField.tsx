@@ -6,6 +6,7 @@ import './DotField.css';
 type Pattern = 'grid' | 'hex' | 'spiral' | 'scatter';
 
 export interface DotFieldProps {
+  paused?: boolean;
   dotRadius?: number;
   dotSpacing?: number;
   pattern?: Pattern;
@@ -355,6 +356,7 @@ const link = (gl: WebGL2RenderingContext): Program | null => {
 };
 
 const DotField = ({
+  paused = false,
   dotRadius = 1.5,
   dotSpacing = 14,
   pattern = 'grid',
@@ -592,7 +594,7 @@ const DotField = ({
         (lens.presence > 0.002 && moving);
       const animated = !reduced && s.speed > 0 && (s.wave > 0 || s.sparkle > 0);
       const busy = focus < 1 || settling || animated;
-      if (busy && visible && pageVisible) raf = requestAnimationFrame(frame);
+      if (!paused && busy && visible && pageVisible) raf = requestAnimationFrame(frame);
     };
 
     const wake = () => {

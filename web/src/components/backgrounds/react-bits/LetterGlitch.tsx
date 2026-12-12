@@ -6,6 +6,7 @@ import './LetterGlitch.css';
 export type ClickEffect = 'tear' | 'burst' | 'none';
 
 export interface LetterGlitchProps extends Omit<HTMLAttributes<HTMLDivElement>, 'style'> {
+  paused?: boolean;
   glitchColors?: string[];
   baseColor?: string;
   characters?: string;
@@ -220,6 +221,7 @@ const link = (gl: WebGL2RenderingContext): Program | null => {
 };
 
 const LetterGlitch = ({
+  paused = false,
   glitchColors,
   baseColor,
   characters = DEFAULT_CHARACTERS,
@@ -882,7 +884,7 @@ const LetterGlitch = ({
         introLeft ||
         (pointer.presence !== 0 && pointer.presence !== 1) ||
         pointer.stir > 0;
-      if (busy) raf = requestAnimationFrame(frame);
+      if (!paused && busy) raf = requestAnimationFrame(frame);
       else last = 0;
     };
 

@@ -6,6 +6,7 @@ import './Grainient.css';
 export type GrainientType = 'linear' | 'radial';
 
 export interface GrainientProps extends Omit<HTMLAttributes<HTMLDivElement>, 'style'> {
+  paused?: boolean;
   colors?: string[];
   type?: GrainientType;
   angle?: number;
@@ -310,6 +311,7 @@ const link = (gl: WebGL2RenderingContext, fragmentSource: string): Program | nul
 };
 
 const Grainient = ({
+  paused = false,
   colors = DEFAULT_COLORS,
   type = 'linear',
   angle = 55,
@@ -585,7 +587,7 @@ const Grainient = ({
       draw();
       const busy =
         (!reduce && (s.speed > 0 || s.grainAnimated)) || introClock < 1 || trail.length > 0 || spins.length > 0;
-      if (busy) raf = requestAnimationFrame(frame);
+      if (!paused && busy) raf = requestAnimationFrame(frame);
       else last = 0;
     };
 

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import './Balatro.css';
 
 export interface BalatroProps {
+  paused?: boolean;
   color1?: string;
   color2?: string;
   color3?: string;
@@ -272,6 +273,7 @@ const smoother = (t: number) => {
 };
 
 const Balatro = ({
+  paused = false,
   color1 = '#DE443B',
   color2 = '#006BB4',
   color3 = '#162325',
@@ -608,7 +610,7 @@ const Balatro = ({
 
       const settling = Math.abs(steerTarget - steer.value) > 0.0005 || field.energy > 0.05 || twirls.length > 0;
       const busy = s.speed > 0 || s.rotation !== 0 || opening < 1 || settling;
-      if (busy && visible && pageVisible) raf = requestAnimationFrame(frame);
+      if (!paused && busy && visible && pageVisible) raf = requestAnimationFrame(frame);
     };
 
     const wake = () => {

@@ -59,7 +59,6 @@ function useAppearance() {
 export function AppearanceControls({expanded=false}:{expanded?:boolean}={}) {
   const backgroundAssetBase = `${import.meta.env?.BASE_URL ?? "/"}backgrounds/`;
   const { custom,theme, ambience, animated, setAmbience, setAnimated } = useAppearance();
-  const reducedMotion=useReducedMotion();
   const solid=custom.chatArea || custom.background || APP_THEMES.find(t=>t.value===theme)!.colors.panel;
   const [adjustment,setAdjustment]=useState({backgroundFade:custom.backgroundFade,backgroundBlur:custom.backgroundBlur});
   useEffect(()=>setAdjustment({backgroundFade:custom.backgroundFade,backgroundBlur:custom.backgroundBlur}),[custom.backgroundFade,custom.backgroundBlur]);
@@ -90,9 +89,7 @@ export function AppearanceControls({expanded=false}:{expanded?:boolean}={}) {
         <span>Animate background<span className="mt-1 block text-xs text-muted-foreground">Follows your reduced motion preference.</span></span>
         <Switch checked={animated} onCheckedChange={setAnimated} aria-label="Animate background" disabled={ambience === "off"} />
       </label>
-      {ambience.startsWith("rb-") && (!animated || reducedMotion)
-        ? <p className="text-xs text-muted-foreground">Animation is off. Enable motion to customize this effect.</p>
-        : <ShaderControls key={ambience} id={ambience} title={BACKGROUND_OPTIONS.find(o=>o.value===ambience)!.label} light={isLightTheme(theme)} values={custom.shaders?.[ambience]}/>}
+      {<ShaderControls key={ambience} id={ambience} title={BACKGROUND_OPTIONS.find(o=>o.value===ambience)!.label} light={isLightTheme(theme)} values={custom.shaders?.[ambience]}/>}
       </>}
       <div className="space-y-5">
       <div className="space-y-3">
@@ -111,6 +108,7 @@ export function WorkspaceBackground() {
   const reduced = useReducedMotion();
   if (custom.image) return <div className="workspace-ambience workspace-image" aria-hidden="true"><img src={custom.image} alt="" /><div className="workspace-background-tint"/><div className="workspace-background-dither"/></div>;
   if (ambience === "off") return null;
+  if(custom.backgroundOpacity===0)return null;
   const options=custom.shaders?.[ambience] as {colors?:string[];speed?:number;intensity?:number;grain?:number}|undefined;
   const moving=animated&&!reduced&&custom.backgroundOpacity>0;
   return <div className={`workspace-ambience ambience-${ambience}`} aria-hidden="true">

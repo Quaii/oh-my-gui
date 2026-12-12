@@ -14,6 +14,7 @@ export type RaysOrigin =
   | 'bottom-left';
 
 export interface LightRaysProps {
+  paused?: boolean;
   raysOrigin?: RaysOrigin;
   raysColor?: string;
   raysSpeed?: number;
@@ -299,6 +300,7 @@ const smoother = (t: number) => {
 };
 
 const LightRays = ({
+  paused = false,
   raysOrigin = 'top-center',
   raysColor = '#ffffff',
   raysSpeed = 1,
@@ -524,7 +526,7 @@ const LightRays = ({
         Math.abs((shading ? 1 : 0) - shade.presence) > 1e-3 ||
         pulses.length > 0;
       const busy = s.speed > 0 || opening < 1 || settling;
-      if (busy && visible && pageVisible) raf = requestAnimationFrame(frame);
+      if (!paused && busy && visible && pageVisible) raf = requestAnimationFrame(frame);
     };
 
     const wake = () => {

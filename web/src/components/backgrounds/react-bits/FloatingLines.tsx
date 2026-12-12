@@ -14,6 +14,7 @@ export type WavePosition = {
 export type LineStyle = 'solid' | 'dotted' | 'dashed';
 
 export interface FloatingLinesProps extends Omit<HTMLAttributes<HTMLDivElement>, 'style'> {
+  paused?: boolean;
   linesGradient?: string[];
   enabledWaves?: WaveName[];
   lineCount?: number | number[];
@@ -326,6 +327,7 @@ const perWave = (value: number | number[] | undefined, waves: WaveName[], wave: 
 };
 
 const FloatingLines = ({
+  paused = false,
   linesGradient = ['#e945f5', '#ffffff'],
   enabledWaves = ['top', 'middle', 'bottom'],
   lineCount = 10,
@@ -583,7 +585,7 @@ const FloatingLines = ({
       }
 
       render();
-      raf = requestAnimationFrame(frame);
+      if (!paused) raf = requestAnimationFrame(frame);
     };
 
     const wake = () => {

@@ -8,6 +8,7 @@ export type DitherMode = 'bayer' | 'bayer4' | 'bayer2' | 'halftone' | 'lines' | 
 export type DitherMouseEffect = 'erase' | 'reveal' | 'ripple';
 
 export interface DitherProps {
+  paused?: boolean;
   waveSpeed?: number;
   waveFrequency?: number;
   waveAmplitude?: number;
@@ -349,6 +350,7 @@ const link = (gl: WebGL2RenderingContext, fragmentSource: string): Program | nul
 const toLinear = (value: number) => (value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4));
 
 const Dither = ({
+  paused = false,
   waveSpeed = 0.05,
   waveFrequency = 3,
   waveAmplitude = 0.3,
@@ -609,7 +611,7 @@ const Dither = ({
         ripples.length > 0 ||
         state.presence > 0.002 ||
         trailPoints.some(point => point.weight > 0.01);
-      if (busy && !reduce) raf = requestAnimationFrame(frame);
+      if (!paused && busy && !reduce) raf = requestAnimationFrame(frame);
       else last = 0;
     };
 

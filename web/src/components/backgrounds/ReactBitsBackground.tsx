@@ -186,7 +186,7 @@ export function ReactBitsBackground({value,animated,light,settings}:{settings?:S
  const [failed,setFailed]=useState(false);useEffect(()=>setFailed(false),[value]);
  const choice=REACT_BITS_BACKGROUNDS.find(o=>o.value===value);if(!choice)return null;
  const poster=<img className="size-full object-cover" src={`/backgrounds/react-bits/${choice.slug}.jpg`} alt=""/>;
- if(!animated||failed||choice.engine==='webgpu'&&!('gpu' in navigator))return poster;
+ if(failed||choice.engine==='webgpu'&&!('gpu' in navigator))return poster;
  const Scene=renderers[value];const specific:Record<string,any>={
   'rb-silk':{color:'#79678b',sheenColor:'#bd9f8a',speed:.5,noiseIntensity:.25},
   'rb-aurora':{colorStops:['#607d93','#8cbda4','#a690bc'],speed:.4},
@@ -198,5 +198,5 @@ export function ReactBitsBackground({value,animated,light,settings}:{settings?:S
   'rb-floating-lines':{linesGradient:['#9a91bd','#779eab','#d0b6bc'],brightness:1.5,lineWidth:1.5,depthOfField:.15,topWavePosition:{x:0,y:.6,rotate:-.4},middleWavePosition:{x:0,y:0,rotate:.2},bottomWavePosition:{x:0,y:-.6,rotate:-1}},
   'rb-grid-motion':{items:['balatro','silk','aurora','threads','waves','iridescence'].map(n=>({src:`/backgrounds/react-bits/${n}.jpg`})),tilt:0,parallax:0,spotlight:0},
  };
- return <BackgroundBoundary key={value} fallback={poster}><Suspense fallback={poster}><Scene {...ambientProps[value]} {...specific[value]} {...settings} {...(choice.engine==='webgpu'?{onError:()=>setFailed(true)}:{})}/></Suspense></BackgroundBoundary>;
+ return <BackgroundBoundary key={value} fallback={poster}><Suspense fallback={poster}><Scene key={animated?"live":JSON.stringify([light,settings])} paused={!animated} {...ambientProps[value]} {...specific[value]} {...settings} {...(choice.engine==='webgpu'?{onError:()=>setFailed(true)}:{})}/></Suspense></BackgroundBoundary>;
 }

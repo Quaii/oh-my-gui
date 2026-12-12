@@ -22,6 +22,7 @@ export type TopographyClickEffect = 'pulse' | 'peak' | 'none';
 export type TopographyMarkers = 'none' | 'plus' | 'dots';
 
 export interface TopographyProps {
+  paused?: boolean;
   color?: string;
   lineCount?: number;
   lineWidth?: number;
@@ -772,6 +773,7 @@ const viewProjection = ({ eye, f, r, u }: Frame, aspect: number, out: Float32Arr
 };
 
 const Topography = ({
+  paused = false,
   color = '#4f7cff',
   lineCount = 22,
   lineWidth = 1.2,
@@ -1543,7 +1545,7 @@ const Topography = ({
         settling ||
         (state.presence > 0.001 && state.presence < 0.999);
       quiet = busy ? 0 : quiet + dt;
-      if (quiet < 0.5) raf = requestAnimationFrame(frame);
+      if (!paused && quiet < 0.5) raf = requestAnimationFrame(frame);
     };
 
     function wake() {

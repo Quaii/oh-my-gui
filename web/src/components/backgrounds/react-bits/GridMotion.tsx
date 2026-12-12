@@ -9,6 +9,7 @@ export type GridMotionItem = React.ReactNode | { src: string; alt?: string };
 export type GridMotionDirection = 'alternate' | 'left' | 'right';
 
 export type GridMotionProps = {
+  paused?: boolean;
   items?: GridMotionItem[];
   rows?: number;
   aspectRatio?: number;
@@ -104,6 +105,7 @@ const Tile = ({ tile }: { tile: TileData }) => (
 );
 
 const GridMotion = ({
+  paused = false,
   items = [],
   rows = 4,
   aspectRatio = 1.33,
@@ -293,7 +295,7 @@ const GridMotion = ({
         }
       });
 
-      if (visible) raf = requestAnimationFrame(frame);
+      if (!paused && visible) raf = requestAnimationFrame(frame);
     };
 
     const visibility = new IntersectionObserver(entries => {

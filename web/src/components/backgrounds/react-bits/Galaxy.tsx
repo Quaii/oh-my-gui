@@ -6,6 +6,7 @@ import './Galaxy.css';
 export type GalaxyDirection = 'forward' | 'backward';
 
 export interface GalaxyProps extends HTMLAttributes<HTMLDivElement> {
+  paused?: boolean;
   focal?: [number, number];
   rotation?: [number, number];
   starSpeed?: number;
@@ -303,6 +304,7 @@ const finish = (gl: WebGL2RenderingContext, program: WebGLProgram): Program | nu
 };
 
 const Galaxy = ({
+  paused = false,
   focal = [0.5, 0.5],
   rotation = [1.0, 0.0],
   starSpeed = 0.5,
@@ -536,7 +538,7 @@ const Galaxy = ({
 
       render();
       const busy = motion > 0 || state.boost > 0 || state.active !== target || state.reveal < 1;
-      if (busy) raf = requestAnimationFrame(frame);
+      if (!paused && busy) raf = requestAnimationFrame(frame);
       else last = 0;
     };
 

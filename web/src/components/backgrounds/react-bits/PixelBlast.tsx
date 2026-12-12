@@ -7,6 +7,7 @@ export type PixelBlastVariant = 'square' | 'circle' | 'triangle' | 'diamond' | '
 export type PixelBlastHoverEffect = 'reveal' | 'grow' | 'none';
 
 export interface PixelBlastProps {
+  paused?: boolean;
   variant?: PixelBlastVariant;
   pixelSize?: number;
   color?: string;
@@ -573,6 +574,7 @@ const planeFor = (tiltX: number, tiltY: number, width: number, height: number) =
 };
 
 const PixelBlast = ({
+  paused = false,
   variant = 'square',
   pixelSize = 3,
   color = '#B497CF',
@@ -939,7 +941,7 @@ const PixelBlast = ({
       busy = busy || introClock < 1 || presence > 0.001;
       for (let k = 0; k < MAX_CLICKS; k++) busy = busy || (clickPos[k * 2] >= 0 && clickAge[k] < 8);
       quiet = busy ? 0 : quiet + dt;
-      if (quiet < 1.5) raf = requestAnimationFrame(frame);
+      if (!paused && quiet < 1.5) raf = requestAnimationFrame(frame);
     };
 
     function wake() {

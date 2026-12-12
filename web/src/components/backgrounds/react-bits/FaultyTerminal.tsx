@@ -9,6 +9,7 @@ export type FaultyTerminalGlyphs = 'blocks' | 'dots' | 'characters';
 export type FaultyTerminalClickEffect = 'glitch' | 'degauss' | 'none';
 
 export interface FaultyTerminalProps extends Omit<HTMLAttributes<HTMLDivElement>, 'style'> {
+  paused?: boolean;
   scale?: number;
   gridMul?: Vec2;
   digitSize?: number;
@@ -569,6 +570,7 @@ const hexToRgb = (hex: string): number[] => {
 };
 
 export default function FaultyTerminal({
+  paused = false,
   scale = 1,
   gridMul = [2, 1],
   digitSize = 1.5,
@@ -840,7 +842,7 @@ export default function FaultyTerminal({
       busy = busy || Math.abs((pointer.inside ? 1 : 0) - hover) > 0.001;
       for (let k = 0; k < MAX_CLICKS; k++) busy = busy || clicks[k * 4 + 3] > 0;
       quiet = busy ? 0 : quiet + dt;
-      if (quiet < 2.5) raf = requestAnimationFrame(frame);
+      if (!paused && quiet < 2.5) raf = requestAnimationFrame(frame);
     };
 
     function wake() {

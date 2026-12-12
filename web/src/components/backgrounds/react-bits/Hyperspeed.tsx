@@ -8,6 +8,7 @@ import './Hyperspeed.css';
 export type HyperspeedCurve = 'straight' | 'gentle' | 'winding' | 'hills' | 'racing' | 'deep';
 
 export type HyperspeedProps = {
+  paused?: boolean;
   curve?: HyperspeedCurve;
   curvature?: number;
   speed?: number;
@@ -519,6 +520,7 @@ const lookShapes = (t: number, curvature: number): Vec3[] => {
 };
 
 const Hyperspeed = ({
+  paused = false,
   curve = 'winding',
   curvature = 1,
   speed = 1,
@@ -1066,7 +1068,7 @@ const Hyperspeed = ({
         pass(bloomMaterial, levels[1], null);
       }
 
-      if (state.visible) raf = requestAnimationFrame(frame);
+      if (!paused && state.visible) raf = requestAnimationFrame(frame);
     };
 
     const wake = () => {

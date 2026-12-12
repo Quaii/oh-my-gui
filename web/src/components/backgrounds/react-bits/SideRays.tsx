@@ -6,6 +6,7 @@ import './SideRays.css';
 type Origin = 'top-right' | 'top-left' | 'bottom-right' | 'bottom-left' | 'right' | 'left';
 
 export interface SideRaysProps {
+  paused?: boolean;
   rayColor1?: string;
   rayColor2?: string;
   blend?: number;
@@ -256,6 +257,7 @@ const link = (gl: WebGL2RenderingContext): Program | null => {
 };
 
 const SideRays = ({
+  paused = false,
   rayColor1 = '#FFC46B',
   rayColor2 = '#96c8ff',
   blend = 0.6,
@@ -434,7 +436,7 @@ const SideRays = ({
         Math.abs(aim.velocity) > 1e-4 ||
         Math.abs(focusTarget - focus.strength) > 1e-3;
       const busy = (s.speed > 0 && !reduced) || reveal < 1 || settling;
-      if (busy && visible && pageVisible) raf = requestAnimationFrame(frame);
+      if (!paused && busy && visible && pageVisible) raf = requestAnimationFrame(frame);
     };
 
     const wake = () => {

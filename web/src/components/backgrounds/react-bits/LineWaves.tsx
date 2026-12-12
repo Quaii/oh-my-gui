@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import './LineWaves.css';
 
 export interface LineWavesProps {
+  paused?: boolean;
   color1?: string;
   color2?: string;
   color3?: string;
@@ -278,6 +279,7 @@ const link = (gl: WebGL2RenderingContext): Program | null => {
 };
 
 const LineWaves = ({
+  paused = false,
   color1 = '#ffffff',
   color2 = '#ffffff',
   color3 = '#ffffff',
@@ -473,7 +475,7 @@ const LineWaves = ({
 
       const settling = Math.abs(presence - lens.presence) > 0.002;
       const busy = (s.speed > 0 && !reduced) || reveal < 1 || settling || ripples.length > 0 || tracking;
-      if (busy && visible && pageVisible) raf = requestAnimationFrame(frame);
+      if (!paused && busy && visible && pageVisible) raf = requestAnimationFrame(frame);
     };
 
     const wake = () => {

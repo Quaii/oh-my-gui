@@ -8,6 +8,7 @@ const INTRO_SECONDS = 2;
 export type ScannerDirection = 'vertical' | 'horizontal' | 'diagonal';
 
 export interface ScannerProps {
+  paused?: boolean;
   color1?: string;
   color2?: string;
   color3?: string;
@@ -261,6 +262,7 @@ const toRgb = (hex: string): number[] => {
 };
 
 const Scanner = ({
+  paused = false,
   color1 = '#5227FF',
   color2 = '#FF9FFC',
   color3 = '#FFFFFF',
@@ -450,7 +452,7 @@ const Scanner = ({
       }
       draw();
       quiet = busy ? 0 : quiet + dt;
-      if (quiet < 0.5) raf = requestAnimationFrame(frame);
+      if (!paused && quiet < 0.5) raf = requestAnimationFrame(frame);
     };
 
     function wake() {

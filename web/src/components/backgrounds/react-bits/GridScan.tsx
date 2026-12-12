@@ -10,6 +10,7 @@ export type GridScanDirection = 'forward' | 'backward' | 'pingpong';
 export type GridScanClickEffect = 'ping' | 'scan' | 'none';
 
 export interface GridScanProps extends Omit<HTMLAttributes<HTMLDivElement>, 'style'> {
+  paused?: boolean;
   linesColor?: string;
   scanColor?: string;
   cells?: number;
@@ -510,6 +511,7 @@ const STATUS_LABELS: Record<Status, string> = {
 };
 
 export const GridScan = ({
+  paused = false,
   linesColor,
   scanColor,
   cells = 8,
@@ -886,7 +888,7 @@ export const GridScan = ({
         hover.strength > 0.002 ||
         (!reduce && s.parallax > 0 && !look.held) ||
         (s.points && !reduce && scan.alpha > 0);
-      if (busy) raf = requestAnimationFrame(frame);
+      if (!paused && busy) raf = requestAnimationFrame(frame);
       else last = 0;
     };
 

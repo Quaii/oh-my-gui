@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import './LiquidChrome.css';
 
 export interface LiquidChromeProps {
+  paused?: boolean;
   color?: string | number[];
   speed?: number;
   amplitude?: number;
@@ -332,6 +333,7 @@ const link = (gl: WebGL2RenderingContext, fragmentSource: string): Program | nul
 };
 
 const LiquidChrome = ({
+  paused = false,
   color = '#ffffff',
   speed = 0.2,
   amplitude = 0.3,
@@ -566,7 +568,7 @@ const LiquidChrome = ({
         Math.abs(view.vyaw) + Math.abs(view.vpitch) > 1e-4 ||
         Math.abs(targetYaw - view.yaw) + Math.abs(targetPitch - view.pitch) > 1e-4;
       const busy = s.speed > 0 || presence < 1 || settling || energy > 0.002 || strokes.length > 0;
-      if (busy && visible && pageVisible) raf = requestAnimationFrame(frame);
+      if (!paused && busy && visible && pageVisible) raf = requestAnimationFrame(frame);
     };
 
     const wake = () => {

@@ -6,6 +6,7 @@ import './Prism.css';
 export type PrismAnimation = 'rotate' | '3drotate' | 'rotate3d' | 'hover' | 'static';
 
 export interface PrismProps extends Omit<HTMLAttributes<HTMLDivElement>, 'style'> {
+  paused?: boolean;
   height?: number;
   baseWidth?: number;
   animationType?: PrismAnimation;
@@ -206,6 +207,7 @@ const multiply = (a: number[], b: number[]) => {
 };
 
 const Prism = ({
+  paused = false,
   height = 3.5,
   baseWidth = 5.5,
   animationType = 'rotate',
@@ -424,7 +426,7 @@ const Prism = ({
       const settling = Math.abs(yaw - pose.yaw) + Math.abs(pitch - pose.pitch) + Math.abs(pose.roll) > 1e-4;
       const spinning = !reduce && !hover && s.animationType !== 'static' && s.timeScale > 0;
       const busy = spinning || settling || introClock < 1 || (!reduce && s.noise > 0);
-      if (busy) raf = requestAnimationFrame(frame);
+      if (!paused && busy) raf = requestAnimationFrame(frame);
       else last = 0;
     };
 

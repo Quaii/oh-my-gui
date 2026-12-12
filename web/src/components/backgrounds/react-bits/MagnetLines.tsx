@@ -8,6 +8,7 @@ type Shape = 'line' | 'arrow' | 'needle';
 type Matrix = number[];
 
 export interface MagnetLinesProps {
+  paused?: boolean;
   spacing?: number;
   rows?: number;
   columns?: number;
@@ -515,6 +516,7 @@ const nearestFirst = (depths: Float64Array) => {
 };
 
 const MagnetLines = ({
+  paused = false,
   spacing = 30,
   rows,
   columns,
@@ -1057,7 +1059,7 @@ const MagnetLines = ({
       }
 
       const busy = moving || introLive || pulses.length > 0 || wandering;
-      if (busy && visible && pageVisible) raf = requestAnimationFrame(frame);
+      if (!paused && busy && visible && pageVisible) raf = requestAnimationFrame(frame);
     };
 
     const wake = () => {
