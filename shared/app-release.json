@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.2.0",
+      "title": "A more personal Pi workspace",
+      "changes": [
+        "Choose from four dark and four light themes, preview shader adjustments live and customize the sidebar, layout and icons.",
+        "Connect compatible providers with automatic model discovery and manage which models appear in chat.",
+        "Compare usage by hour or day and check published rates to estimate missing costs.",
+        "Browse Pi packages with visual previews, rescan skills and manage personal and project prompts.",
+        "Review duplicate MCP servers before importing them and control which commands appear in chat.",
+        "New setups start with the Recommended Pi preset. Saving changes reloads the current session after active work finishes."
+      ]
+    },
+    {
       "version": "0.1.6",
       "title": "Smaller Windows installer",
       "changes": [
