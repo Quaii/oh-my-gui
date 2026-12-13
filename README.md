@@ -4,9 +4,15 @@
 
 <p align="center"><strong>Pi, in one workspace. From chat to code.</strong></p>
 
-<p align="center"><a href="https://quaii.github.io/oh-my-gui/">Website</a> · <a href="https://github.com/Quaii/oh-my-gui/releases">Releases</a> · <a href="#showcase">Showcase</a> · <a href="#get-started">Get started</a></p>
+<p align="center"><a href="https://ohmygui.com/">Website</a> · <a href="https://github.com/Quaii/oh-my-gui/releases">Releases</a> · <a href="#showcase">Showcase</a> · <a href="#get-started">Get started</a></p>
 
 Oh My GUI is an independent desktop app for [Pi](https://github.com/badlogic/pi-mono), the coding agent, with project chats, live agent activity, and your files in one window. It runs the official Pi SDK in-process and uses the providers, models, and tools you already have configured. The same interface runs in your browser.
+
+## Version 0.2
+
+Version 0.2 brings the Pi SDK into a more personal desktop workspace: guided setup, provider account sign-in, configurable tools, and eight workspace themes. Development now happens on [`main`](https://github.com/Quaii/oh-my-gui/tree/main).
+
+The 0.2 source is available on `main`. A packaged 0.2 release is not published yet; [Releases](https://github.com/Quaii/oh-my-gui/releases) lists the installers currently available and their supported platforms.
 
 ## Showcase
 
@@ -23,7 +29,9 @@ Start from a project folder.
 
 ### A theme for your work
 
-[![Diagonal workspace previews labeled Carbon, Ash, Steel, Forest, Midnight, Plum, and Paper](site/assets/theme-study.webp)](site/assets/theme-study.webp)
+[![Eight 0.2 palette previews: Graphite, Carbon, Ash, Ink, Paper, Linen, Frost, and Sage](site/assets/themes-0.2.svg)](site/assets/themes-0.2.svg)
+
+Four dark themes and four light themes. Customize the background, shader controls, sidebar, typography, and workspace and editor icons in Appearance.
 
 ### Repository at a glance
 
@@ -42,24 +50,26 @@ Make a theme your own with a custom background, accent colors, fonts, icons, sca
 - **Organize ongoing work.** Group chats by project, pin the ones you revisit, and resume conversations from Home.
 - **Stay in the conversation.** Inspect tool activity, queue follow-ups, steer a running turn, and revisit earlier messages.
 - **Work beside your files.** Inspect changes and edit files next to the chat. The editor checks for external changes before saving.
-- **Configure Pi.** Manage providers and models, assign models to roles, and work with skills, MCP servers, prompts, and extensions.
+- **Connect your models.** Sign in to providers that support account login, or use an API key. Add compatible custom providers and discover their model catalogs.
+- **Configure Pi.** Assign models to roles and work with skills, MCP servers, prompts, and extensions. Providers registered by Pi extensions appear alongside built-in providers.
+- **Settle into your workspace.** First-launch onboarding guides you through Pi tools, appearance, and notifications. Use the tray to return to the app and enable notifications for completed turns and agent questions.
 - **Track usage.** Review token counts and estimated API costs aggregated from your Pi session history.
 
 ## Pi presets and packages
 
-Choose a preset in desktop setup or **Settings → Marketplace** in either host. Customize the switches and save, then restart existing sessions. Presets are app preferences in `web-control.json`. They preserve existing Pi packages, launch flags, routing and project trust.
+Choose a preset in desktop setup or **Settings → Pi presets** in either host. Customize the switches and save; changes are applied when the current session can reload safely. Presets are app preferences in `web-control.json`. They preserve existing Pi packages, launch flags, routing and project trust.
 
 | Preset | Included |
 | --- | --- |
-| Essential (default) | Pi SDK, native MCP and tool search, session usage and cost estimates |
-| Recommended | Essential plus `/plan`, tool approvals, run checkpoints, file rollback, diagnostics, background jobs, questions, tasks, web access and one approved delegation per run |
+| Essential | Pi SDK, native MCP and tool search, session usage and cost estimates |
+| Recommended (default for new setups) | Essential plus `/plan`, tool approvals, run checkpoints, file rollback, diagnostics, background jobs, questions, tasks, web access and one approved delegation per run |
 | Power User | Recommended plus context reduction, local Modern Web Guidance and up to two delegated tasks or reviews per run |
 
-Use the shield in the composer to change model tool permissions for an idle session. Choose Read only, Ask first or Pi defaults. Project trust and tool selection stay separate. Send `/plan` alone to toggle read-only planning. Recommended also asks every 12 tool rounds before continuing. These checks do not isolate extension code. Bundled web tools ask before use. Searches can reach external services and use separately billed providers. The bundled delegate sends only the displayed task to the current model, with no tools or recursion and up to 1,024 output tokens. Pi records returned usage. Estimates can omit external costs or models with missing prices.
+Use the shield in the composer to change model tool permissions for an idle session. Choose Request permission, Auto mode, or Full access. Auto mode allows routine work in trusted projects and asks before riskier actions. Project trust and tool selection stay separate. Send `/plan` alone to toggle read-only planning. Recommended also asks every 12 tool rounds before continuing. These checks do not isolate extension code. Bundled web tools ask before use. Searches can reach external services and use separately billed providers. The bundled delegate sends only the displayed task to the current model, with no tools or recursion and up to 1,024 output tokens. Pi records returned usage. Estimates can omit external costs or models with missing prices.
 
 Open **Session controls** beside the shield to restore Pi edits, inspect diagnostics, manage jobs or check context reduction. Available sections depend on the enabled tools. [See how these tools work](PACKAGES.md#session-controls).
 
-Marketplace lists exact package versions, their repositories and possible side effects. Installation requires npm and a successful release and adoption check. Choose user scope or a registered, trusted project. These packages also affect the Pi CLI. Community search is for discovery. See [package selection and testing](PACKAGES.md).
+Marketplace lets you search Pi packages, sort by downloads or update time, and manage installed packages. Packages show publisher artwork when available, monthly downloads, and links to their source. Installation requires npm; choose user scope or a registered, trusted project. These packages also affect the Pi CLI. See [package selection and testing](PACKAGES.md).
 
 ## Get started
 
@@ -72,7 +82,7 @@ Check [GitHub Releases](https://github.com/Quaii/oh-my-gui/releases) for package
 Install Node.js 24 or newer, then run:
 
 ```sh
-git clone -b tauri-pi https://github.com/Quaii/oh-my-gui.git
+git clone https://github.com/Quaii/oh-my-gui.git
 cd oh-my-gui
 npm ci
 npm run dev
@@ -108,4 +118,4 @@ The live chat and routing checks in [scripts](scripts) use a configured model an
 
 Run `npm run site:build` and `npm run site:preview` to see the [project website](site/index.html) and its interactive Appearance demo at [localhost:57102](http://localhost:57102). The demo renders the web app’s Settings page with navigation locked to Appearance. It runs without a Pi runtime or credentials.
 
-The [Pages workflow](.github/workflows/site-pages.yml) is manual. Once GitHub Pages is configured to use GitHub Actions, an owner can run **Publish project website** from the Actions tab. Review the site’s visibility before running it. The workflow builds and deploys `dist/site/`. [GitHub Pages configuration guide](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
+The live website is [ohmygui.com](https://ohmygui.com/). The [Pages workflow](.github/workflows/site-pages.yml) publishes from `main` through GitHub Actions. Run **Publish project website** from the Actions tab with `main` selected to build and deploy `dist/site/`. [GitHub Pages configuration guide](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)

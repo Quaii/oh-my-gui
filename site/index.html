@@ -8,13 +8,15 @@
   <meta name="page-type" content="software">
   <meta name="site-kind" content="software">
   <meta name="description" content="A desktop and browser interface for the Pi coding agent, with project chats, live agent activity, and files in one workspace.">
+  <link rel="canonical" href="https://ohmygui.com/">
+  <meta property="og:url" content="https://ohmygui.com/">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Oh My GUI · An independent desktop app for Pi">
-  <meta property="og:description" content="Use your local Pi setup in a desktop or browser workspace.">
-  <meta property="og:image" content="assets/project-chat.webp">
+  <meta property="og:title" content="Oh My GUI 0.2 · Your desktop workspace for Pi">
+  <meta property="og:description" content="Oh My GUI 0.2 brings provider sign-in, guided setup, Pi tools, and eight themes to your local coding workspace.">
+  <meta property="og:image" content="https://ohmygui.com/assets/project-chat.webp">
   <meta property="og:image:alt" content="A project conversation in Oh My GUI">
   <meta name="twitter:card" content="summary_large_image">
-  <title>Oh My GUI · An independent desktop app for Pi</title>
+  <title>Oh My GUI 0.2 · Your desktop workspace for Pi</title>
   <link rel="icon" href="assets/brand.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
   <script src="showcase.js" defer></script>
@@ -42,7 +44,7 @@
             <a href="https://github.com/Quaii/oh-my-gui">GitHub <span aria-hidden="true">↗</span></a>
           </nav>
         </details>
-        <a class="button" href="#get-started">Download <span aria-hidden="true">↓</span></a>
+        <a class="button" href="https://github.com/Quaii/oh-my-gui/releases">Releases <span aria-hidden="true">↓</span></a>
       </div>
     </div>
   </header>
@@ -52,6 +54,7 @@
       <div class="wrap">
         <div class="hero-text">
           <div class="hero-head">
+            <p class="version-label">Version 0.2 · Open source · Built on Pi</p>
             <h1 id="hero-title"><span>Pi, in one workspace.</span><span>From chat to code.</span></h1>
             <p>Follow Pi’s work, edit files and track session costs in an independent desktop app or your browser.</p>
             <a class="hero-link" href="#get-started">Get Oh My GUI <span aria-hidden="true">↓</span></a>
@@ -70,6 +73,19 @@
       </div>
     </section>
 
+    <section id="version-02" class="tools wrap" aria-labelledby="version-title">
+      <div class="section-head">
+        <h2 id="version-title">Your workspace, with more room to work.</h2>
+        <p>New in 0.2: an easier start, more ways to connect, and controls that stay close to your work.</p>
+      </div>
+      <div class="tool-presets release-features">
+        <article><h3>Start with a little guidance</h3><p>Choose your Pi tools, theme, and notifications during first-launch setup. Return to these choices in Settings whenever you need.</p></article>
+        <article><h3>Connect your accounts</h3><p>Sign in where providers support it, or use an API key. Add compatible custom providers with model discovery, and use providers supplied by Pi extensions.</p></article>
+        <article><h3>Keep work in reach</h3><p>Move between project chats, inspect live activity, and review files beside the conversation. Get notified when a turn finishes or an agent asks a question.</p></article>
+      </div>
+      <p class="tool-note">The 0.2 source is on <a href="https://github.com/Quaii/oh-my-gui/tree/main">main</a>. See <a href="https://github.com/Quaii/oh-my-gui/releases">Releases</a> for available installers and supported platforms.</p>
+    </section>
+
     <section id="frontend" class="frontend" aria-labelledby="frontend-title">
       <div class="wrap frontend-layout">
         <h2 id="frontend-title">Your Pi setup<br>comes with you.</h2>
@@ -83,14 +99,14 @@
     <section id="tools" class="tools wrap" aria-labelledby="tools-title">
       <div class="section-head">
         <h2 id="tools-title">Choose how Pi works.</h2>
-        <p>Start with a preset. Switch individual tools on or off in Settings → Marketplace.</p>
+        <p>Start with a preset. Switch individual tools on or off in Settings → Pi presets.</p>
       </div>
       <div class="tool-presets">
         <article><h3>Essential</h3><p>Start with Pi’s built-in tools, MCP and tool search. Track session costs as you work.</p></article>
-        <article><h3>Recommended</h3><p>Approve tools, restore edits, check files and run background jobs. Includes planning, questions, tasks, web access and one approved delegation per run.</p></article>
+        <article><h3>Recommended <span class="preset-default">Default</span></h3><p>Approve tools, restore edits, check files and run background jobs. Includes planning, questions, tasks, web access and one approved delegation per run.</p></article>
         <article><h3>Power User</h3><p>Shorten older tool output, search Google’s web development guides and compare two independent reviews in parallel.</p></article>
       </div>
-      <p class="tool-note">Browse the Pi package catalog and install selected releases from the Marketplace. Preset delegation asks before each batch. Third-party packages can make separate paid requests.</p>
+      <p class="tool-note">Browse and install Pi packages from the Marketplace, with publisher previews, monthly downloads, and sorting by updates or downloads. Preset delegation asks before each batch. Third-party packages can make separate paid requests.</p>
     </section>
 
     <section id="workspace" class="workspace" aria-labelledby="workspace-title">
@@ -150,17 +166,10 @@
         <div class="section-head">
           <h2 id="themes-title">A theme for your work.</h2>
         </div>
-        <div class="theme-strip" aria-label="Sample themes">
-          <div class="theme-track">
-            <div class="theme-slice theme-carbon"><span><img src="assets/workspace-overview.webp" alt="" loading="lazy"></span><b>Carbon</b></div>
-            <div class="theme-slice theme-ash"><span><img src="assets/theme-ash.webp" alt="" loading="lazy"></span><b>Ash</b></div>
-            <div class="theme-slice theme-steel"><span><img src="assets/workspace-steel.webp" alt="" loading="lazy"></span><b>Steel</b></div>
-            <div class="theme-slice theme-forest"><span><img src="assets/theme-forest.webp" alt="" loading="lazy"></span><b>Forest</b></div>
-            <div class="theme-slice theme-midnight"><span><img src="assets/theme-midnight.webp" alt="" loading="lazy"></span><b>Midnight</b></div>
-            <div class="theme-slice theme-plum"><span><img src="assets/theme-plum.webp" alt="" loading="lazy"></span><b>Plum</b></div>
-            <div class="theme-slice theme-paper"><span><img src="assets/workspace-paper.webp" alt="" loading="lazy"></span><b>Paper</b></div>
-          </div>
-        </div>
+        <figure class="theme-palette-study">
+          <img src="assets/themes-0.2.svg" width="1200" height="448" loading="lazy" alt="Palette previews for Graphite, Carbon, Ash, Ink, Paper, Linen, Frost, and Sage">
+          <figcaption>Four dark themes. Four light themes. Adjust them in the Appearance preview below.</figcaption>
+        </figure>
       </div>
     </section>
 
@@ -185,14 +194,14 @@
         <div class="start-layout">
           <article>
             <h3>Desktop</h3>
-            <p>For the Pi version, build the tauri-pi branch or choose a release that lists the Pi SDK.</p>
+            <p>Version 0.2 is available from source on main. Visit Releases for published installers, version details, and supported platforms. Windows setup installs Pi separately.</p>
             <a class="button" href="https://github.com/Quaii/oh-my-gui/releases">Releases <span aria-hidden="true">↗</span></a>
-            <a href="https://github.com/Quaii/oh-my-gui/blob/tauri-pi/DESKTOP.md">Read the build guide</a>
+            <a href="https://github.com/Quaii/oh-my-gui/blob/main/DESKTOP.md">Read the build guide</a>
           </article>
           <article>
             <h3>Build from source</h3>
-            <p><a href="https://github.com/Quaii/oh-my-gui/tree/tauri-pi">Clone the repository</a>. Install Node.js 24+, then run these commands from the repo to install <a href="https://github.com/badlogic/pi-mono">Pi</a> and start the app.</p>
-            <pre><code>git clone -b tauri-pi https://github.com/Quaii/oh-my-gui.git
+            <p><a href="https://github.com/Quaii/oh-my-gui/tree/main">Clone the repository</a>. Install Node.js 24+, then run these commands from the repo to install <a href="https://github.com/badlogic/pi-mono">Pi</a> and start the app.</p>
+            <pre><code>git clone https://github.com/Quaii/oh-my-gui.git
 cd oh-my-gui
 npm ci
 npm run dev</code></pre>
@@ -205,7 +214,7 @@ npm run dev</code></pre>
         <nav aria-label="Project links">
           <a href="https://github.com/Quaii/oh-my-gui">GitHub</a>
           <a href="https://github.com/Quaii/oh-my-gui/issues">Issues</a>
-          <a href="https://github.com/Quaii/oh-my-gui/blob/tauri-pi/ASSET-CREDITS.md">Credits</a>
+          <a href="https://github.com/Quaii/oh-my-gui/blob/main/ASSET-CREDITS.md">Credits</a>
         </nav>
       </div>
     </div>

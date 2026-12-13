@@ -445,3 +445,11 @@ code { font-family: "Cascadia Mono", Consolas, monospace; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .button:hover, .button:active, .hero-link:hover { transform: none !important; }
 }
+
+/* Version 0.2 uses the same eight palettes as the app. */
+.version-label { color: #cfdae4; font-size: 13px !important; letter-spacing: .06em; margin-bottom: 18px; }
+.preset-default { display: inline-block; margin-left: 8px; padding: 3px 8px; border: 1px solid #ffffff35; border-radius: 6px; color: #cfdae4; font-size: 12px; font-weight: 400; vertical-align: middle; }
+.theme-palette-study { margin: 24px 0 0; }
+.theme-palette-study img { display: block; width: 100%; height: auto; border-radius: 16px; }
+.theme-palette-study figcaption { margin-top: 12px; color: #cfdae4; font-size: 14px; }
+@media (max-width: 760px) { .theme-palette-study { overflow-x: auto; padding-bottom: 8px; } .theme-palette-study img { min-width: 700px; } }
