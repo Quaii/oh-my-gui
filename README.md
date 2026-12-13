@@ -87,7 +87,7 @@ The live chat and routing checks in [scripts](scripts) use a configured model an
 
 ## Project website
 
-Run `npm run overview:capture` with Microsoft Edge and ImageMagick installed to refresh the README and the desktop and mobile images in `site/assets/`. The script builds the current web app, opens a fictional Atlas workspace locally and captures the interface without connecting to Pi or reading personal chats.
+Run `npm run overview:capture` with Microsoft Edge and ImageMagick installed to refresh the README overview and website screenshots in `site/assets/`. The script builds the current web app, opens a fictional Atlas workspace locally and captures the desktop layout without connecting to Pi or reading personal chats.
 
 Run `npm run site:build` and `npm run site:preview` to see the [project website](site/index.html) and its interactive Appearance demo at [localhost:57102](http://localhost:57102). The demo renders the web app’s Settings page with navigation locked to Appearance. It runs without a Pi runtime or credentials.
 

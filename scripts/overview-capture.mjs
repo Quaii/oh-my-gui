@@ -27,12 +27,10 @@ function webp(png, file) {
   execFileSync("magick", [png, "-strip", "-quality", "92", "-define", "webp:method=5", file]);
 }
 
-async function capture(scene, width, theme, ambience, narrow = false) {
-  // Retain the same framing on each carousel slide at both breakpoints.
-  const viewport = narrow ? { width: 540, height: 750 } : { width, height: width * 5 / 8 };
-  if (scene === "appearance") viewport.height = narrow ? 1160 : 944;
+async function capture(scene, width, theme, ambience) {
+  const viewport = { width, height: scene === "appearance" ? 944 : width * 5 / 8 };
   const page = await browser.newPage({
-    viewport, deviceScaleFactor: narrow ? 2 : 2880 / width, locale: "en-US",
+    viewport, deviceScaleFactor: 2880 / width, locale: "en-US",
     reducedMotion: "reduce", extraHTTPHeaders: { "X-Scene": scene },
   });
   const panel = ["appearance", "presets", "providers"].includes(scene) ? scene : null;
@@ -49,7 +47,6 @@ async function capture(scene, width, theme, ambience, narrow = false) {
     if (panel) localStorage.setItem("ompfe.settings.panel", panel);
     if (scene === "project-files") localStorage.setItem("ompfe.sidebar.collapsed", "1");
   }, { theme, ambience, scene, panel });
-  const name = scene + (narrow ? "-narrow" : "");
   const click = selector => page.locator(selector).first().evaluate(button => button.click());
   const save = async (label, target = page, publish = true) => {
     const png = path.join(temp, label + ".png");
@@ -78,7 +75,6 @@ async function capture(scene, width, theme, ambience, narrow = false) {
           await click('[aria-label="Expand folder src"]');
           await click('[aria-label="Open file import.ts"]');
           await page.locator(".cm-content").filter({ hasText: "parseCsv" }).waitFor();
-          if (narrow) await click('[aria-label="Focus editor"]');
         } else if (scene === "permissions") {
           await click('[aria-label^="Permissions:"]');
           await page.waitForSelector(".permission-menu");
@@ -91,11 +87,11 @@ async function capture(scene, width, theme, ambience, narrow = false) {
     if (scene === "project-activity" || scene === "project-chat") {
       await page.locator(".transcript-region > div").first().evaluate(node => node.scrollTo({ top: 0, behavior: "instant" }));
     }
-    if (scene === "providers") await save(name, page.locator(".provider-grid"), false);
-    else if (scene === "permissions") await save(name, page.locator(".permission-menu"), false);
-    else await save(name);
+    if (scene === "providers") await save(scene, page.locator(".provider-grid"), false);
+    else if (scene === "permissions") await save(scene, page.locator(".permission-menu"), false);
+    else await save(scene);
     if (scene === "appearance") {
-      await save(narrow ? "themes-narrow" : "themes", page.locator('[data-slot="theme-selector"]'));
+      await save("themes", page.locator('[data-slot="theme-selector"]'));
     }
   } finally { await page.close(); }
 }
@@ -118,14 +114,12 @@ async function overview() {
 }
 
 try {
-  for (const narrow of [false, true]) {
-    await capture("project-chat", 1152, "ink", "rb-ghost-fibers", narrow);
-    await capture("workspace-overview", 1280, "carbon", "rb-flux-lines", narrow);
-    await capture("project-activity", 1280, "dark", "rb-pattern-waves", narrow);
-    await capture("project-files", 1440, "ink", "rb-ghost-fibers", narrow);
-    await capture("presets", 1280, "carbon", "rb-ghost-fibers", narrow);
-    await capture("appearance", 1280, "ink", "rb-ghost-fibers", narrow);
-  }
+  await capture("project-chat", 1152, "ink", "rb-ghost-fibers");
+  await capture("workspace-overview", 1280, "carbon", "rb-flux-lines");
+  await capture("project-activity", 1280, "dark", "rb-pattern-waves");
+  await capture("project-files", 1440, "ink", "rb-ghost-fibers");
+  await capture("presets", 1280, "carbon", "rb-ghost-fibers");
+  await capture("appearance", 1280, "ink", "rb-ghost-fibers");
   await capture("providers", 896, "ink", "rb-ghost-fibers");
   await capture("permissions", 1152, "ink", "rb-ghost-fibers");
   await overview();
