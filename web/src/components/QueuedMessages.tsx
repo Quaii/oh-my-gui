@@ -1,3 +1,4 @@
+import { tr } from "@/lib/language";
 import { Reorder, useDragControls, useReducedMotion } from "motion/react";
 import { useEffect } from "react";
 import { ArrowUpToLine, GripVertical, Pencil, Trash2 } from "lucide-react";
@@ -29,18 +30,18 @@ function QueueRow({ item, index, queue, running }: { item: QueuedDraft; index: n
         <GripVertical className="size-4" />
       </button>
       <p className="queued-message-text" title={item.text}>
-        {item.text || `${item.images.length} image${item.images.length === 1 ? "" : "s"}`}
-        {item.text && item.images.length > 0 && <span className="text-muted-foreground"> · {item.images.length} attached</span>}
+        {item.missingImages && tr("Reattach images · ")}{item.text || `${item.images.length} image${item.images.length === 1 ? "" : "s"}`}
+        {item.text && item.images.length > 0 && <span className="text-muted-foreground"> · {item.images.length} {tr("attached")}</span>}
       </p>
       <div className="queued-message-actions">
-        {sending ? <span role="status" className="text-xs text-muted-foreground">Sending…</span> : <>
+        {sending ? <span role="status" className="text-xs text-muted-foreground">{tr("Sending…")}</span> : <>
           <Tooltip>
             <TooltipTrigger asChild>
               <Button variant="secondary" size="xs" disabled={locked || !running} onClick={() => queue.steer(item.id)}>
-                <ArrowUpToLine className="size-3.5" /><span>Steer</span>
+                <ArrowUpToLine className="size-3.5" /><span>{tr("Steer")}</span>
               </Button>
             </TooltipTrigger>
-            <TooltipContent>Interrupt the current turn and send this message</TooltipContent>
+            <TooltipContent>{tr("Send this correction at the next opportunity without stopping the agent")}</TooltipContent>
           </Tooltip>
           <Button variant="ghost" size="icon-xs" aria-label={`Edit queued message ${index + 1}`} aria-pressed={editing}
             disabled={locked} onClick={() => queue.edit(item.id)}><Pencil className="size-3.5" /></Button>
@@ -57,13 +58,13 @@ export function QueuedMessages({ queue, running }: { queue: ComposerQueue; runni
   useEffect(() => () => setReordering(false), [setReordering]);
   if (!queue.items.length) return null;
   return (
-    <section className="composer-queue" aria-label="Queued messages">
+    <section className="composer-queue" aria-label={tr("Queued messages")}>
       {!queue.paused && <div className="composer-queue-status" role="status">
-        {queue.sendingId ? "Sending to Pi…" : "Queued for this chat · Sends even if you switch chats"}
+        {queue.sendingId ? tr("Sending to Pi…") : tr("Queued for this chat · Sends even if you switch chats")}
       </div>}
       {queue.paused && <div className="composer-queue-status">
-        <p role={queue.error ? "alert" : "status"}>{queue.error || "Queue paused"}</p>
-        <Button variant="ghost" size="xs" onClick={queue.resume}>{queue.error ? "Retry" : "Resume"}</Button>
+        <p role={queue.error ? "alert" : "status"}>{queue.error || tr("Queue paused")}</p>
+        <Button variant="ghost" size="xs" onClick={queue.resume}>{queue.error ? tr("Retry") : tr("Resume")}</Button>
       </div>}
       <Reorder.Group as="ol" axis="y" values={queue.items.map(item => item.id)} onReorder={queue.reorder}
         className="composer-queue-list" layoutScroll>

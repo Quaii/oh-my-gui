@@ -26,7 +26,7 @@ export function isTurnNote(role: string) {
 }
 
 export function activityToolKind(name: string) {
-  if (["edit", "write", "ast_edit", "apply_patch"].includes(name)) return "change";
+  if (["edit", "write", "ast_edit", "apply_patch", "delete_file", "delete", "remove_file"].includes(name)) return "change";
   if (["bash", "powershell", "terminal", "exec_command"].includes(name)) return "command";
   if (/(^|_)web_search$/.test(name)) return "search";
   if (["read", "glob", "grep", "ls", "find"].includes(name)) return "inspect";

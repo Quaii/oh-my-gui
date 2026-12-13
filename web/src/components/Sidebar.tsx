@@ -1,7 +1,10 @@
+import {tr} from "@/lib/language";
+import { ListFilter, Check } from "lucide-react";
+import { Empty } from "@/components/ui/feedback";
 import {LayoutMotion} from "./transitions/WorkspaceMotion";
 import {transitionUpdate} from "../lib/motion";
 import {Collapsible,CollapsibleTrigger,CollapsibleContent} from "@/components/ui/collapsible";
-import { ListSkeleton } from "@/components/ui/loading-shapes";
+import { SidebarChatsSkeleton } from "@/components/ui/loading-shapes";
 import { useEffect, useId, useMemo, useState, useRef, type DragEvent } from "react";
 import {useSmoothWheel} from "@/lib/use-smooth-wheel";
 import {
@@ -45,7 +48,6 @@ import {
   Link2,
   LoaderCircle,
   MessageSquarePlus,
-  MessageSquare,
   MoreHorizontal,
   ChevronRight,
   ChevronsLeft,
@@ -94,6 +96,15 @@ const NAV = [
   { label: "Change directory", icon: FolderOpen, key: "cwd" as const },
 ];
 
+// Use a short title mark in compact navigation. Repeated titles get a local ordinal.
+function chatMark(title: string) {
+  const words = title.slice(0, 100).match(/[\p{L}\p{N}]+/gu) ?? [];
+  const letters = words.length > 1
+    ? Array.from(words[0]!)[0] + Array.from(words[1]!)[0]
+    : Array.from(words[0] || "#").slice(0, 2).join("");
+  return letters.toUpperCase();
+}
+
 export function Sidebar(props: SidebarProps) {
   const headingId = useId();
   const scrollRoot=useRef<HTMLElement|null>(null);useSmoothWheel(scrollRoot,'[data-slot=scroll-area-viewport]',props.collapsed);
@@ -113,13 +124,27 @@ export function Sidebar(props: SidebarProps) {
 
   useEffect(() => subscribeSessionMeta(() => bump((n) => n + 1)), []);
 
+  const [scope,setScope]=useState<"all"|"running"|"pinned">("all");
+  const [collapsed,setCollapsed]=useState<string[]>(()=>{
+    try {const saved=JSON.parse(localStorage.getItem("omg.sidebar.groups")||"[]");return Array.isArray(saved)?saved:[];}catch{return [];}
+  });
+  const expanded=(key:string)=>!!filterQuery.trim() || !collapsed.includes(key);
+  function heading(key:string,title:string){
+    return <h2 id={headingId+"-"+key}><button type="button" className="sidebar-disclosure" aria-expanded={expanded(key)}
+      disabled={!!filterQuery.trim()} onClick={()=>{
+        const next=expanded(key)?[...collapsed,key]:collapsed.filter(k=>k!==key);
+        setCollapsed(next);
+        try{localStorage.setItem("omg.sidebar.groups",JSON.stringify(next));}catch{}
+      }}><ChevronRight aria-hidden="true" className="size-3.5"/>{tr(title)}</button></h2>;
+  }
   const filtered = useMemo(() => {
     const query = filterQuery.trim().toLowerCase();
-    if (!query) return props.sessions;
-    return props.sessions.filter((s) =>
+    const sessions=props.sessions.filter(session=>scope==="running"?chatRunning(session.path):
+      scope==="pinned"?getSessionMeta(session.path).pinned:true);
+    return sessions.filter((s) => !query ||
       `${s.name ?? ""} ${s.preview ?? ""} ${s.id} ${s.cwd ?? ""}`.toLowerCase().includes(query)
     );
-  }, [props.sessions, filterQuery]);
+  }, [props.sessions, filterQuery, scope, metaVersion, props.runningPaths, props.busy, props.activeSessionPath]);
 
   const groups = useMemo(() => groupSessions(filtered, showArchived), [filtered, showArchived, metaVersion]);
   const archived = useMemo(() => archivedCount(props.sessions), [props.sessions, metaVersion]);
@@ -140,10 +165,12 @@ export function Sidebar(props: SidebarProps) {
     const query = filterQuery.trim().toLowerCase();
     return {
       chats,
-      projects: [...byProject.values()].filter(({ project, sessions }) =>
-        !query || sessions.length > 0 || project.name.toLowerCase().includes(query)),
+      projects: [...byProject.values()].sort((a,b)=>
+        (Date.parse(b.sessions[0]?.updatedAt)||0)-(Date.parse(a.sessions[0]?.updatedAt)||0) ||
+        a.project.name.localeCompare(b.project.name)).filter(({ project, sessions }) =>
+        sessions.length > 0 || (scope==="all" && (!query || project.name.toLowerCase().includes(query)))),
     };
-  }, [groups, props.projects, filterQuery]);
+  }, [groups, props.projects, filterQuery, scope]);
 
   function moveChat(path: string, projectId: string | null | undefined) {
     setSessionMeta(path, { projectId });
@@ -180,7 +207,7 @@ export function Sidebar(props: SidebarProps) {
 
   function renderSession(session: any) {
     const { path } = session;
-    const title = session.name || session.preview || session.id || "Untitled chat";
+    const title = session.name || session.preview || session.id || tr("Untitled chat");
     const active = !props.homeActive && path === props.activeSessionPath;
     const running = chatRunning(path);
     const meta = getSessionMeta(path);
@@ -209,8 +236,8 @@ export function Sidebar(props: SidebarProps) {
               setDropProject(null);
             }}
           >
-            {running && <span className="sr-only">Running: </span>}
-            {meta.archived && <Archive className="size-3 shrink-0 text-muted-foreground" aria-label="Archived" />}
+            {running && <span className="sr-only">{tr("Running:")} </span>}
+            {meta.archived && <Archive className="size-3 shrink-0 text-muted-foreground" aria-label={tr("Archived")} />}
             <span className="truncate" title={title}>{title}</span>
           </button>
           <div className="session-row-actions">
@@ -220,14 +247,14 @@ export function Sidebar(props: SidebarProps) {
                 <button
                   type="button"
                   className="session-row-action"
-                  aria-label={meta.pinned ? "Unpin chat" : "Pin chat"}
+                  aria-label={meta.pinned ? tr("Unpin chat") : tr("Pin chat")}
                   aria-pressed={!!meta.pinned}
                   onClick={pin}
                 >
                   {meta.pinned ? <PinOff className="size-3" /> : <Pin className="size-3" />}
                 </button>
               </TooltipTrigger>
-              <TooltipContent>{meta.pinned ? "Unpin chat" : "Pin chat"}</TooltipContent>
+              <TooltipContent>{meta.pinned ? tr("Unpin chat") : tr("Pin chat")}</TooltipContent>
             </Tooltip>
             <DropdownMenu open={menuPath === path} onOpenChange={open => setMenuPath(current => open ? path : current === path ? null : current)}>
               <DropdownMenuTrigger asChild>
@@ -237,38 +264,38 @@ export function Sidebar(props: SidebarProps) {
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="session-actions-menu w-48 rounded-2xl p-1.5">
                 <DropdownMenuItem onSelect={() => setRenaming({ session, value: session.name ?? "" })}>
-                  <Pencil className="size-3.5" /> Rename
+                  <Pencil className="size-3.5" /> {tr("Rename")}
                 </DropdownMenuItem>
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger>
-                    <FolderOpen className="size-3.5" /> Move chat
+                    <FolderOpen className="size-3.5" /> {tr("Move chat")}
                   </DropdownMenuSubTrigger>
                   <DropdownMenuPortal>
-                    <DropdownMenuSubContent className="max-h-64 max-w-64 overflow-y-auto" aria-label="Move chat to">
+                    <DropdownMenuSubContent className="max-h-64 max-w-64 overflow-y-auto" aria-label={tr("Move chat to")}>
                       {projects.map(destination => (
                         <DropdownMenuItem key={destination.id} disabled={destination.id === project?.id} onSelect={() => moveChat(path, destination.id)}>
                           <FolderOpen className="size-3.5" /><span className="truncate">{destination.name}</span>
                         </DropdownMenuItem>
                       ))}
-                      <DropdownMenuItem disabled={!project} onSelect={() => moveChat(path, null)}>Chats</DropdownMenuItem>
-                      {meta.projectId !== undefined && <DropdownMenuItem onSelect={() => moveChat(path, undefined)}>Group by working folder</DropdownMenuItem>}
+                      <DropdownMenuItem disabled={!project} onSelect={() => moveChat(path, null)}>{tr("Chats")}</DropdownMenuItem>
+                      {meta.projectId !== undefined && <DropdownMenuItem onSelect={() => moveChat(path, undefined)}>{tr("Group by working folder")}</DropdownMenuItem>}
                     </DropdownMenuSubContent>
                   </DropdownMenuPortal>
                 </DropdownMenuSub>
                 <DropdownMenuItem onSelect={pin}>
                   {meta.pinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
-                  {meta.pinned ? "Unpin" : "Pin to top"}
+                  {meta.pinned ? tr("Unpin") : tr("Pin to top")}
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setSessionMeta(path, { archived: !meta.archived, pinned: false })}>
                   {meta.archived ? <ArchiveRestore className="size-3.5" /> : <Archive className="size-3.5" />}
-                  {meta.archived ? "Unarchive" : "Archive"}
+                  {meta.archived ? tr("Unarchive") : tr("Archive")}
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => navigator.clipboard?.writeText(path).catch(() => {})}>
-                  <Link2 className="size-3.5" /> Copy path
+                  <Link2 className="size-3.5" /> {tr("Copy path")}
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem variant="destructive" onSelect={() => setDeleting(session)}>
-                  <Trash2 className="size-3.5" /> Delete…
+                  <Trash2 className="size-3.5" /> {tr("Delete…")}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -302,6 +329,8 @@ export function Sidebar(props: SidebarProps) {
   );
 
   if (props.collapsed) {
+    const marks = new Map<string, number>();
+    const dateFormat = new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: "medium", timeStyle: "short" });
     return (
       <aside ref={scrollRoot} className="collapsed-sidebar flex h-full w-full shrink-0 flex-col items-center gap-1 bg-sidebar pb-4">
         {header}
@@ -312,27 +341,27 @@ export function Sidebar(props: SidebarProps) {
               size="icon"
               variant="ghost"
               className="mt-3 size-10 text-foreground hover:bg-sidebar-accent"
-              aria-label="New session"
+              aria-label={tr("New session")}
             >
               <MessageSquarePlus className="size-4" />
             </Button>
           </TooltipTrigger>
-          <TooltipContent side="right">New session</TooltipContent>
+          <TooltipContent side="right">{tr("New session")}</TooltipContent>
         </Tooltip>
 
-        <div className="mt-3 flex flex-col gap-0.5"><Button variant="ghost" size="icon" onClick={props.onHome} aria-label="Home" aria-current={props.homeActive ? "page" : undefined} className="sidebar-home-link"><House className="size-4"/></Button><Button variant="ghost" size="icon" onClick={props.onNewProject} aria-label="New project"><FolderPlus className="size-4"/></Button>
+        <div className="mt-3 flex flex-col gap-0.5"><Button variant="ghost" size="icon" onClick={props.onHome} aria-label={tr("Home")} aria-current={props.homeActive ? "page" : undefined} className="sidebar-home-link"><House className="size-4"/></Button><Button variant="ghost" size="icon" onClick={props.onNewProject} aria-label={tr("New project")}><FolderPlus className="size-4"/></Button>
           {NAV.filter(n => n.key !== "settings").map((n) => (
             <Tooltip key={n.key}>
               <TooltipTrigger asChild>
                 <button
                   onClick={() => nav(n.key)}
                   className="grid size-9 place-items-center rounded-lg text-muted-foreground transition-colors t-fast hover:bg-sidebar-accent hover:text-fog-100"
-                  aria-label={n.label}
+                  aria-label={tr(n.label)}
                 >
                   <n.icon className="size-4" />
                 </button>
               </TooltipTrigger>
-              <TooltipContent side="right">{n.label}</TooltipContent>
+              <TooltipContent side="right">{tr(n.label)}</TooltipContent>
             </Tooltip>
           ))}
         </div>
@@ -342,25 +371,35 @@ export function Sidebar(props: SidebarProps) {
           <ScrollArea className="h-[calc(100%-14px)]">
             <div className="flex flex-col items-center gap-1 px-2 pb-2">
               {groups.flatMap(group => group.items).map(session => {
-                const title = session.name || session.preview || "Untitled chat";
+                const title = session.name || session.preview || tr("Untitled chat");
+                const mark = chatMark(title);
+                const timestamp = Date.parse(session.updatedAt);
+                const updated = Number.isFinite(timestamp) ? dateFormat.format(timestamp) : "";
+                const ordinal = (marks.get(mark) ?? 0) + 1;
+                marks.set(mark, ordinal);
                 const active = !props.homeActive && props.activeSessionPath === session.path;
                 const running = chatRunning(session.path);
                 return <Tooltip key={session.path}>
                   <TooltipTrigger asChild>
-                    <button onClick={() => props.onOpen(session)} aria-label={`Open chat: ${title}${running ? " (running)" : ""}`} aria-current={active ? "page" : undefined}
+                    <button onClick={() => props.onOpen(session)} aria-label={`${tr("Open chat")} · ${title} ${updated}${running ? tr(" · Running") : ""}`} aria-current={active ? "page" : undefined}
                       className={`collapsed-chat relative grid size-10 shrink-0 place-items-center rounded-lg transition-colors hover:bg-sidebar-accent ${active ? "bg-sidebar-accent text-primary" : "text-muted-foreground"}`}>
-                      {getSessionMeta(session.path).pinned ? <Pin className="size-4" /> : <MessageSquare className="size-4" />}
+                      <span className="compact-chat-mark" aria-hidden>{mark}{ordinal > 1 && <sup>{ordinal}</sup>}</span>
+                      {getSessionMeta(session.path).pinned && <Pin aria-hidden className="absolute top-0 left-0 size-3" />}
                       {running && <LoaderCircle aria-hidden="true" className="sidebar-chat-running" />}
                     </button>
                   </TooltipTrigger>
-                  <TooltipContent side="right" className="max-w-64">{title}{running && " · Running"}</TooltipContent>
+                  <TooltipContent side="right" className="max-w-64">
+                    <div className="line-clamp-3 wrap-anywhere">{title}</div>
+                    <div className="mt-1 truncate text-xs opacity-80">{sidebarProjectForSession(session, props.projects ?? [])?.name ?? tr("Workspace")}{running && tr(" · Running")}</div>
+                    {updated && <time className="block text-xs opacity-80" dateTime={session.updatedAt}>{updated}</time>}
+                  </TooltipContent>
                 </Tooltip>;
               })}
             </div>
           </ScrollArea>
         </div>
         <div className="mt-auto flex flex-col items-center gap-2">
-          <Button variant="ghost" size="icon" aria-label="Settings" onClick={props.onOpenSettings}><Settings2 className="size-4" /></Button>
+          <Button variant="ghost" size="icon" aria-label={tr("Settings")} onClick={props.onOpenSettings}><Settings2 className="size-4" /></Button>
         </div>
       </aside>
     );
@@ -370,56 +409,57 @@ export function Sidebar(props: SidebarProps) {
     <aside ref={scrollRoot} className="session-sidebar flex h-full w-full min-w-0 shrink-0 flex-col bg-sidebar">
       {header}
 
-      <div className="relative mx-3 mb-2 border-b border-sidebar-border/70 pt-1 pb-3">
-        <Search className="pointer-events-none absolute left-2 top-[19px] size-3 -translate-y-1/2 text-muted-foreground" />
+      <div className="relative mx-3 mb-2 flex items-center gap-1 pt-1 pb-1">
+        <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
         <Input
           value={q}
           onChange={(e) => {const value=e.target.value;setQ(value);transitionUpdate(()=>setFilterQuery(value));}}
-          placeholder="Search sessions"
-          aria-label="Search sessions"
+          placeholder={tr("Search chats")}
+          aria-label={tr("Search chats")}
           className="h-8 rounded-lg border-0 bg-sidebar-accent/50 pl-7 text-[12px] focus-visible:border-border"
         />
+        <DropdownMenu><DropdownMenuTrigger asChild>
+          <Button size="icon-sm" variant={scope!=="all"||showArchived?"secondary":"ghost"} aria-label={tr("Filter chats")}><ListFilter className="size-4"/></Button>
+        </DropdownMenuTrigger><DropdownMenuContent align="end">
+          {(["all","running","pinned"] as const).map(value=><DropdownMenuItem key={value} onSelect={()=>setScope(value)}>
+            {tr({all:"All chats",running:"Running",pinned:"Pinned"}[value])}{value===scope&&<Check className="ml-auto size-4"/>}
+          </DropdownMenuItem>)}
+          {archived>0&&<><DropdownMenuSeparator/><DropdownMenuItem onSelect={()=>setShowArchived(!showArchived)}>{tr(showArchived?"Hide archived":"Show archived")}</DropdownMenuItem></>}
+        </DropdownMenuContent></DropdownMenu>
       </div>
 
-      <div className="px-3"><Button variant="ghost" onClick={props.onHome} aria-current={props.homeActive ? "page" : undefined} className="sidebar-home-link mb-1 h-9 w-full justify-start gap-2 text-[13px] font-normal text-muted-foreground"><House className="size-3.5"/>Home</Button>
+      <div className="px-3"><Button variant="ghost" onClick={props.onHome} aria-current={props.homeActive ? "page" : undefined} className="sidebar-home-link mb-1 h-9 w-full justify-start gap-2 text-[13px] font-normal text-muted-foreground"><House className="size-3.5"/>{tr("Home")}</Button>
         <Button
           onClick={props.onNew}
           variant="outline"
           className="sidebar-new-chat h-9 w-full justify-start gap-2 border-0 bg-transparent px-3 text-[13px] font-normal text-foreground shadow-none hover:bg-sidebar-accent"
         >
-          <Plus className="size-3.5 text-muted-foreground" /> New chat
+          <Plus className="size-3.5 text-muted-foreground" /> {tr("New chat")}
         </Button>
+        {props.onNewProject&&<Button variant="ghost" onClick={props.onNewProject} className="sidebar-new-chat h-9 w-full justify-start gap-2 px-3 text-[13px] font-normal"><FolderPlus className="size-3.5"/>{tr("New project")}</Button>}
       </div>
 
-
-
       <ScrollArea className="session-scroll min-h-0 min-w-0 flex-1">
-        <nav className="workspace-sidebar-sections" aria-label="Chats and projects" onFocus={event => {
+        <nav className="workspace-sidebar-sections" aria-label={tr("Chats and projects")} onFocus={event => {
           const footer = footerRef.current;
           if (footer && event.target.getBoundingClientRect().bottom > footer.getBoundingClientRect().top) {
             event.target.scrollIntoView({ block: "end", inline: "nearest", behavior: "instant" });
           }
         }}>
           {pinned.length > 0 && <section aria-labelledby={headingId + "-pinned"}>
-            <header className="workspace-sidebar-heading"><h2 id={headingId + "-pinned"}>Pinned</h2></header>
-            <div className="workspace-sidebar-rows">{pinned.map(renderSession)}</div>
+            <header className="workspace-sidebar-heading">{heading("pinned","Pinned")}</header>
+            <div hidden={!expanded("pinned")} className="workspace-sidebar-rows">{pinned.map(renderSession)}</div>
           </section>}
-          <section aria-labelledby={headingId + "-projects"}>
+          {navigation.projects.length>0&&<section aria-labelledby={headingId + "-projects"}>
             <header className="workspace-sidebar-heading">
-              <h2 id={headingId + "-projects"}>Projects</h2>
-              {props.onNewProject && <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button variant="ghost" size="icon-xs" aria-label="New project" onClick={props.onNewProject}><Plus className="size-3.5" /></Button>
-                </TooltipTrigger>
-                <TooltipContent>New project</TooltipContent>
-              </Tooltip>}
+              {heading("projects","Projects")}
             </header>
-            <div className="workspace-sidebar-rows">
+            <div hidden={!expanded("projects")} className="workspace-sidebar-rows">
               {navigation.projects.map(({ project, sessions }) => {
                 const open = !!filterQuery || !closedProjects[project.id];
                 return <Collapsible key={project.id} open={open}
                   onOpenChange={next => setClosedProjects(previous => ({ ...previous, [project.id]: !next }))}>
-                  <div className="project-folder-row flex h-8 items-center rounded-lg" data-drop-target={dropProject === project.id}
+                  <div className="project-folder-row flex h-8 min-w-0 items-center gap-1 rounded-lg" data-drop-target={dropProject === project.id}
                     onDragOver={event => handleProjectDragOver(event, project)}
                     onDragLeave={event => {
                       if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) {
@@ -447,37 +487,42 @@ export function Sidebar(props: SidebarProps) {
                 </Collapsible>;
               })}
             </div>
-          </section>
-          <section aria-labelledby={headingId + "-chats"}>
+          </section>}
+          {(navigation.chats.length>0||props.loading||(!navigation.projects.length&&!pinned.length))&&<section aria-labelledby={headingId + "-chats"}>
             <header className="workspace-sidebar-heading">
-              <h2 id={headingId + "-chats"}>Chats</h2>
-              {archived > 0 && <button type="button" onClick={() => transitionUpdate(() => setShowArchived(value => !value))} className="text-xs text-muted-foreground" aria-pressed={showArchived}>{showArchived ? "Hide archived" : "Show archived"}</button>}
+              {heading("chats","Recent chats")}
             </header>
-            {props.loading ? <div aria-busy="true"><ListSkeleton rows={5} logo={false} /></div> :
-              navigation.chats.length === 0 ? <p className="workspace-sidebar-empty">{filterQuery ? "No chats match" : "No chats outside projects"}</p> :
+            <div hidden={!expanded("chats")}>
+            {props.loading ? <SidebarChatsSkeleton/> :
+              navigation.chats.length === 0 ? scope!=="all" ? <Empty compact title={tr("No chats in this filter")} action={{label:"All chats",onClick:()=>setScope("all")}}>{tr("Try another filter or search.")}</Empty> : filterQuery.trim() ?
+                <Empty compact search title={tr("No matching chats")} action={{label:"Clear search",onClick:()=>{setQ("");setFilterQuery("");}}}>
+                  {navigation.projects.length ? tr("Check the projects above or try another search.") : tr("Try a chat name or part of a message.")}
+                </Empty> :
+                <Empty compact title={tr("No chats here yet")}>{tr("Chats outside projects will appear here.")}</Empty> :
                 <div className="workspace-sidebar-chat-groups">{navigation.chats.map(group => (
                   <div key={group.label}>
-                    <p className="workspace-sidebar-date">{group.label}</p>
+                    <p className="workspace-sidebar-date">{tr(group.label)}</p>
                     <div className="workspace-sidebar-rows">{group.items.map(renderSession)}</div>
                   </div>
                 ))}</div>}
-          </section>
+            </div>
+          </section>}
         </nav>
       </ScrollArea>
 
       <div ref={footerRef} className="session-sidebar-footer">
         <Button variant="ghost" onClick={props.onOpenSettings} className="session-sidebar-footer-button mr-auto justify-start gap-2 px-3 text-[13px] font-normal">
-          <Settings2 className="size-4" /> Settings
+          <Settings2 className="size-4" /> {tr("Settings")}
         </Button>
         {NAV.filter(item => item.key !== "settings").map(item => (
           <Tooltip key={item.key}>
             <TooltipTrigger asChild>
               <Button variant="ghost" size="icon" className="session-sidebar-footer-button"
-                onClick={() => nav(item.key)} aria-label={item.label}>
+                onClick={() => nav(item.key)} aria-label={tr(item.label)}>
                 <item.icon className="size-3.5" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>{item.label}</TooltipContent>
+            <TooltipContent>{tr(item.label)}</TooltipContent>
           </Tooltip>
         ))}
       </div>
@@ -486,9 +531,9 @@ export function Sidebar(props: SidebarProps) {
       <Dialog open={cwdOpen} onOpenChange={setCwdOpen}>
         <DialogContent className="max-w-md gap-0 p-0">
           <DialogHeader className="border-b border-border px-4 py-3">
-            <DialogTitle className="text-[13px]">Change working directory</DialogTitle>
+            <DialogTitle className="text-[13px]">{tr("Change working directory")}</DialogTitle>
             <DialogDescription className="text-[11.5px]">
-              New sessions start in this folder. The current session keeps its own cwd.
+              {tr("New sessions start in this folder. The current session keeps its own cwd.")}
             </DialogDescription>
           </DialogHeader>
           <div className="p-4">
@@ -503,12 +548,12 @@ export function Sidebar(props: SidebarProps) {
                 }
               }}
               className="font-mono text-[12px]"
-              aria-label="Working directory"
+              aria-label={tr("Working directory")}
             />
           </div>
           <DialogFooter className="flex-row justify-end gap-2 border-t border-border px-4 py-3">
             <Button variant="ghost" size="sm" onClick={() => setCwdOpen(false)} className="text-[12px]">
-              Cancel
+              {tr("Cancel")}
             </Button>
             <Button
               size="sm"
@@ -518,7 +563,7 @@ export function Sidebar(props: SidebarProps) {
                 props.onChangeCwd(cwdDraft);
               }}
             >
-              Use directory
+              {tr("Use directory")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -528,16 +573,16 @@ export function Sidebar(props: SidebarProps) {
       <Dialog open={!!renaming} onOpenChange={(v) => !v && setRenaming(null)}>
         <DialogContent className="max-w-md gap-0 p-0">
           <DialogHeader className="border-b border-border px-4 py-3">
-            <DialogTitle className="text-[13px]">Rename session</DialogTitle>
+            <DialogTitle className="text-[13px]">{tr("Rename session")}</DialogTitle>
             <DialogDescription className="text-[11.5px]">
-              The name is written into the session file by pi itself.
+              {tr("The name is written into the session file by pi itself.")}
             </DialogDescription>
           </DialogHeader>
           <div className="p-4">
             <Input
               autoFocus
               value={renaming?.value ?? ""}
-              placeholder="Session name"
+              placeholder={tr("Session name")}
               onChange={(e) => setRenaming((r) => (r ? { ...r, value: e.target.value } : r))}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && renaming) {
@@ -545,12 +590,12 @@ export function Sidebar(props: SidebarProps) {
                   setRenaming(null);
                 }
               }}
-              aria-label="Session name"
+              aria-label={tr("Session name")}
             />
           </div>
           <DialogFooter className="flex-row justify-end gap-2 border-t border-border px-4 py-3">
             <Button variant="ghost" size="sm" onClick={() => setRenaming(null)} className="text-[12px]">
-              Cancel
+              {tr("Cancel")}
             </Button>
             <Button
               size="sm"
@@ -560,7 +605,7 @@ export function Sidebar(props: SidebarProps) {
                 setRenaming(null);
               }}
             >
-              Save name
+              {tr("Save name")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -570,9 +615,9 @@ export function Sidebar(props: SidebarProps) {
       <Dialog open={!!deleting} onOpenChange={(v) => !v && setDeleting(null)}>
         <DialogContent className="max-w-md gap-0 p-0">
           <DialogHeader className="border-b border-border px-4 py-3">
-            <DialogTitle className="text-[13px]">Delete session</DialogTitle>
+            <DialogTitle className="text-[13px]">{tr("Delete session")}</DialogTitle>
             <DialogDescription className="text-[11.5px]">
-              This removes the session file from disk. It cannot be undone.
+              {tr("This removes the session file from disk. It cannot be undone.")}
             </DialogDescription>
           </DialogHeader>
           <div className="truncate px-4 py-3 font-mono text-[11.5px] text-fog-300">
@@ -580,7 +625,7 @@ export function Sidebar(props: SidebarProps) {
           </div>
           <DialogFooter className="flex-row justify-end gap-2 border-t border-border px-4 py-3">
             <Button variant="ghost" size="sm" onClick={() => setDeleting(null)} className="text-[12px]">
-              Cancel
+              {tr("Cancel")}
             </Button>
             <Button
               variant="destructive"
@@ -591,7 +636,7 @@ export function Sidebar(props: SidebarProps) {
                 setDeleting(null);
               }}
             >
-              Delete
+              {tr("Delete")}
             </Button>
           </DialogFooter>
         </DialogContent>

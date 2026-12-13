@@ -1,0 +1,95 @@
+/* Interaction timings. Keep live edits, streaming and pointer-driven layout synchronous. */
+:root {
+  --dur-fast: 120ms;
+  --dur-control: 160ms;
+  --dur-base: 180ms;
+  --dur-slow: 220ms;
+  --dur-exit: 140ms;
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
+  --ease-in: cubic-bezier(.4, 0, 1, 1);
+  --ease-move: cubic-bezier(.4, 0, .2, 1);
+  --default-transition-duration: var(--dur-control);
+  --default-transition-timing-function: var(--ease-out);
+  --tk-ui-enter: var(--dur-slow);
+  --tk-ui-exit: var(--dur-exit);
+  --tk-ui-ease-out: var(--ease-out);
+}
+
+/* Radix Presence listens for distinct open and close animation names.
+   Use transform independently of the dialog's centering translate. */
+@keyframes surface-in {
+  from { opacity: 0; transform: translateY(6px); }
+}
+@keyframes surface-out {
+  to { opacity: 0; transform: translateY(4px); }
+}
+@keyframes veil-in { from { opacity: 0; } }
+@keyframes veil-out { to { opacity: 0; } }
+@keyframes sheet-in { from { transform: var(--sheet-offset); } }
+@keyframes sheet-out { to { transform: var(--sheet-offset); } }
+
+
+@media (prefers-reduced-motion: no-preference) {
+  :is([data-slot=dialog-overlay], [data-slot=sheet-overlay], .intro-overlay)[data-state=open] {
+    animation: veil-in var(--dur-base) var(--ease-out);
+  }
+  :is([data-slot=dialog-overlay], [data-slot=sheet-overlay], .intro-overlay)[data-state=closed] {
+    animation: veil-out var(--dur-exit) var(--ease-in) both;
+  }
+  :is([data-slot=dialog-content], .intro-dialog)[data-state=open] {
+    animation: surface-in var(--dur-slow) var(--ease-out);
+  }
+  :is([data-slot=dialog-content], .intro-dialog)[data-state=closed] {
+    animation: surface-out var(--dur-exit) var(--ease-in) both;
+  }
+  [data-slot=sheet-content][data-side=left] { --sheet-offset: translateX(-100%); }
+  [data-slot=sheet-content][data-side=right] { --sheet-offset: translateX(100%); }
+  [data-slot=sheet-content][data-side=top] { --sheet-offset: translateY(-100%); }
+  [data-slot=sheet-content][data-side=bottom] { --sheet-offset: translateY(100%); }
+  [data-slot=sheet-content][data-state=open] {
+    animation: sheet-in var(--dur-slow) var(--ease-out);
+  }
+  [data-slot=sheet-content][data-state=closed] {
+    animation: sheet-out var(--dur-control) var(--ease-in) both;
+  }
+  [data-slot=tooltip-content]:not([data-state=closed]), .chat-find,
+  .transcript-region button[aria-label="Jump to latest"] {
+    animation: veil-in var(--dur-fast) var(--ease-out);
+  }
+  [data-slot=tooltip-content][data-state=closed] {
+    animation: veil-out var(--dur-fast) var(--ease-in) both;
+    pointer-events: none;
+  }
+
+  /* Keep disclosure layout synchronous and preserve Radix exit states. */
+  :is([data-desktop=true] [data-disclosure], .advanced-list, [data-slot=accordion-content])[data-state=open] {
+    animation: veil-in var(--dur-control) var(--ease-out);
+  }
+  :is(.settings-main, .workspace-main, [data-slot=dialog-content]) details[open]::details-content {
+    animation: veil-in var(--dur-control) var(--ease-out);
+  }
+  :is([data-desktop=true] [data-disclosure], .advanced-list, [data-slot=accordion-content])[data-state=closed] {
+    animation: veil-out var(--dur-fast) var(--ease-out) both;
+    pointer-events: none;
+  }
+
+  :where([data-slot=button], [data-slot=switch], [data-slot=select-trigger],
+    [data-slot=dialog-close], [data-slot=tabs-trigger], [data-slot=accordion-trigger],
+    [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=option],
+    .settings-nav-item, .project-folder-row, .session-row, .session-row-action, .session-open, .workspace-sidebar-toggle,
+    .desktop-window-controls button, .file-tab-close, .file-editor-tab, .desktop-tray button) {
+    transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out),
+      opacity var(--dur-fast) var(--ease-out);
+  }
+  [data-desktop=true] [data-slot=tabs-content][data-state=active],
+  .settings-notice, .desktop-setup-feedback {
+    animation: veil-in var(--dur-control) var(--ease-out);
+  }
+  [data-slot=switch-thumb] {
+    transition: translate var(--dur-control) var(--ease-move), background-color var(--dur-control) var(--ease-out);
+  }
+  [data-slot=progress-indicator], .desktop-installer-progress [role=progressbar] > div {
+    transition: transform var(--dur-slow) var(--ease-out);
+  }
+}

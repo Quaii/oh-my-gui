@@ -1,3 +1,4 @@
+import { tr } from "@/lib/language";
 import { Copy } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { Highlight, type PrismTheme } from 'prism-react-renderer'
@@ -218,7 +219,9 @@ function CopyButton({ code, floating }: { code: string; floating?: boolean }) {
         <motion.button
             type='button'
             data-slot='code-block-copy'
-            aria-label={copied ? 'Copied' : 'Copy code'}
+            data-floating={floating || undefined}
+            data-copied={copied || undefined}
+            aria-label={copied ? tr("Copied") : tr("Copy code")}
             onClick={copy}
             whileTap={reduceMotion ? undefined : { scale: 0.9 }}
             transition={TAP_SPRING}
@@ -278,7 +281,7 @@ export function CodeBlock({
     mode = 'auto',
     filename,
     showFrame = true,
-    showHeader = true,
+    showHeader = Boolean(filename),
     showLineNumbers = true,
     showCopyButton = true,
     highlightLines,
@@ -318,8 +321,8 @@ export function CodeBlock({
         <div
             data-slot='code-block'
             className={cn(
-                'group relative flex flex-col overflow-hidden text-left',
-                showFrame && 'rounded-2xl border border-(--cb-border) bg-(--cb-bg)',
+                'group relative flex min-w-0 max-w-full flex-col overflow-hidden text-left',
+                showFrame && 'isolate rounded-[var(--radius-floating)] border border-(--cb-border) bg-(--cb-bg) [clip-path:inset(0_round_var(--radius-floating))]',
                 className,
             )}
             style={{ ...cssVars, ...style }}
@@ -328,9 +331,9 @@ export function CodeBlock({
             {showFrame && showHeader && (
                 <div
                     data-slot='code-block-header'
-                    className='flex h-10 shrink-0 items-center gap-3 border-b border-(--cb-border) bg-(--cb-header-bg) px-3.5 backdrop-blur-md'
+                    className='flex h-10 shrink-0 items-center gap-3 border-b border-(--cb-border) bg-(--cb-header-bg) px-3.5'
                 >
-                    <span className='min-w-0 flex-1 truncate font-mono text-xs text-(--cb-muted)'>
+                    <span title={filename} className='min-w-0 flex-1 truncate font-mono text-xs text-(--cb-muted)'>
                         {filename ?? safeLanguage}
                     </span>
                     {showCopyButton && <CopyButton code={trimmed} />}
@@ -345,7 +348,7 @@ export function CodeBlock({
                 aria-label={filename ?? `${safeLanguage} code`}
                 tabIndex={0}
                 className={cn(
-                    'min-h-0 flex-1 overflow-auto outline-none selection:bg-(--cb-selection) focus-visible:ring-2 focus-visible:ring-(--cb-accent)/40 [scrollbar-width:thin] [scrollbar-color:var(--cb-border)_transparent]',
+                    'min-h-0 flex-1 overflow-auto outline-none selection:bg-(--cb-selection) focus-visible:ring-2 focus-visible:ring-(--cb-accent)/40 ',
                     showFrame && 'py-3',
                 )}
             >

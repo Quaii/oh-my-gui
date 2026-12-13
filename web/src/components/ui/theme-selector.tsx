@@ -1,3 +1,4 @@
+import { tr } from "@/lib/language";
 "use client";
 
 import {
@@ -123,7 +124,7 @@ const STEPS = new Map([
 ]);
 
 const ring =
-  "pointer-events-none absolute -inset-[3.5px] rounded-[15.5px] border-[1.5px] sm:rounded-[19.5px] transition-opacity duration-150 motion-reduce:transition-none";
+  "pointer-events-none absolute -inset-[3.5px] rounded-[15.5px] border-[1.5px] sm:rounded-[19.5px] transition-opacity motion-reduce:transition-none";
 
 export type ThemeSelectorProps = Omit<
   ComponentProps<"div">,
@@ -182,7 +183,7 @@ export function ThemeSelector({
   return (
     <div
       role="radiogroup"
-      aria-label="Theme"
+      aria-label={tr("Theme")}
       aria-disabled={disabled || undefined}
       data-slot="theme-selector"
       {...props}
@@ -246,7 +247,7 @@ export function ThemeSelector({
                 aria-hidden
                 data-slot="theme-selector-label"
                 className={cn(
-                  "text-xs font-medium transition-colors duration-150 motion-reduce:transition-none",
+                  "text-xs font-medium transition-colors motion-reduce:transition-none",
                   active ? "text-black dark:text-white" : "text-[#868593]",
                 )}
               >

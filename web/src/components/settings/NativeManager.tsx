@@ -1,3 +1,6 @@
+import { tr, localMessage } from "@/lib/language";
+import { Empty, Notice } from "../ui/feedback";
+import { Skeleton } from "@/components/ui/skeleton";
 import { NativeOperationJob } from "./NativeOperationJob";
 import { useEffect, useState } from "react";
 import { get, post } from "../../lib/api";
@@ -20,9 +23,9 @@ function OptionalChoice({ label, value, choices, onChange }: {
 }) {
   return (
     <Select value={value ? `choice:${value}` : "default"} onValueChange={choice => onChange(choice === "default" ? "" : choice.slice(7))}>
-      <SelectTrigger aria-label={label} className="w-full"><SelectValue /></SelectTrigger>
+      <SelectTrigger aria-label={localMessage(label)} className="w-full"><SelectValue /></SelectTrigger>
       <SelectContent>
-        <SelectItem value="default">Default</SelectItem>
+        <SelectItem value="default">{tr("Default")}</SelectItem>
         {choices.map(choice => <SelectItem value={`choice:${choice}`} key={choice}>{choice}</SelectItem>)}
       </SelectContent>
     </Select>
@@ -42,9 +45,14 @@ export default function NativeManager({ cwd }: { cwd: string }) {
     [terminal, setTerminal] = useState(""),
     [search, setSearch] = useState("");
   const pathKey = path.join("/");
+  const [revision, retryCatalog] = useState(0);
+  const matches = descriptor?.commands.filter(command =>
+    `${command.name} ${command.description}`.toLowerCase().includes(search.trim().toLowerCase())) ?? [];
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
+    setDescriptor(null);
+    setSearch("");
     setError("");
     setValues({});
     setArgs({});
@@ -60,7 +68,7 @@ export default function NativeManager({ cwd }: { cwd: string }) {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [pathKey]);
+  }, [pathKey, revision]);
   useEffect(() => {
     let alive = true,
       timer: ReturnType<typeof setTimeout>;
@@ -133,19 +141,17 @@ export default function NativeManager({ cwd }: { cwd: string }) {
   return (
     <div className="settings-stack">
       <p className="text-sm text-muted-foreground">
-        Manage the installed Pi runtime. Commands and options come from this
-        installation’s help. Operations run only when you choose Run; native
-        terminal flows open separately.
+        {tr("Manage the installed Pi runtime. Commands and options come from this installation’s help. Operations run only when you choose Run; native terminal flows open separately.")}
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="space-y-1 text-xs">
-          Working folder
+          {tr("Working folder")}
           <Input value={folder} onChange={(e) => setFolder(e.target.value)} />
         </label>
       </div>
       <nav
         className="flex flex-wrap items-center gap-2"
-        aria-label="Native operation path"
+        aria-label={tr("Native operation path")}
       >
         <Button variant="ghost" size="sm" onClick={() => setPath([])}>
           Pi
@@ -161,15 +167,17 @@ export default function NativeManager({ cwd }: { cwd: string }) {
           </Button>
         ))}
       </nav>
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
+      <Notice error={error} retry={descriptor ? undefined : () => retryCatalog(n=>n+1)}/>
       {loading && (
-        <p className="text-sm text-muted-foreground" role="status">
-          Reading native command help…
-        </p>
+        <div role="status" aria-label={tr("Reading native command help")} className="settings-card-stack">
+          <Skeleton className="h-3.5 w-3/4"/>
+          <Skeleton className="h-9 w-full rounded-[var(--radius-control)]"/>
+          <div className="grid gap-[var(--space-content)] sm:grid-cols-2">
+            {[0, 1].map(i => <div className="settings-card space-y-2" key={i}>
+              <Skeleton className="h-3.5 w-24"/><Skeleton className="h-3 w-4/5"/>
+            </div>)}
+          </div>
+        </div>
       )}
       {selected && !loading && descriptor && (
         <>
@@ -177,19 +185,14 @@ export default function NativeManager({ cwd }: { cwd: string }) {
           {descriptor.commands.length > 0 && (
             <>
               <Input
-                aria-label="Find a native operation"
+                aria-label={tr("Find a native operation")}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Find an operation…"
+                placeholder={tr("Find an operation…")}
               />
+              {!matches.length && <Empty search title={tr("No matching operations")} action={{label:"Clear search",onClick:()=>setSearch("")}}>{tr("Search by operation name or description.")}</Empty>}
               <div className="grid gap-[var(--space-content)] sm:grid-cols-2">
-                {descriptor.commands
-                  .filter((command) =>
-                    `${command.name} ${command.description}`
-                      .toLowerCase()
-                      .includes(search.toLowerCase()),
-                  )
-                  .map((command) => (
+                {matches.map((command) => (
                     <button
                       key={command.name}
                       className="settings-card settings-card-action text-left"
@@ -216,7 +219,7 @@ export default function NativeManager({ cwd }: { cwd: string }) {
                 <label key={arg.name} className="block space-y-1 text-xs">
                   <span className="font-medium">
                     {arg.name}
-                    {arg.required ? " (required)" : ""}
+                    {arg.required ? tr(" (required)") : ""}
                   </span>
                   <span className="block text-muted-foreground">
                     {arg.description}
@@ -243,7 +246,7 @@ export default function NativeManager({ cwd }: { cwd: string }) {
                           [arg.name]: e.target.value,
                         }))
                       }
-                      placeholder="One argument per line"
+                      placeholder={tr("One argument per line")}
                     />
                   ) : (
                     <Input
@@ -261,7 +264,7 @@ export default function NativeManager({ cwd }: { cwd: string }) {
               {descriptor.flags.length > 0 && (
                 <details>
                   <summary className="cursor-pointer text-sm">
-                    Options ({descriptor.flags.length})
+                    {tr("Options (")}{descriptor.flags.length})
                   </summary>
                   <div className="mt-4 space-y-4">
                     {descriptor.flags
@@ -275,7 +278,7 @@ export default function NativeManager({ cwd }: { cwd: string }) {
                         >
                           <span className="font-mono">
                             {flag.name}
-                            {flag.required ? " (required)" : ""}
+                            {flag.required ? tr(" (required)") : ""}
                           </span>
                           <span className="block leading-relaxed text-muted-foreground">
                             {flag.description}
@@ -307,7 +310,7 @@ export default function NativeManager({ cwd }: { cwd: string }) {
                             <Textarea
                               rows={3}
                               aria-label={flag.name}
-                              placeholder="One value per line"
+                              placeholder={tr("One value per line")}
                               value={(values[flag.name] ?? []).join("\n")}
                               onChange={(e) =>
                                 setValues((previous) => ({
@@ -341,9 +344,7 @@ export default function NativeManager({ cwd }: { cwd: string }) {
               )}
               {terminalOnly && (
                 <p className="text-xs leading-relaxed text-muted-foreground">
-                  This flow uses Pi’s native terminal interface, including its
-                  interactive prompts. Credential material stays in that
-                  terminal.
+                  {tr("This flow uses Pi’s native terminal interface, including its interactive prompts. Credential material stays in that terminal.")}
                 </p>
               )}
               <div className="flex flex-wrap gap-2">
@@ -353,7 +354,7 @@ export default function NativeManager({ cwd }: { cwd: string }) {
                     disabled={pending}
                     onClick={() => void action("run")}
                   >
-                    Run {path.join(" ")}
+                    {tr("Run")} {path.join(" ")}
                   </Button>
                 )}
                 <Button
@@ -362,7 +363,7 @@ export default function NativeManager({ cwd }: { cwd: string }) {
                   disabled={pending}
                   onClick={() => void action("terminal-preview")}
                 >
-                  Show terminal command
+                  {tr("Show terminal command")}
                 </Button>
                 <Button
                   size="sm"
@@ -370,7 +371,7 @@ export default function NativeManager({ cwd }: { cwd: string }) {
                   disabled={pending}
                   onClick={() => void action("terminal-launch")}
                 >
-                  Open in terminal
+                  {tr("Open in terminal")}
                 </Button>
               </div>
               {terminal && (
@@ -387,7 +388,7 @@ export default function NativeManager({ cwd }: { cwd: string }) {
                       )
                     }
                   >
-                    Copy command
+                    {tr("Copy command")}
                   </Button>
                 </div>
               )}
@@ -395,7 +396,7 @@ export default function NativeManager({ cwd }: { cwd: string }) {
           )}
           <details>
             <summary className="cursor-pointer text-xs text-muted-foreground">
-              Full native help
+              {tr("Full native help")}
             </summary>
             <pre className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap text-xs">
               {descriptor.text}
@@ -405,7 +406,7 @@ export default function NativeManager({ cwd }: { cwd: string }) {
       )}
       {jobs.length > 0 && (
         <section className="space-y-3">
-          <h3 className="text-sm font-medium">Native operations</h3>
+          <h3 className="text-sm font-medium">{tr("Native operations")}</h3>
           {jobs.map((job) => (
             <NativeOperationJob
               key={job.id}

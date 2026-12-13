@@ -1,3 +1,4 @@
+import { tr } from "@/lib/language";
 "use client";
 
 import { useEffect, useId, useRef, useState, type ComponentProps } from "react";
@@ -307,7 +308,7 @@ export function PasswordInput({
         <button
           type="button"
           data-slot="password-input-toggle"
-          aria-label="Show password"
+          aria-label={tr("Show password")}
           aria-pressed={visible}
           disabled={disabled}
           onPointerDown={(event) => event.preventDefault()}
@@ -351,7 +352,7 @@ export function PasswordInput({
               </div>
               <div className="flex items-center justify-between text-xs">
                 <span className="text-black/40 dark:text-white/40">
-                  Password strength
+                  {tr("Password strength")}
                 </span>
                 <span
                   aria-live="polite"

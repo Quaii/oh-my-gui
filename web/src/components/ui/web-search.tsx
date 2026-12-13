@@ -1,5 +1,7 @@
+import { tr } from "@/lib/language";
 "use client";
 
+import { Skeleton } from "./skeleton";
 import {
   Children,
   cloneElement,
@@ -282,7 +284,7 @@ function WebSearch({
                     exit={{ opacity: 0, transition: { duration: 0.15 } }}
                     transition={stagger(count + i)}
                   >
-                    <SkeletonCard reduced={reduced} delay={i * 0.12} />
+                    <SkeletonCard />
                   </motion.li>
                 ))}
                 {hidden.length > 0 &&
@@ -309,7 +311,7 @@ function WebSearch({
                       )}
                     >
                       <Chevron className="-ml-0.5 rotate-180 transition-transform duration-200 group-hover:-translate-y-px" />
-                      Show less
+                      {tr("Show less")}
                     </button>,
                   )}
               </AnimatePresence>
@@ -437,37 +439,23 @@ function MoreCard({
             </motion.span>
           </AnimatePresence>
         </span>
-        more {sources.length === 1 ? "source" : "sources"}
+        {tr("more")} {sources.length === 1 ? tr("source") : tr("sources")}
       </span>
     </button>
   );
 }
 
-function SkeletonCard({ reduced, delay }: { reduced: boolean; delay: number }) {
-  const bar = "rounded-full bg-black/[0.06] dark:bg-white/[0.07]";
+function SkeletonCard() {
   return (
-    <div className="relative flex h-[84px] flex-col justify-between overflow-hidden rounded-xl bg-[#F4F4F9] p-2.5 dark:bg-[#1C1C1C]">
-      <span className="flex flex-col gap-1.5 pt-0.5">
-        <span className={cn(bar, "h-2.5 w-[88%]")} />
-        <span className={cn(bar, "h-2.5 w-[60%]")} />
-      </span>
-      <span className="flex items-center gap-1.5">
-        <span className={cn(bar, "size-3.5")} />
-        <span className={cn(bar, "h-2 w-12")} />
-      </span>
-      {!reduced && (
-        <motion.span
-          className="absolute inset-0 bg-linear-to-r from-transparent via-white/60 to-transparent dark:via-white/[0.06]"
-          initial={{ x: "-100%" }}
-          animate={{ x: "100%" }}
-          transition={{
-            duration: 1.3,
-            ease: "easeInOut",
-            repeat: Infinity,
-            delay,
-          }}
-        />
-      )}
+    <div aria-hidden="true" className={cn(CARD_SHELL, "pointer-events-none justify-between")}>
+      <div className="flex flex-col gap-1.5 pt-0.5">
+        <Skeleton className="h-2.5 w-[88%]"/>
+        <Skeleton className="h-2.5 w-[60%]"/>
+      </div>
+      <div className="flex items-center gap-1.5">
+        <Skeleton className="size-3.5 rounded-full"/>
+        <Skeleton className="h-2 w-12"/>
+      </div>
     </div>
   );
 }

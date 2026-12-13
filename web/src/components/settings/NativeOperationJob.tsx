@@ -1,3 +1,4 @@
+import { tr, localMessage } from "@/lib/language";
 import { useEffect, useState } from "react";
 import { get } from "../../lib/api";
 import { Button } from "../ui/button";
@@ -65,21 +66,20 @@ export function NativeOperationJob({
       <p className="my-2 break-all text-xs text-muted-foreground">{job.cwd}</p>
       {truncated && (
         <p className="text-xs text-muted-foreground">
-          The runtime retains the last 2 million characters.
+          {tr("The runtime retains the last 2 million characters.")}
         </p>
       )}
       {output.length > 65536 && (
         <p className="text-xs text-muted-foreground">
-          Showing the last 64 thousand characters. Copy includes all retained
-          output.
+          {tr("Showing the last 64 thousand characters. Copy includes all retained output.")}
         </p>
       )}
       <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">
-        {output.slice(-65536) || "No output yet."}
+        {output.slice(-65536) || tr("No output yet.")}
       </pre>
       {error && (
         <p className="mt-2 text-xs text-destructive" role="alert">
-          {error}
+          {localMessage(error)}
         </p>
       )}
       <div className="mt-3 flex gap-2">
@@ -88,11 +88,11 @@ export function NativeOperationJob({
           size="sm"
           onClick={() => void navigator.clipboard.writeText(output)}
         >
-          Copy retained output
+          {tr("Copy retained output")}
         </Button>
         {job.status === "running" && (
           <Button variant="outline" size="sm" onClick={() => void cancel()}>
-            Cancel operation
+            {tr("Cancel operation")}
           </Button>
         )}
       </div>

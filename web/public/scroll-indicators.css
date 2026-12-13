@@ -1,0 +1,43 @@
+/* Keep the visible indicator slim without shrinking its drag target. */
+:root {
+  --scroll-inset: 2px;
+  --scroll-slot: calc(3px + 2 * var(--scroll-inset));
+  --scroll-ink: var(--muted-foreground, var(--muted, #aaaeb2));
+  --scroll-thumb: color-mix(in srgb, var(--scroll-ink) 35%, transparent);
+  --scroll-hover: color-mix(in srgb, var(--scroll-ink) 55%, transparent);
+}
+
+@media (forced-colors: active) {
+  :root { --scroll-thumb: CanvasText; --scroll-hover: Highlight; }
+}
+
+/* Setting scrollbar-width:thin in Chromium overrides the custom thumb and restores arrows. */
+@supports selector(::-webkit-scrollbar) {
+  ::-webkit-scrollbar {
+    width: var(--scroll-slot);
+    height: var(--scroll-slot);
+    background: transparent;
+  }
+  ::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--scroll-thumb);
+    border: var(--scroll-inset) solid transparent;
+    background-clip: padding-box;
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { background-color: var(--scroll-hover); }
+}
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+}
+
+[data-slot="scroll-area-scrollbar"] {
+  box-sizing: border-box;
+  padding: var(--scroll-inset);
+  background: transparent;
+}
+[data-slot="scroll-area-scrollbar"][data-orientation="vertical"] { width: var(--scroll-slot); }
+[data-slot="scroll-area-scrollbar"][data-orientation="horizontal"] { height: var(--scroll-slot); }
+[data-slot="scroll-area-thumb"] { background-color: var(--scroll-thumb); border-radius: 999px; }
+[data-slot="scroll-area-thumb"]:is(:hover, :active) { background-color: var(--scroll-hover); }

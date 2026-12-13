@@ -1,3 +1,4 @@
+import { tr } from "@/lib/language";
 // Source: user-supplied shadcn.io manual component.
 "use client";
 
@@ -187,7 +188,7 @@ function PackageInfoVersion({
                 aria-hidden="true"
                 className="size-3 shrink-0 rtl:-scale-x-100"
               />
-              <span className="sr-only">to</span>
+              <span className="sr-only">{tr("to")}</span>
             </>
           ) : null}
           {newVersion ? (

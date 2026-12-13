@@ -1,3 +1,5 @@
+import { tr } from "@/lib/language";
+import { Empty, Notice } from "@/components/ui/feedback";
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, ChevronDown, Files, Layers, SlidersHorizontal, Square, Terminal } from "lucide-react";
 import { Button } from "./ui/button";
@@ -100,36 +102,38 @@ export function SessionControls({ chatKey, sessionId, count, locked, features }:
     <Tooltip>
       <TooltipTrigger asChild>
         <DialogTrigger asChild>
-          <button className="composer-chip" aria-label="Session controls" type="button">
+          <button className="composer-chip" aria-label={tr("Session controls")} type="button">
             <SlidersHorizontal className="size-3.5" />{count > 0 && <span className="text-primary">{count}</span>}
           </button>
         </DialogTrigger>
       </TooltipTrigger>
-      <TooltipContent>Session controls</TooltipContent>
+      <TooltipContent>{tr("Session controls")}</TooltipContent>
     </Tooltip>
     <DialogContent className="session-controls max-h-[80dvh] grid-cols-[minmax(0,1fr)] gap-5 overflow-y-auto sm:max-w-[480px]">
       <DialogHeader>
-        <DialogTitle className="text-xl font-medium">Session controls</DialogTitle>
-        <DialogDescription className="sr-only">{data?.directory ?? "Tools for this chat"}</DialogDescription>
+        <DialogTitle className="text-xl font-medium">{tr("Session controls")}</DialogTitle>
+        <DialogDescription className="sr-only">{data?.directory ?? tr("Tools for this chat")}</DialogDescription>
       </DialogHeader>
       <Tabs value={page} className="min-w-0 gap-4" onValueChange={name => {
         setPage(name); setRestore(""); setMessage("");
       }}>
-        <TabsList aria-label="Session tools" className="flex w-full rounded-xl bg-secondary/65 p-1">
+        <TabsList aria-label={tr("Session tools")} className="flex w-full rounded-xl bg-secondary/65 p-1">
           {visible.map(({ name, icon: Icon }) => (
             <TabsTrigger key={name} value={name} disabled={busy} className="gap-2 rounded-lg text-[13px]">
               <Icon />{name}{name === "Jobs" && running > 0 && <span>{running}</span>}
             </TabsTrigger>
           ))}
         </TabsList>
-        {!data && !error && <p className={note} role="status">Loading…</p>}
+        {!data && !error && <p className={note} role="status">{tr("Loading…")}</p>}
         {data && <TabsContent value="Files" className="space-y-4 text-[13px]">
           {data.notice && <p className={note}>{data.notice}</p>}
-          {!data.changes.length && !data.checks.length && <p className={note}>
-            {!data.persistent && !features.includes("diagnostics") ? "History is off for this chat." : "No file changes yet."}
-          </p>}
+          {!data.changes.length && !data.checks.length && (
+            !data.persistent && !features.includes("diagnostics")
+              ? <Empty compact title={tr("History is off")}>{tr("This chat isn’t recording file checkpoints.")}</Empty>
+              : <Empty compact title={tr("No file changes yet")}>{tr("Edits and checks from this chat will appear here.")}</Empty>
+          )}
           {!!data.changes.length && <section>
-            <h3 className="mb-1 font-medium">Checkpoints</h3>
+            <h3 className="mb-1 font-medium">{tr("Checkpoints")}</h3>
             <div className="divide-y divide-border">
               {data.changes.map((change, index) => {
                 const latest = data.changes.findIndex(c => c.file === change.file) === index;
@@ -138,10 +142,10 @@ export function SessionControls({ chatKey, sessionId, count, locked, features }:
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <div className="truncate" title={change.file}>{change.file}</div>
-                      <p className={note}>{change.added ? "Created" : "Edited"} · {new Date(change.created).toLocaleString()}</p>
+                      <p className={note}>{change.added ? tr("Created") : tr("Edited")} · {new Date(change.created).toLocaleString()}</p>
                     </div>
                     {latest && !confirming && <Button size="sm" variant="outline" disabled={locked || busy || !!running}
-                      onClick={() => void reviewRestore(change.id)}>Review restore</Button>}
+                      onClick={() => void reviewRestore(change.id)}>{tr("Review restore")}</Button>}
                   </div>
                   {confirming && latest && preview && <>
                     <div className="grid gap-2 sm:grid-cols-2">
@@ -153,8 +157,8 @@ export function SessionControls({ chatKey, sessionId, count, locked, features }:
                     </div>
                     <p className="break-words">{change.added ? "Remove " + change.file + " from disk?" : "Restore the previous version of " + change.file + " on disk?"}</p>
                     <div className="flex justify-end gap-2">
-                      <Button size="sm" variant="ghost" onClick={() => setRestore("")}>Cancel</Button>
-                      <Button size="sm" disabled={busy || locked || !!running} onClick={() => void request("restore", { id: change.id, confirm: true })}>Confirm restore</Button>
+                      <Button size="sm" variant="ghost" onClick={() => setRestore("")}>{tr("Cancel")}</Button>
+                      <Button size="sm" disabled={busy || locked || !!running} onClick={() => void request("restore", { id: change.id, confirm: true })}>{tr("Confirm restore")}</Button>
                     </div>
                   </>}
                 </div>;
@@ -162,32 +166,32 @@ export function SessionControls({ chatKey, sessionId, count, locked, features }:
             </div>
           </section>}
           {!!data.checks.length && <section>
-            <h3 className="mb-1 font-medium">Diagnostics</h3>
+            <h3 className="mb-1 font-medium">{tr("Diagnostics")}</h3>
             {data.checks.map(check => <details key={check.file} className="group py-1.5">
               <summary className="flex cursor-pointer items-center gap-2">
                 <ChevronDown className="size-3.5 shrink-0 text-muted-foreground group-not-open:-rotate-90" />
                 <span className="truncate" title={check.file}>{check.file}</span>
-                <span className={note + " ml-auto shrink-0"}>{check.messages.length ? check.messages.length + (check.messages.length === 1 ? " issue" : " issues") : "Passed"}</span>
+                <span className={note + " ml-auto shrink-0"}>{check.messages.length ? check.messages.length + (check.messages.length === 1 ? " issue" : " issues") : tr("Passed")}</span>
               </summary>
               {check.messages.map((line, i) => <p key={i} className={note + " mt-2 break-words leading-relaxed"}>{line}</p>)}
             </details>)}
           </section>}
         </TabsContent>}
         {data && <TabsContent value="Jobs" className="min-w-0 space-y-3">
-          {selected ? <div data-slot="prompt-box" className="session-job-input rounded-3xl border border-transparent">
-            <Textarea aria-label="Background task" value={inputs[selected] ?? ""} maxLength={6000} disabled={busy}
+          {selected ? <div data-slot="prompt-box" className="session-job-input overflow-hidden rounded-3xl border border-transparent">
+            <Textarea aria-label={tr("Background task")} value={inputs[selected] ?? ""} maxLength={6000} disabled={busy}
               rows={2} className="min-h-16 max-h-40 resize-none rounded-none bg-transparent px-4 pt-4 shadow-none focus-visible:ring-0"
-              placeholder={modelJob ? "Describe the task…" : "Run a command…"}
+              placeholder={modelJob ? tr("Describe the task…") : tr("Run a command…")}
               onChange={e => setInputs({ ...inputs, [selected]: e.target.value })}
               onKeyDown={e => {
                 if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
                   e.preventDefault(); start();
                 }
               }} />
-            <div className="flex items-center gap-2 px-3 pb-3 pt-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 px-3 pb-3 pt-1">
               {data.kinds.length > 1 ?
                 <Select value={selected} onValueChange={value => setKind(value as JobKind)} disabled={busy}>
-                  <SelectTrigger aria-label="Job type" size="sm" className="shrink-0 bg-transparent px-2 text-xs shadow-none">
+                  <SelectTrigger aria-label={tr("Job type")} size="sm" className="shrink-0 bg-transparent px-2 text-xs shadow-none">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>{data.kinds.map(k => <SelectItem key={k} value={k}>{names[k]}</SelectItem>)}</SelectContent>
@@ -203,9 +207,9 @@ export function SessionControls({ chatKey, sessionId, count, locked, features }:
                 <TooltipContent>{runLabel}</TooltipContent>
               </Tooltip>
             </div>
-          </div> : <p className={note}>No background tools available in this session.</p>}
+          </div> : <Empty compact title={tr("No background jobs")}>{tr("Tools running in the background will appear here.")}</Empty>}
           {selected && <p className={note}>
-            {running >= 2 ? "Two jobs are already running." : modelJob ? "One separate request. Provider fees may apply." : "Shell changes aren’t covered by checkpoints."}
+            {running >= 2 ? tr("Two jobs are already running.") : modelJob ? tr("One separate request. Provider fees may apply.") : tr("Shell changes aren’t covered by checkpoints.")}
           </p>}
           {data.jobs.map(job => <div key={job.id} className="flex items-start gap-2 border-t pt-3">
             <details className="group min-w-0 flex-1">
@@ -214,25 +218,25 @@ export function SessionControls({ chatKey, sessionId, count, locked, features }:
                 <div className="min-w-0">
                   <div className="truncate text-[13px]" title={job.title}>{job.title}</div>
                   <p className={note + " truncate"}>{job.model ?? names[job.kind]} · {job.status} · {new Date(job.started).toLocaleTimeString()}
-                    {job.cost !== undefined && (job.cost > 0 ? " · " + dollars(job.cost) : " · Free or unpriced")}</p>
+                    {job.cost !== undefined && (job.cost > 0 ? " · " + dollars(job.cost) : tr(" · Free or unpriced"))}</p>
                 </div>
               </summary>
-              <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-secondary p-3 text-xs">{job.output || (job.ended ? "No output" : "Waiting for output…")}</pre>
+              <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-secondary p-3 text-xs">{job.output || (job.ended ? tr("No output") : tr("Waiting for output…"))}</pre>
             </details>
-            {!job.ended && <Button size="icon-sm" variant="ghost" aria-label="Stop job" title="Stop job" disabled={busy || job.status === "stopping"}
+            {!job.ended && <Button size="icon-sm" variant="ghost" aria-label={tr("Stop job")} title={tr("Stop job")} disabled={busy || job.status === "stopping"}
               onClick={() => void request("cancel", { id: job.id })}><Square className="fill-current" /></Button>}
           </div>)}
         </TabsContent>}
         {data && <TabsContent value="Context">
           <dl className="space-y-3 text-[13px]">
-            <div className="flex justify-between"><dt>Results shortened</dt><dd className="tabular-nums">{data.context.reduced}</dd></div>
-            <div className="flex justify-between"><dt>Characters omitted</dt><dd className="tabular-nums">{data.context.removed.toLocaleString()}</dd></div>
+            <div className="flex justify-between"><dt>{tr("Results shortened")}</dt><dd className="tabular-nums">{data.context.reduced}</dd></div>
+            <div className="flex justify-between"><dt>{tr("Characters omitted")}</dt><dd className="tabular-nums">{data.context.removed.toLocaleString()}</dd></div>
           </dl>
-          <p className={note + " mt-4"}>Pi can recall the original text from this chat.</p>
+          <p className={note + " mt-4"}>{tr("Pi can recall the original text from this chat.")}</p>
         </TabsContent>}
       </Tabs>
       {message && <p className={note} role="status">{message}</p>}
-      {error && <p className="text-xs text-destructive" role="alert">{error}</p>}
+      <Notice error={error} retry={!data ? () => void request("status") : undefined}/>
     </DialogContent>
   </Dialog>;
 }

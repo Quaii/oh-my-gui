@@ -1,3 +1,4 @@
+import { tr } from "@/lib/language";
 import {InlineCitation} from "../InlineCitation";
 import { Check, Copy, RotateCcw, ThumbsDown, ThumbsUp } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion, type Transition, type Variants } from 'motion/react'
@@ -345,28 +346,30 @@ function Caret({ ink, reduced, trackRef }: { ink?: string; reduced: boolean; tra
 }
 
 function CodeBlock({ lang, text, children }: { lang: string; text: string; children: React.ReactNode }) {
-    const [copied, setCopied] = useState(false)
+    const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
     const timer = useRef<number | undefined>(undefined)
     useEffect(() => () => window.clearTimeout(timer.current), [])
 
-    const copy = () => {
-        navigator.clipboard?.writeText(text).catch(() => {})
-        setCopied(true)
+    const copy = async () => {
+        try {
+            await navigator.clipboard.writeText(text)
+            setCopyState('copied')
+        } catch {
+            setCopyState('failed')
+        }
         window.clearTimeout(timer.current)
-        timer.current = window.setTimeout(() => setCopied(false), COPIED_MS)
+        timer.current = window.setTimeout(() => setCopyState('idle'), COPIED_MS)
     }
 
     return (
-        <div className="overflow-hidden rounded-2xl border border-black/[0.06] bg-black/[0.03] dark:border-white/[0.08] dark:bg-white/[0.04]">
-            <div className="flex h-9 items-center justify-between pr-1.5 pl-4 text-[12px] text-black/45 dark:text-white/45">
-                <span className="font-mono">{lang || 'code'}</span>
-                <IconButton label={copied ? 'Copied' : 'Copy code'} onClick={copy} className="size-7">
-                    <SwapIcon on={copied} off={<Copy className="size-3.5" />} onIcon={<Check className="size-3.5" />} />
+        <div className="md chat-code relative min-w-0">
+            <pre><code data-language={lang || undefined}>{children}</code></pre>
+            <div className="chat-code-actions" data-feedback={copyState !== 'idle'}>
+                {copyState === 'failed' && <span role="alert" className="px-2 text-xs">{tr("Could not copy code.")}</span>}
+                <IconButton label={copyState === 'copied' ? tr("Copied") : tr("Copy code")} onClick={copy} className="size-7">
+                    <SwapIcon on={copyState === 'copied'} off={<Copy className="size-3.5" />} onIcon={<Check className="size-3.5" />} />
                 </IconButton>
             </div>
-            <pre className="overflow-x-auto px-4 pb-4 font-mono text-[13px] leading-6">
-                <code>{children}</code>
-            </pre>
         </div>
     )
 }
@@ -497,14 +500,14 @@ function StreamingResponse({
                         className="-ml-2 mt-2 flex items-center text-black/45 dark:text-white/45"
                     >
                         <motion.span variants={itemVariants}>
-                            <IconButton label={copied ? 'Copied' : 'Copy'} onClick={copy}>
+                            <IconButton label={copied ? tr("Copied") : tr("Copy")} onClick={copy}>
                                 <SwapIcon on={copied} off={<Copy className="size-4" />} onIcon={<Check className="size-4" />} />
                             </IconButton>
                         </motion.span>
                         {onRetry && (
                             <motion.span variants={itemVariants}>
                                 <IconButton
-                                    label="Retry"
+                                    label={tr("Retry")}
                                     onClick={() => {
                                         setSpins((n) => n + 1)
                                         onRetry()
@@ -528,7 +531,7 @@ function StreamingResponse({
                             return (
                                 <motion.span key={value} variants={itemVariants}>
                                     <IconButton
-                                        label={value === 'up' ? 'Good response' : 'Bad response'}
+                                        label={value === 'up' ? tr("Good response") : tr("Bad response")}
                                         pressed={active}
                                         onClick={() => vote(value)}
                                         className={active ? 'text-black dark:text-white' : undefined}

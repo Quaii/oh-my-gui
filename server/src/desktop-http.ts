@@ -59,7 +59,7 @@ export async function serveStatic(res: http.ServerResponse, pathname: string) {
   res.end(data);
 }
 
-export function desktopWindowRequest(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {
+export function desktopWindowRequest(req: http.IncomingMessage, res: http.ServerResponse, url: URL, hasActiveWork?: () => boolean) {
   if(process.env.OMP_DESKTOP_TOKEN && url.pathname==="/api/desktop/appearance" && req.method==="POST"){
     void readBody(req,1024).then(async ({accent, palette}) => {
       const valid = (color: unknown) => typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color);
@@ -82,6 +82,10 @@ export function desktopWindowRequest(req: http.IncomingMessage, res: http.Server
       if(!["hide","drag","minimize","toggle-maximize","close","close-confirmed","sync-state","ready","backdrop-clear","backdrop-blur","backdrop-acrylic"].includes(body.action) ||
         (body.action === 'ready' && !['installer','setup','workspace'].includes(body.mode))) {
         json(res,400,{error:"Invalid window action"});return;
+      }
+      if (body.action === "close-confirmed" && !body.explicitQuit && hasActiveWork?.()) {
+        json(res,409,{error:"New work started. Confirm quit to interrupt it."});
+        return;
       }
       process.stdout.write("OMP_DESKTOP_WINDOW "+JSON.stringify({action:body.action,...(body.action === 'ready' ? {mode:body.mode} : {})})+"\n");res.writeHead(204);res.end();
     }).catch(()=>json(res,400,{error:"Invalid window request"}));return true;

@@ -99,6 +99,15 @@ function updateMcp(file: string, update: (current: Awaited<ReturnType<typeof rea
     const current = await readDocument(file, replaceMalformed);
     const servers = update(current);
     if (!servers) return { path: file };
+    for (const [name, server] of Object.entries(servers)) {
+      if (!/^[A-Za-z0-9_-]+$/.test(name)) throw Error("Server names can contain letters, numbers, underscores and hyphens.");
+      if (!server || typeof server !== "object" || Array.isArray(server)) throw Error(`Invalid server: ${name}`);
+      if (server.timeout !== undefined && (!Number.isFinite(server.timeout) || server.timeout <= 0))
+        throw Error(`${name} needs a positive timeout in seconds.`);
+      if (server.type === "sse") throw Error(`${name} needs a streamable HTTP endpoint. Legacy SSE is unsupported.`);
+      if (server.args !== undefined && (!Array.isArray(server.args) || server.args.some(arg => typeof arg !== "string")))
+        throw Error(`${name} needs a list of string arguments.`);
+    }
     await fs.mkdir(path.dirname(file), { recursive: true });
     const backup = current.exists ? file + ".bak" : undefined;
     const tmp = path.join(path.dirname(file), `.mcp-${randomUUID()}.tmp`);

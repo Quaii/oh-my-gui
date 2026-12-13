@@ -20,7 +20,7 @@ const environmentName = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const environmentReference = /^(?:Bearer )?\$\{[A-Za-z_][A-Za-z0-9_]*\}$/i;
 const credentialName = /token|secret|password|credential|authorization|cookie|api[-_]?key|private[-_]?key|(?:^|[-_])auth(?:$|[-_])/i;
 const credentialArgument = /^(?:--?)?(?:access[-_]?token|token|secret|password|api[-_]?key|authorization|credentials?)(?:=|$)/i;
-const importedName = /^[A-Za-z0-9_.:-]+(?: [A-Za-z0-9_.:-]+)*$/;
+const importedName = /^[A-Za-z0-9_-]+$/;
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -112,13 +112,13 @@ function normalize(value: unknown) {
       config.headers.Authorization = `Bearer \${${raw.bearer_token_env_var}}`;
     }
   }
-  if ((raw.environment_id && raw.environment_id !== "local") || raw.type === "websocket")
+  if ((raw.environment_id && raw.environment_id !== "local") || raw.type === "websocket" || raw.type === "sse")
     blocked = "Uses a transport or execution environment that Pi cannot import.";
   if ((Array.isArray(raw.enabled_tools) && raw.enabled_tools.length) ||
       (Array.isArray(raw.disabled_tools) && raw.disabled_tools.length) || Object.keys(record(raw.tools)).length)
     blocked = "Has per-tool settings that require manual setup in Pi.";
-  if (typeof raw.timeout === "number" && Number.isFinite(raw.timeout) && raw.timeout >= 0) config.timeout = raw.timeout;
-  else if (typeof raw.tool_timeout_sec === "number" && Number.isFinite(raw.tool_timeout_sec) && raw.tool_timeout_sec >= 0) config.timeout = raw.tool_timeout_sec * 1000;
+  if (typeof raw.timeout === "number" && Number.isFinite(raw.timeout) && raw.timeout > 0) config.timeout = raw.timeout;
+  else if (typeof raw.tool_timeout_sec === "number" && Number.isFinite(raw.tool_timeout_sec) && raw.tool_timeout_sec > 0) config.timeout = raw.tool_timeout_sec;
   return { config, type, blocked, needsSetup };
 }
 

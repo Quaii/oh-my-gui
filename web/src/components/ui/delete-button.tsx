@@ -1,3 +1,4 @@
+import { tr } from "@/lib/language";
 "use client";
 
 import { useEffect, useRef, useState } from "react";
@@ -180,7 +181,7 @@ export function DeleteButton({
       <motion.button
         ref={trigger}
         type="button"
-        aria-label="Delete"
+        aria-label={tr("Delete")}
         aria-expanded={open}
         onClick={() => {
           if (open) return resolve("kept");
@@ -245,7 +246,7 @@ export function DeleteButton({
       </motion.button>
 
       <span role="status" aria-live="polite" className="sr-only">
-        {status === "deleted" ? "Deleted" : status === "kept" ? "Kept" : ""}
+        {status === "deleted" ? tr("Deleted") : status === "kept" ? tr("Kept") : ""}
       </span>
 
       <AnimatePresence>
@@ -269,10 +270,10 @@ export function DeleteButton({
                 RECESS,
               )}
             />
-            <Circle label="Confirm delete" onClick={() => resolve("deleted")}>
+            <Circle label={tr("Confirm delete")} onClick={() => resolve("deleted")}>
               <path d="M4 12.5 9.5 18 20 7" stroke={ACCENT} />
             </Circle>
-            <Circle label="Cancel" onClick={() => resolve("kept")}>
+            <Circle label={tr("Cancel")} onClick={() => resolve("kept")}>
               <path d="M6 6 18 18M18 6 6 18" />
             </Circle>
           </motion.div>

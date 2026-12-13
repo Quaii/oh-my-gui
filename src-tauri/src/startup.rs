@@ -92,6 +92,7 @@ pub fn show(app: &tauri::AppHandle, detail: &str, installer: bool) -> tauri::Res
     .resizable(false)
     .decorations(false)
     .center()
+    .initialization_script(crate::notifications::language_script(app))
     .initialization_script(format!("window.startupFailure = {data};"))
     .on_navigation(move |url| {
         if url.path() == "/dismiss" {

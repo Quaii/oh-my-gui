@@ -51,3 +51,33 @@
   ${EndIf}
   !insertmacro OMP_REPORT_STAGE "integrated"
 !macroend
+
+; Interactive removal runs from the NSIS temporary directory so the installed
+; app and runtime can be released. Updates and silent removals stay native.
+!define MUI_CUSTOMFUNCTION_UNGUIINIT un.OhMyGuiRemoval
+Function un.OhMyGuiRemoval
+  IfSilent fallback
+  ${GetOptions} $CMDLINE "/UPDATE" $0
+  IfErrors +2
+  Goto fallback
+  ${GetOptions} $CMDLINE "/P" $0
+  IfErrors +2
+  Goto fallback
+  InitPluginsDir
+  ClearErrors
+  ; The removal screen uses the React assets embedded in the native executable.
+  ; No Node, Pi, or loose web assets need to be copied into TEMP.
+  CopyFiles /SILENT "$INSTDIR\OhMyGUI.exe" "$PLUGINSDIR"
+  IfErrors fallback
+  Rename "$PLUGINSDIR\OhMyGUI.exe" "$PLUGINSDIR\OhMyGUI-Installer.exe"
+  IfErrors fallback
+  ExecWait '"$PLUGINSDIR\OhMyGUI-Installer.exe" --uninstaller "$INSTDIR"' $0
+  IfErrors fallback
+  IfFileExists "$INSTDIR\OhMyGUI.exe" 0 removed
+  SetErrorLevel 1
+  Quit
+  removed:
+  SetErrorLevel 0
+  Quit
+  fallback:
+FunctionEnd

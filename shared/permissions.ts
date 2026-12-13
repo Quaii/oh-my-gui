@@ -7,7 +7,7 @@
 export const DEFAULT_TOOLS = ['read', 'bash', 'edit', 'write'] as const;
 
 // Per-session SDK tool-call policy. Independent of project trust and tool selection.
-export const toolModes = { readOnly: 'Read only', ask: 'Ask first', default: 'Pi defaults' } as const;
+export const toolModes = { request: 'Request permission', ask: 'Auto mode', default: 'Full access', readOnly: 'Read only' } as const;
 export type ToolMode = keyof typeof toolModes;
 export type ToolPolicy = { mode: ToolMode; planning: boolean };
 

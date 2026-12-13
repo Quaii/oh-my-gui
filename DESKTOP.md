@@ -32,8 +32,11 @@ The shell launches its own Node executable and ESM backend. Windows packages car
 lockfile and a small setup server. After the user selects Install or Update, setup verifies a pinned
 npm download, extracts it with Windows tar and runs `npm ci` with lifecycle scripts disabled.
 Pi, its CLI and the server dependencies live in `%LOCALAPPDATA%/io.github.quaii.omp/pi/<lock-hash>`.
-The installer verifies the staged SDK before making it available. A compatible installation is reused
-offline. Direct launches and updates that lack the required version offer Install Pi before startup.
+Setup checks npm's latest stable release on every install, repair or reinstall. It updates the Pi pair
+in a separate lock, checks package integrity and verifies the backend's SDK imports before switching
+the selected lock for the next launch. If unavailable, setup reports a fallback to a working copy or
+the shipped pins. In-app updates use the same path without replacing the running backend. Quit the
+app fully (including the tray) and reopen it to switch versions. Direct launches and updates that lack the required version offer Install Pi before startup.
 The app leaves the system CLI, global npm packages and the user's Pi agent directory in place.
 Paths passed to the child process are simplified with `dunce` where safe: Tauri's Windows canonical
 `\\?\` resource prefix otherwise fails in the bundled Node entry resolver. Server-side real-path scope
@@ -42,7 +45,7 @@ absolute user profile or roaming AppData directory from the corresponding Window
 variable. Startup failures open a recovery page embedded in the executable independently of Node.
 The native system dialog remains a fallback if Tauri or WebView2 cannot open the recovery window.
 The Pi SDK runs in-process on all platforms. macOS and Linux packages still include their production
-dependencies. First-launch setup verifies the SDK and probes the Pi CLI. `PI_BIN`
+dependencies. First-launch setup checks the loaded SDK. A full runtime check also probes the optional CLI. `PI_BIN`
 overrides CLI discovery. The Pi CLI is used only for native maintenance operations (install/list/auth).
 Git/GitHub-dependent functions still require Git and an existing login, just as in the web version.
 No credentials or private chats are packaged.
@@ -109,13 +112,13 @@ the custom UI; clean-device bootstrap and upgrade/uninstall acceptance still nee
 The underlying NSIS artifact remains in `bundle/nsis` for diagnostics and silent enterprise installs.
 
 The installer is a compact, fixed 680×460 Carbon window. Its left rail shows actual setup progress;
-the adjacent floating panel owns the close/cancel control. It has no theme dropdown or separate
-caption strip. First-launch setup uses the same compact rail/panel composition, then expands into the
-workspace. Native windows wait for a validated ready/mode event from the committed frontend before
+the adjacent panel meets the top, right and bottom window edges and owns the close control. It has no theme dropdown or separate
+caption strip. First-launch onboarding opens over Home at workspace size. Runtime repair keeps
+the compact installer layout. Native windows wait for a validated ready/mode event from the committed frontend before
 being revealed; a timeout displays a startup error rather than leaving an invisible process.
 Carbon is the application
 default for new profiles; existing chosen themes remain saved.
-An invisible 24px area across the setup window's top edge starts native dragging. The brand and panel
+An invisible 16px area across the setup window's top edge starts native dragging. The brand and panel
 header label also allow dragging, while buttons and form controls are excluded. No title bar is added.
 
 The X and OS close requests share one exit path. After installation starts, a themed confirmation
@@ -124,14 +127,26 @@ closing, preserving file replacement/uninstall registration and suppressing the 
 not claim to roll back completed writes or force-kill the engine. Preflight checks require the packaged
 payload and manifest before offering Install; an extracted host alone is not a distributable installer.
 
-First launch shows four steps using shared controls and theme tokens. Welcome and Pi runtime
-verification lead to tool presets and appearance, with an optional handoff to Providers. The
-workspace does not start a bridge until setup finishes. No provider login, permission change or model
-request is performed automatically. Existing Pi configuration is reused. Setup can be reopened from
-Settings → Installation without unmounting the workspace or discarding editor drafts.
+First launch presents Appearance, Pi tools, Notifications and Get started over the workspace.
+The first step previews each palette locally. Theme and tool choices save on completion.
+Skip setup keeps the current preferences. The notification switch applies immediately and asks
+for system permission when required. Reopen from **Settings → About & credits → Open setup**.
+The workspace stays mounted and inactive behind the dialog, preserving editor drafts.
+
+Pi's model registry supplies a count and provider names without sending a prompt. Configured
+models unlock New chat and New project. If none are available, Open Providers takes the user to
+account configuration. Open workspace allows setup to finish without connecting a provider.
+
+Interactive Windows removal starts a temporary copy of the desktop shell from the NSIS
+uninstaller. The shell serves the embedded setup frame without staging the runtime directory
+or launching Node. It asks the user to quit any running instance first.
+After confirmation, the host verifies the per-user registration and invokes the native
+removal engine in silent mode, then checks the installed binaries are gone. Projects, Pi data,
+preferences and the downloaded Pi runtime remain. Silent updates and passive removal bypass
+the custom screen. If the shell cannot be staged, NSIS keeps its native wizard.
 
 Completion is versioned in the native app data directory, independently of browser storage.
-On macOS and Linux, setup checks Homebrew, Linuxbrew, system and
+On macOS and Linux, a full runtime check searches Homebrew, Linuxbrew, system and
 per-user paths for the optional CLI even when launched from Finder or the application menu, and uses
 the physical CPU architecture on Apple Silicon if the app is running under Rosetta. Setup keeps
 failures visible beside its navigation. The app leaves the system and shell configuration intact.
@@ -240,7 +255,11 @@ The chooser is parented to the main window, returns cancellation as a null selec
 register/create anything until the project form is submitted. Browser hosts have a server-owned,
 read-only directory navigator; React never accesses the filesystem directly.
 
-Windows/macOS tray clicks open a separate, undecorated React webview using the same authenticated
+On Windows, the bootstrap server starts serving the interface as soon as it binds. Pi loads
+alongside the main webview, with a per-user Node compilation cache. Requests that depend
+on the SDK wait for initialization, while window controls remain available during startup.
+
+The first Windows/macOS tray click creates a separate, undecorated React webview using the same authenticated
 loopback backend and appearance storage. No workspace, setup flow or model bridge mounts there.
 The popup is positioned in physical coordinates inside the clicked monitor's work area, resized for
 small screens, hidden on focus loss/Escape, and excluded from the taskbar. Chat actions are resolved
@@ -299,7 +318,7 @@ CI execution and a live signed N→N+1 upgrade are not established by local unit
 
 The custom Windows installer reports explicit progress through preflight, package checksum, Pi
 runtime verification, native dependency checks, app/runtime copy, installed-file verification and setup handoff.
-The Pi step reuses or installs the pinned SDK and CLI. An explicit `PI_BIN` override is kept for CLI discovery.
+The Pi step checks for a newer compatible SDK and managed CLI. An explicit `PI_BIN` override is kept for CLI discovery.
 The NSIS pre/post
 install hooks append boundaries to a temporary stage log supplied only to the owned installation
 process. The GUI polls its local status; no clock-driven percentage is used. The overall bar measures
@@ -311,18 +330,18 @@ UI, uninstaller and per-user Windows uninstall registration before enabling Open
 that writes temporary stage markers only. It installs no app, shortcuts, runtime or registry entries.
 Checksum regressions and inert compact UI fixtures are separate from fresh-install/upgrade acceptance.
 
-The main application owns an accent-synchronized system tray menu: Open, Settings, five recent chats,
-running sessions and Quit. Recent chat metadata refreshes with a short cache; unchanged menu state is
-not rebuilt. Live chat navigation retains its bridge key. Native close requests quit an idle workspace
+The tray offers Open, New chat, Settings and Quit. Chats waiting for input appear first,
+followed by other active chats and up to three recent chats without duplicates. Recent chat
+metadata uses a short cache. Live chat navigation retains its bridge key. Native close requests quit an idle workspace
 directly and ask for confirmation when sessions are running or editor changes are unsaved.
 Keep in tray hides the window, while quitting stops the owned backend.
 Installers retain their existing installation-aware close confirmation and do not create tray icons.
 The tray-data regressions and browser dialog fixtures are separate from native OS interaction tests.
 
-Enable agent notifications in **Settings → Interaction → Desktop notifications**. The desktop host
-posts an alert when a turn completes successfully or the agent asks a structured question while
-you are away from that chat. Notifications use generic text so conversation details stay in the
-app. The packaged macOS app requests system permission when you enable the setting.
+Enable alerts in setup or **Settings → Notifications**. The desktop host alerts on a
+completed turn, an error or a request for input when the chat is in the background. Aborted
+turns stay quiet. Alerts omit chat contents. Windows requests taskbar attention when the app
+is visible and unfocused. The packaged macOS app requests permission when alerts are enabled.
 Skills loading/failure/recovery and the running-session quit dialog passed inert browser checks;
 tray data and live-bridge identity have regression coverage. Native tray-menu clicks and taskbar-close
 interaction still require interactive acceptance on the intended OS.

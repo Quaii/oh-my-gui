@@ -1,3 +1,4 @@
+import { tr, localMessage } from "@/lib/language";
 "use client";
 
 import {
@@ -284,7 +285,7 @@ export function ToastCard({
                 data-slot="toast-description"
                 className="text-[13px] font-medium leading-[18px] text-[#868593]"
               >
-                {description}
+                {localMessage(description)}
               </p>
             )}
           </div>
@@ -299,7 +300,7 @@ export function ToastCard({
               style={{ borderRadius: TILE_RADIUS }}
               className="h-9 shrink-0 cursor-pointer bg-[#F4F4F9] px-3.5 text-[13px] font-semibold text-black outline-none transition-[background-color,transform] hover:bg-[#EDEDF3] focus-visible:ring-2 focus-visible:ring-[#FC4C01]/60 active:scale-95 motion-reduce:transition-none dark:bg-[#2C2C2E] dark:text-white dark:hover:bg-[#3A3A3C]"
             >
-              {action.label}
+              {localMessage(action.label)}
             </button>
           )}
         </div>
@@ -307,7 +308,7 @@ export function ToastCard({
       {dismissible && (
         <button
           type="button"
-          aria-label="Dismiss"
+          aria-label={tr("Dismiss")}
           data-slot="toast-close"
           onClick={() => sonner.dismiss(toastId)}
           // sits on the corner, outside the clipped card, so it never pushes the content around
@@ -341,7 +342,7 @@ function show(
         toastId={id}
         type={type}
         title={title}
-        description={description}
+        description={localMessage(description)}
         action={action}
         dismissible={options.dismissible}
       />

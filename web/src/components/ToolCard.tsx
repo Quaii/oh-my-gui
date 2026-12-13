@@ -1,3 +1,4 @@
+import { tr } from "@/lib/language";
 import {searchSiteLabel,webSources}from"../lib/web-sources";
 import {CommitResult,TestResult,StackTrace,LocalWebPreview} from "./ToolPatterns";
 import {PackageInfo} from "./ui/package-info";
@@ -101,16 +102,17 @@ function DiffView({ oldText, newText }: { oldText: string; newText: string }) {
 
 function activityToolTitle(run: ToolRunView, running: boolean) {
   const kind = activityToolKind(run.name);
-  if (run.isError) return kind === "command" ? "Command failed" : `${run.name.replaceAll("_", " ")} failed`;
+  if (run.isError) return kind === "command" ? tr("Command failed") : `${run.name.replaceAll("_", " ")} ${tr("failed")}`;
   const completed = run.endedAt !== undefined || !!run.result;
   const path = run.args?.path ?? run.args?.file_path ?? run.args?.file;
   const file = typeof path === "string" ? path.split(/[/\\]/).filter(Boolean).at(-1) : undefined;
-  if (kind === "command") return running ? "Running command" : completed ? "Ran command" : "Command";
-  if (kind === "search") return running ? "Searching the web" : completed ? "Searched the web" : "Web search";
-  if (kind === "change") return `${running ? "Editing" : completed ? "Edited" : "Edit"} ${file ?? "files"}`;
-  if (run.name === "read") return `${running ? "Reading" : "Read"} ${file ?? "file"}`;
-  if (kind === "inspect") return running ? "Searching workspace" : completed ? "Searched workspace" : "Workspace search";
-  if (run.name === "todo") return running ? "Updating task plan" : completed ? "Updated task plan" : "Task plan";
+  if (kind === "command") return running ? tr("Running command") : completed ? tr("Ran command") : tr("Command");
+  if (kind === "search") return running ? tr("Searching the web") : completed ? tr("Searched the web") : tr("Web search");
+  if (["delete_file","delete","remove_file"].includes(run.name)) return `${running?tr("Deleting"):completed?tr("Deleted"):tr("Delete")} ${file??tr("file")}`;
+  if (kind === "change") return `${running ? tr("Editing") : completed ? tr("Edited") : tr("Edit")} ${file ?? tr("files")}`;
+  if (run.name === "read") return `${running ? tr("Reading") : tr("Read")} ${file ?? tr("file")}`;
+  if (kind === "inspect") return running ? tr("Searching workspace") : completed ? tr("Searched workspace") : tr("Workspace search");
+  if (run.name === "todo") return running ? tr("Updating task plan") : completed ? tr("Updated task plan") : tr("Task plan");
   return run.name.replaceAll("_", " ");
 }
 
@@ -126,7 +128,9 @@ export function ToolCard({run, compact, pending}:{run:ToolRunView;compact?:boole
   if (compact) {
     const images = (run.result?.content || []).filter((block: any) => block.type === "image" && block.data);
     const output = isShell && !running && !run.isError && testSummary(text);
-    return <TraceRow title={activityToolTitle(run, running)} running={running} error={run.isError} icon={<ToolIcon name={run.name} />} compact>
+    const kind = activityToolKind(run.name);
+    const tone = run.isError ? "failure" : ["delete","delete_file","remove_file"].includes(run.name) ? "delete" : kind;
+    return <div data-activity={tone}><TraceRow title={activityToolTitle(run, running)} running={running} error={run.isError} icon={<ToolIcon name={run.name} />} compact>
       <div className="space-y-2">
         {isShell && <CodeBlock code={String(args.command || "Shell command")} language="bash" showLineNumbers={false} />}
         {isShell && !running && !run.isError && <CommitResult command={String(args.command || "")} output={text} />}
@@ -134,16 +138,16 @@ export function ToolCard({run, compact, pending}:{run:ToolRunView;compact?:boole
         {isSearch && !run.isError && <WebSearch sources={sources} label={running ? undefined : searchSiteLabel(sources)} status={running ? "searching" : "done"} query={String(args.query ?? args.search_query ?? "")} />}
         {packages.map(item => <PackageInfo key={item.group + "/" + item.name} {...item} />)}
         {isEdit && (args.oldText || args.newText || args.old_string || args.new_string) && <DiffView oldText={args.oldText ?? args.old_string ?? ""} newText={args.newText ?? args.new_string ?? ""} />}
-        {!isShell && <details><summary className="cursor-pointer py-1 text-xs text-muted-foreground">Tool input</summary><CodeBlock code={JSON.stringify(args, null, 2)} language="json" className="mt-2 max-h-64 overflow-auto" /></details>}
+        {!isShell && <details><summary className="cursor-pointer py-1 text-xs text-muted-foreground">{tr("Tool input")}</summary><CodeBlock code={JSON.stringify(args, null, 2)} language="json" className="mt-2 max-h-64 overflow-auto" /></details>}
         {output ? <TestResult output={text} /> : text ? <CodeBlock code={text} language="text" className="max-h-[420px] overflow-auto" /> :
-          <p className="text-xs text-muted-foreground">{running ? "Waiting for output…" : run.isError ? "Tool execution failed." : run.result ? "Completed without text output." : "No output was recorded."}</p>}
-        {images.map((image: any, index: number) => <GridReveal key={index} src={`data:${image.mimeType || "image/png"};base64,${image.data}`} alt="Generated image" aspect={16 / 10} />)}
+          <p className="text-xs text-muted-foreground">{running ? tr("Waiting for output…") : run.isError ? tr("Tool execution failed.") : run.result ? tr("Completed without text output.") : tr("No output was recorded.")}</p>}
+        {images.map((image: any, index: number) => <GridReveal key={index} src={`data:${image.mimeType || "image/png"};base64,${image.data}`} alt={tr("Generated image")} aspect={16 / 10} />)}
       </div>
-    </TraceRow>;
+    </TraceRow></div>;
   }
   if(isShell)return <div className="space-y-3">{!running&&!run.isError&&<CommitResult command={String(args.command||"")} output={text}/>}<LocalWebPreview text={text}/>{!running&&testSummary(text)?<TestResult output={text}/>:<TerminalCommand command={String(args.command || "Shell command")} output={text} running={running} isError={run.isError} exitCode={run.result?.details?.exitCode ?? run.result?.exitCode}/>}</div>;
   if(run.isError)return <StackTrace output={text||"Tool execution failed"}/>;
   const title=`${run.name} · ${argsSummary(run.name,args)}${run.isError?" · failed":""}`;
   const images=(run.result?.content || []).filter((b:any)=>b.type==="image"&&b.data);
-  return <div className="space-y-3">{packages.map(p=><PackageInfo key={p.group+"/"+p.name} {...p}/>)}{isSearch&&!run.isError&&<WebSearch sources={sources} label={running?undefined:searchSiteLabel(sources)} status={running?"searching":"done"} query={String(args.query ?? args.search_query ?? "")}/>}<TraceRow title={title} running={running} icon={<ToolIcon name={run.name}/>}><div className="space-y-3">{isEdit&&(args.oldText||args.newText||args.old_string||args.new_string)&&<DiffView oldText={args.oldText ?? args.old_string ?? ""} newText={args.newText ?? args.new_string ?? ""}/>}<details><summary className="cursor-pointer py-1 text-xs text-muted-foreground">Tool input</summary><CodeBlock code={JSON.stringify(args,null,2)} language="json" className="mt-2 max-h-64 overflow-auto"/></details>{text?<CodeBlock code={text} language="text" className="max-h-[420px] overflow-auto"/>:running?<p className="text-xs text-muted-foreground">Waiting for output…</p>:<p className="text-xs text-muted-foreground">Completed without text output.</p>}{images.map((img:any,i:number)=><GridReveal key={i} src={`data:${img.mimeType || "image/png"};base64,${img.data}`} alt="Generated image" aspect={16/10}/>)}</div></TraceRow></div>;
+  return <div className="space-y-3">{packages.map(p=><PackageInfo key={p.group+"/"+p.name} {...p}/>)}{isSearch&&!run.isError&&<WebSearch sources={sources} label={running?undefined:searchSiteLabel(sources)} status={running?"searching":"done"} query={String(args.query ?? args.search_query ?? "")}/>}<TraceRow title={title} running={running} icon={<ToolIcon name={run.name}/>}><div className="space-y-3">{isEdit&&(args.oldText||args.newText||args.old_string||args.new_string)&&<DiffView oldText={args.oldText ?? args.old_string ?? ""} newText={args.newText ?? args.new_string ?? ""}/>}<details><summary className="cursor-pointer py-1 text-xs text-muted-foreground">{tr("Tool input")}</summary><CodeBlock code={JSON.stringify(args,null,2)} language="json" className="mt-2 max-h-64 overflow-auto"/></details>{text?<CodeBlock code={text} language="text" className="max-h-[420px] overflow-auto"/>:running?<p className="text-xs text-muted-foreground">{tr("Waiting for output…")}</p>:<p className="text-xs text-muted-foreground">{tr("Completed without text output.")}</p>}{images.map((img:any,i:number)=><GridReveal key={i} src={`data:${img.mimeType || "image/png"};base64,${img.data}`} alt={tr("Generated image")} aspect={16/10}/>)}</div></TraceRow></div>;
 }

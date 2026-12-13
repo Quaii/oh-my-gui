@@ -1,3 +1,4 @@
+import { trustLaunchOverride } from "./permissions.ts";
 /** Parse an argv list, never a shell program. Backslashes in Windows paths stay literal. */
 export function parseLaunchArgs(text: string): string[] {
   const args: string[] = [];
@@ -82,5 +83,89 @@ export function validateGuiLaunchArgs(args: string[]) {
         "Use provider settings for API keys. Launch flags are saved in browser storage.",
       );
   }
+  parseSdkLaunchArgs(args);
   return args;
 }
+
+export interface SdkLaunchOptions {
+  noSession?: boolean;
+  model?: string;
+  provider?: string;
+  thinking?: string;
+  name?: string;
+  tools?: string[];
+  excludeTools?: string[];
+  noTools?: boolean;
+  noBuiltinTools?: boolean;
+  noExtensions?: boolean;
+  noSkills?: boolean;
+  noPromptTemplates?: boolean;
+  noThemes?: boolean;
+  noContextFiles?: boolean;
+  noMcp?: boolean;
+  /** true = --approve, false = --no-approve, undefined = stored/default trust. */
+  approve?: boolean;
+  systemPrompt?: string;
+  appendSystemPrompt?: string[];
+  sessionDir?: string;
+  offline?: boolean;
+}
+
+export const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+const VALUE_FLAGS = new Map<string, string>([
+  ["--model", "model"], ["--provider", "provider"], ["--thinking", "thinking"],
+  ["--name", "name"], ["-n", "name"], ["--tools", "tools"], ["-t", "tools"],
+  ["--exclude-tools", "excludeTools"], ["-xt", "excludeTools"],
+  ["--system-prompt", "systemPrompt"], ["--session-dir", "sessionDir"],
+]);
+const BOOL_FLAGS = new Map<string, string>([
+  ["--no-session", "noSession"], ["--no-tools", "noTools"], ["-nt", "noTools"],
+  ["--no-builtin-tools", "noBuiltinTools"], ["-nbt", "noBuiltinTools"],
+  ["--no-extensions", "noExtensions"], ["-ne", "noExtensions"],
+  ["--no-skills", "noSkills"], ["-ns", "noSkills"],
+  ["--no-prompt-templates", "noPromptTemplates"], ["-np", "noPromptTemplates"],
+  ["--no-themes", "noThemes"], ["--no-context-files", "noContextFiles"], ["-nc", "noContextFiles"],
+  ["--no-mcp", "noMcp"], ["--offline", "offline"],
+]);
+
+/** Parse the Pi launch flags the GUI bridge supports. Unknown flags fail explicitly. */
+export function parseSdkLaunchArgs(args: string[]): SdkLaunchOptions {
+  const options: SdkLaunchOptions = {};
+  const append: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    const eq = arg.indexOf("=");
+    const flag = eq === -1 ? arg : arg.slice(0, eq);
+    const inlineValue = eq === -1 ? undefined : arg.slice(eq + 1);
+    const trust = trustLaunchOverride([arg]);
+    if (trust !== undefined) { options.approve = trust; continue; }
+    if (flag === "--append-system-prompt") {
+      const value = inlineValue ?? args[++i];
+      if (value === undefined) throw new Error("--append-system-prompt requires a value");
+      append.push(value);
+      continue;
+    }
+    const valueKey = VALUE_FLAGS.get(flag);
+    if (valueKey) {
+      const value = inlineValue ?? args[++i];
+      if (value === undefined) throw new Error(`${flag} requires a value`);
+      if (valueKey === "tools" || valueKey === "excludeTools") {
+        (options[valueKey] ??= []).push(...value.split(",").map(part => part.trim()).filter(Boolean));
+      } else {
+        (options as any)[valueKey] = value;
+      }
+      continue;
+    }
+    const boolKey = BOOL_FLAGS.get(flag);
+    if (boolKey) {
+      if (inlineValue !== undefined) throw Error(`${flag} does not accept a value.`);
+      (options as any)[boolKey] = true;
+      continue;
+    }
+    throw new Error(`The SDK bridge does not support the launch flag ${flag}. Remove it from Launch flags.`);
+  }
+  if (append.length) options.appendSystemPrompt = append;
+  if (options.thinking && !THINKING_LEVELS.has(options.thinking)) throw new Error(`Unknown thinking level: ${options.thinking}`);
+  return options;
+}
+

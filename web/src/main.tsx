@@ -1,16 +1,15 @@
+import {useLanguage} from "./lib/language";
 import {ErrorBoundary} from "./components/ErrorBoundary";
-import {DesktopLifecycle} from "./components/DesktopLifecycle";
-import {DesktopTray} from './components/DesktopTray';
-import {DesktopUpdateNotice} from "./components/DesktopUpdateNotice";
 import React from "react";
-import {DesktopSetup} from './components/DesktopSetup';
-import {DesktopInstaller} from './components/DesktopInstaller';
 import { createRoot } from "react-dom/client";
-import {WorkspaceMotion} from "./components/transitions/WorkspaceMotion";
-import App from "./App";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { applyTheme, getTheme } from "./lib/theme";
+import { DesktopStarting } from "./components/DesktopStarting";
 import "./index.css";
+const Workspace = React.lazy(() => import("./Workspace"));
+const Tray = React.lazy(() => import("./components/DesktopTray").then(m => ({ default: m.DesktopTray })));
+const Installer = React.lazy(() => import("./components/DesktopInstaller").then(m => ({ default: m.DesktopInstaller })));
+const Uninstaller = React.lazy(() => import("./components/DesktopUninstaller").then(m => ({ default: m.DesktopUninstaller })));
 const BackgroundPreview=React.lazy(()=>import("./components/backgrounds/BackgroundPreview").then(m=>({default:m.BackgroundPreview})));
 
 if("__OMG_ACRYLIC__" in window)document.documentElement.dataset.acrylic="true";
@@ -20,14 +19,19 @@ if(window.__OMP_DESKTOP__&&!window.__OMP_TRAY__)document.documentElement.dataset
 if(window.__OMP_TRAY__)document.documentElement.dataset.tray="true";
 applyTheme(window.__OMP_INSTALLER__ ? 'carbon' : getTheme());
 
-createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
+function Shell(){
+  useLanguage();
+  return (
     <TooltipProvider delayDuration={300}>
-      {window.__OMP_TRAY__ ? <ErrorBoundary><DesktopTray/></ErrorBoundary> : <>
-      {window.__OMP_DESKTOP__&&!window.__OMP_INSTALLER__&&<DesktopLifecycle/>}
-      {window.__OMP_DESKTOP__&&!window.__OMP_INSTALLER__&&<DesktopUpdateNotice/>}
-      <ErrorBoundary>{location.pathname==="/background-preview"?<React.Suspense fallback={null}><BackgroundPreview/></React.Suspense>:<WorkspaceMotion>{window.__OMP_INSTALLER__ ? <DesktopInstaller /> : window.__OMP_DESKTOP__ ? <DesktopSetup><App /></DesktopSetup> : <App />}</WorkspaceMotion>}
-    </ErrorBoundary></>}
+      <ErrorBoundary>
+        <React.Suspense fallback={window.__OMP_DESKTOP__ && !window.__OMP_INSTALLER__ && !window.__OMP_TRAY__ ? <DesktopStarting /> : null}>
+          {window.__OMG_UNINSTALL__ ? <div className="workspace-motion-root"><Uninstaller /></div> :
+            window.__OMP_INSTALLER__ ? <div className="workspace-motion-root"><Installer /></div> :
+            window.__OMP_TRAY__ ? <Tray /> :
+            location.pathname === "/background-preview" ? <BackgroundPreview /> : <Workspace />}
+        </React.Suspense>
+      </ErrorBoundary>
     </TooltipProvider>
-  </React.StrictMode>
-);
+  );
+}
+createRoot(document.getElementById("root")!).render(<React.StrictMode><Shell/></React.StrictMode>);

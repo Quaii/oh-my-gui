@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { setTimeout as wait } from "node:timers/promises";
 import os from "node:os";
-import { installPi, piInstallation } from "./desktop-pi.ts";
+import { updatePi } from "./desktop-pi.ts";
 import { desktopBuildHash } from "./desktop-build.ts";
 import {
   nativeInstallStage,
@@ -219,7 +219,7 @@ async function install(closeRunningApp: boolean): Promise<InstallResult> {
       },
     );
     stage("pi", "Checking the Pi installation…");
-    const piVersion = await installPi(await piInstallation(), detail => { progress.detail = detail; });
+    const pi = await updatePi(detail => { progress.detail = detail; }, { setup: true });
     if (!await prepareInstalledApp(false)) return "app-close-required";
     work = await fs.mkdtemp(path.join(os.tmpdir(), "omp-install-progress-"));
     const log = path.join(work, "stages.log");
@@ -275,6 +275,7 @@ async function install(closeRunningApp: boolean): Promise<InstallResult> {
       "runtime/server/src/index.mjs",
       "runtime/server/src/backend.mjs",
       "runtime/pi-lock.json",
+      "runtime/pi-imports.mjs",
       "runtime/web/dist/index.html",
     ])
       await fs.access(path.join(destination, file));
@@ -317,7 +318,8 @@ async function install(closeRunningApp: boolean): Promise<InstallResult> {
     stage("complete", mode === "install"
       ? "Installation verified. Continue to first-launch setup."
       : "Installation verified. Oh My GUI is ready to open.");
-    progress.runtimeVersion = piVersion;
+    progress.runtimeVersion = pi.version;
+    progress.runtimeWarning = pi.warning;
     return "installed";
   } catch (error: any) {
     progress.error = error.message;

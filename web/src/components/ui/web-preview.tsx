@@ -1,3 +1,4 @@
+import { tr } from "@/lib/language";
 // Source: user-supplied shadcn.io manual component.
 "use client";
 
@@ -299,14 +300,14 @@ export const WebPreviewUrl = (props: React.ComponentProps<typeof Input>) => {
 
   return (
     <Input
-      aria-label="Address"
+      aria-label={tr("Address")}
       className={cn("h-8 min-w-0 flex-1 text-sm", className)}
       data-slot="web-preview-url"
       // An address reads left to right in any language, as a browser's does.
       dir="ltr"
       onChange={change}
       onKeyDown={keyDown}
-      placeholder="Enter URL…"
+      placeholder={tr("Enter URL…")}
       value={value ?? draft}
       {...rest}
     />
@@ -403,7 +404,7 @@ export const WebPreviewConsole = (props: WebPreviewConsoleProps) => {
         className="flex w-full items-center gap-2 px-3 py-2 text-start font-medium font-sans text-sm outline-none transition-colors hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
         data-slot="web-preview-console-trigger"
       >
-        Console
+        {tr("Console")}
         {logs.length > 0 ? (
           <span className="text-muted-foreground tabular-nums">
             {logs.length}
@@ -418,7 +419,7 @@ export const WebPreviewConsole = (props: WebPreviewConsoleProps) => {
           role="log"
         >
           {logs.length === 0 ? (
-            <p className="text-muted-foreground">No console output</p>
+            <p className="text-muted-foreground">{tr("No console output")}</p>
           ) : (
             logs.map((log, index) => (
               <div
@@ -453,7 +454,7 @@ export const WebPreviewConsole = (props: WebPreviewConsoleProps) => {
                 <span className="min-w-0 break-words">
                   {log.level === "log" ? null : (
                     <span className="sr-only">
-                      {log.level === "warn" ? "Warning: " : "Error: "}
+                      {log.level === "warn" ? tr("Warning: ") : tr("Error: ")}
                     </span>
                   )}
                   {log.message}

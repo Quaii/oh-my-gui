@@ -1,119 +1,145 @@
-import { useState } from "react";
+import { localMessage, tr } from "@/lib/language";
+import { useEffect, useRef, useState } from "react";
+import { ExternalLink, Loader2 } from "lucide-react";
 import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
 import { Input } from "../ui/input";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../ui/dialog";
 import { ProviderIcon } from "../ProviderIcon";
-import { post, del } from "../../lib/api";
+import { post } from "../../lib/api";
+import type { LoginMethod, LoginState, ProviderStatus } from "../../../../shared/provider-login";
 
-export type LoginProvider = { id: string; name: string; authenticated: boolean; source?: string; label?: string };
+export type LoginProvider = ProviderStatus;
+const endpoint = "/api/providers/login";
+const cancel = (id: string) => void post(endpoint, { action: "cancel", id }).catch(() => {});
 
-/**
- * Pi credentials are API keys stored in auth.json (literal, $ENV interpolation
- * or !command). OAuth/Radius flows are intentionally not offered.
- */
-export function ProviderAccounts({
-  provider,
-  onCredentialsChanged,
-}: {
+export function ProviderAccounts({ provider, chatKey, onCredentialsChanged }: {
   provider: LoginProvider;
+  chatKey?: string;
   onCredentialsChanged: () => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const [key, setKey] = useState("");
+  const [method, setMethod] = useState<LoginMethod>();
+  const [state, setState] = useState<LoginState>();
   const [busy, setBusy] = useState(false);
-  const [confirmRemove, setConfirmRemove] = useState(false);
   const [error, setError] = useState("");
-  const [saved, setSaved] = useState(false);
+  const [value, setValue] = useState("");
+  const request = useRef(0);
+  const active = useRef("");
+  const prompt = state?.prompt;
+  const stored = provider.source === "stored";
+  const signedIn = stored && provider.usingOAuth;
+  const source = signedIn ? "Signed in" : stored ? "Saved key" : provider.source === "environment" ? "Environment"
+    : provider.source?.startsWith("models_json") ? "models.json" : "Configured";
+  const disconnect = signedIn ? "Sign out" : "Remove key";
 
-  async function save() {
-    if (busy || !key.trim()) return;
-    setBusy(true);
+  function stop() {
+    request.current++;
+    if (active.current) cancel(active.current);
+    active.current = "";
+  }
+  useEffect(() => stop, []);
+  function close() {
+    stop();
+    setState(undefined);
+    setMethod(undefined);
+    setValue("");
     setError("");
-    setSaved(false);
+    setBusy(false);
+  }
+  async function send(action: "start" | "answer" | "poll", selected?: LoginMethod, answer?: string) {
+    const version = ++request.current;
+    if (action !== "poll") setBusy(true);
+    setError("");
     try {
-      await post("/api/providers", { provider: provider.id, key });
-      setKey("");
-      setSaved(true);
-      onCredentialsChanged();
-    } catch (error: any) {
-      setError(error?.message ?? "Could not save the API key.");
+      const result = await post<LoginState>(endpoint, action === "start"
+        ? { action, provider: provider.id, method: selected, key: chatKey }
+        : { action, id: active.current, promptId: prompt?.id, value: answer });
+      if (version !== request.current) {
+        if (action === "start" && result.status === "pending") cancel(result.id);
+        return;
+      }
+      active.current = result.status === "pending" ? result.id : "";
+      if (result.status === "done") {
+        close();
+        onCredentialsChanged();
+        return;
+      }
+      if (result.prompt?.id !== prompt?.id) setValue("");
+      setState(result);
+      if (result.status === "error") setError(result.message || "Connection failed.");
+    } catch (e) {
+      if (version === request.current) setError(e instanceof Error ? e.message : "Could not reach Pi.");
     } finally {
-      setBusy(false);
+      if (version === request.current) setBusy(false);
     }
   }
+  useEffect(() => {
+    if (state?.status !== "pending" || busy || error) return;
+    const timer = setTimeout(() => void send("poll"), 750);
+    return () => clearTimeout(timer);
+  }, [state, busy, error]);
 
-  async function remove() {
-    if (busy) return;
-    setBusy(true);
-    setError("");
-    try {
-      await del(`/api/providers?provider=${encodeURIComponent(provider.id)}`);
-      setConfirmRemove(false);
-      setSaved(false);
-      onCredentialsChanged();
-    } catch (error: any) {
-      setError(error?.message ?? "Could not remove the stored key.");
-    } finally {
-      setBusy(false);
-    }
+  function open(next: LoginMethod) {
+    setMethod(next);
+    if (next !== "logout") void send("start", next);
   }
-
-  const sourceLabel = provider.source === "environment" ? "Environment"
-    : provider.source === "models_json_key" || provider.source === "models_json_command" ? "models.json"
-    : provider.source === "stored" ? "Stored key"
-    : provider.authenticated ? "Configured" : "No credential";
-
-  return (
-    <Collapsible className="provider-account-card settings-card" open={open} onOpenChange={next => { setOpen(next); setConfirmRemove(false); setError(""); }}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <ProviderIcon provider={provider.id} className="size-6" />
-        <div className="min-w-0 flex-1">
-          <div className="setting-label truncate">{provider.name}</div>
-          <div className="font-mono text-[11px] text-muted-foreground">{provider.id}</div>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <CollapsibleTrigger asChild>
-            <Button size="xs" variant="ghost" className="provider-manage-trigger">
-              {open ? "Hide API key" : "API key"}
-            </Button>
-          </CollapsibleTrigger>
-          <div className="flex min-w-17 justify-end">
-            {provider.authenticated
-              ? <Badge className="rounded-md" title={provider.label}>{sourceLabel}</Badge>
-              : <span className="text-xs text-muted-foreground">Not configured</span>}
-          </div>
-        </div>
+  return <div className="provider-account-card settings-card">
+    <div className="flex flex-wrap items-center gap-3">
+      <ProviderIcon provider={provider.id} className="size-6" />
+      <div className="min-w-32 flex-1">
+        <div className="setting-label wrap-anywhere">{provider.name}</div>
+        <div className="text-xs text-muted-foreground wrap-anywhere">{provider.id}{provider.extension && tr(" · Extension")}</div>
       </div>
-      {error && <p className="mt-2 text-xs text-destructive" role="alert">{error}</p>}
-      {saved && <p className="mt-2 text-xs text-muted-foreground" role="status">API key saved to auth.json. New sessions use it immediately.</p>}
-      <CollapsibleContent className="space-y-3 pt-3">
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          Stored privately in <code>~/.pi/agent/auth.json</code>. A literal key, <code>$ENV_NAME</code> interpolation or <code>!command</code> output are all supported. Environment credentials are managed outside the GUI.
-        </p>
-        <div className="flex flex-wrap items-center gap-2">
-          <Input
-            type="password"
-            value={key}
-            onChange={e => setKey(e.target.value)}
-            placeholder={provider.authenticated ? "Replace stored key…" : "API key, $ENV name or !command"}
-            aria-label={`API key for ${provider.name}`}
-            autoComplete="off"
-            className="h-8 min-w-52 flex-1 font-mono text-[12.5px]"
-            onKeyDown={e => { if (e.key === "Enter") void save(); }}
-          />
-          <Button size="sm" disabled={busy || !key.trim()} onClick={() => void save()}>{busy ? "Saving…" : "Save key"}</Button>
-          {provider.authenticated && provider.source === "stored" && (confirmRemove ? (
-            <>
-              <span className="text-xs">Remove the stored key?</span>
-              <Button size="xs" variant="destructive" disabled={busy} onClick={() => void remove()}>Remove</Button>
-              <Button size="xs" variant="ghost" onClick={() => setConfirmRemove(false)}>Cancel</Button>
-            </>
-          ) : (
-            <Button size="xs" variant="outline" disabled={busy} onClick={() => setConfirmRemove(true)}>Remove key</Button>
-          ))}
-        </div>
-      </CollapsibleContent>
-    </Collapsible>
-  );
+      {provider.authenticated && !stored && <Badge variant="secondary">{localMessage(source)}</Badge>}
+      <div className="provider-actions flex flex-wrap items-center gap-2">
+        {provider.oauth && !signedIn && <Button size="sm" variant="outline" title={tr(provider.loginLabel || "Sign in")} aria-label={tr(provider.loginLabel || "Sign in")+" · "+provider.name} onClick={() => open("oauth")}>{tr("Sign in")}</Button>}
+        {provider.apiKey && <Button size="sm" variant={provider.oauth && !signedIn ? "ghost" : "outline"} onClick={() => open("api_key")}>
+          {tr(stored && !signedIn ? "Replace key" : "API key")}
+        </Button>}
+        {stored && <Button size="sm" variant="ghost" onClick={() => open("logout")}>{tr(disconnect)}</Button>}
+        {!provider.authenticated && !provider.oauth && !provider.apiKey && <span className="text-xs text-muted-foreground">{tr("Managed by Pi")}</span>}
+      </div>
+    </div>
+    <Dialog open={!!method} onOpenChange={next => { if (!next) close(); }}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{method === "logout" ? localMessage(disconnect) : method === "oauth" ? tr("Sign in") : tr("API key")} · {provider.name}</DialogTitle>
+          <DialogDescription>{method === "logout" ? tr("Remove this saved connection from Pi on this device?")
+            : stored ? tr("Connecting replaces the saved connection for this provider.")
+            : method === "oauth" ? tr("Complete sign-in with your provider. Pi saves the connection on this device.")
+            : tr("Pi saves your key on this device.")}</DialogDescription>
+        </DialogHeader>
+        {error ? <p role="alert" className="text-sm text-destructive">{localMessage(error)}</p> : <>
+          {state?.message && <p className="text-sm whitespace-pre-wrap break-words">{state.message}</p>}
+          {state?.code && <code className="select-all rounded-lg bg-secondary px-4 py-3 text-center text-lg tracking-widest">{state.code}</code>}
+          {state?.links?.filter(link => /^https:\/\//i.test(link.url)).map(link =>
+            <Button asChild key={link.url}><a href={link.url} target="_blank" rel="noopener noreferrer">
+              {link.label || tr("Open provider")} <ExternalLink className="size-4"/>
+            </a></Button>)}
+          {state?.progress && <p role="status" className="text-sm text-muted-foreground">{state.progress}</p>}
+          {prompt && <div key={prompt.id} className="grid gap-2">
+            <label className="text-sm font-medium" htmlFor={prompt.id}>{prompt.message}</label>
+            {prompt.options ? prompt.options.map(option => <Button key={option.id} variant="outline" disabled={busy}
+              className="h-auto flex-col items-start whitespace-normal py-3 text-left" onClick={() => void send("answer", method, option.id)}>
+              {localMessage(option.label)}{option.description && <span className="text-xs text-muted-foreground">{option.description}</span>}
+            </Button>) : <form className="flex gap-2" onSubmit={event => {
+              event.preventDefault();
+              if (value.trim() && !busy) void send("answer", method, value);
+            }}>
+              <Input id={prompt.id} autoFocus autoComplete="off" spellCheck={false}
+                type={prompt.type === "text" ? "text" : "password"} placeholder={prompt.placeholder}
+                value={value} onChange={event => setValue(event.target.value)} />
+              <Button disabled={busy || !value.trim()} type="submit">{method === "api_key" ? tr("Save key") : tr("Continue")}</Button>
+            </form>}
+          </div>}
+          {!prompt && method !== "logout" && !state?.progress && <span role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="size-4 animate-spin"/>{state?.links ? tr("Waiting for sign-in…") : tr("Connecting…")}</span>}
+        </>}
+        <DialogFooter>
+          <Button variant="ghost" onClick={close}>{error ? tr("Close") : tr("Cancel")}</Button>
+          {method === "logout" && !error && <Button variant="destructive" disabled={busy} onClick={() => void send("start", method)}>{localMessage(disconnect)}</Button>}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  </div>;
 }

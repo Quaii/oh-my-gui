@@ -4,6 +4,7 @@ export type QueuedDraft = {
   id: string;
   text: string;
   images: DraftImage[];
+  missingImages?: boolean;
 };
 
 export function queueOwner(bridge: string | null, state?: { sessionId?: string; sessionFile?: string } | null) {
@@ -43,20 +44,17 @@ export async function deliverComposerDraft({
   }>;
 }): Promise<"sent" | "wait"> {
   if (!canSend()) return "wait";
-  const status = await call({ type: "get_state" });
+  if (draft.missingImages) throw Error("Reattach the missing images before sending.");
+  const status = await call({ type: "get_state", light: true });
   if (!status.ok || !status.data) throw Error(status.error || "Could not check whether Pi is ready.");
   if (!canSend()) return "wait";
   const state = status.data;
   if (queueOwner(bridge, state) !== owner) throw Error("The queued message belongs to a different chat.");
   if (!interrupt && (state.isSettled === false || state.isStreaming || state.isCompacting || (state.pendingMessageCount ?? 0) > 0)) return "wait";
   const images = draft.images.map(({ data, mimeType }) => ({ type: "image", data, mimeType }));
-  if (interrupt) {
-    // Pi has no abort_and_prompt: stop the run, wait for idle, then send the draft.
-    const stopped = await call({ type: "abort" });
-    if (!stopped.ok) throw Error(stopped.error || "Pi did not stop the current turn.");
-    if (!canSend()) return "wait";
-  }
-  const response = await call({ type: "prompt", message: draft.text, ...(images.length ? { images } : {}) });
+  if (interrupt && !state.isStreaming) throw Error("The agent finished. Resume to send as a new turn.");
+  const response = await call({ type: interrupt ? "steer" : "prompt", message: draft.text,
+    expectedSession: state.sessionId, ...(images.length ? { images } : {}) });
   if (!response.ok) throw Error(response.error || "Pi did not accept the queued message.");
   return "sent";
 }

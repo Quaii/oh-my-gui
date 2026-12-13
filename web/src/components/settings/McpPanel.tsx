@@ -1,6 +1,8 @@
+import { localMessage, tr } from "@/lib/language";
+import { Notice } from "../ui/feedback";
 import { SlidingTabs } from "@/components/ui/sliding-tabs";
 import { McpSkeleton } from "@/components/ui/loading-shapes";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { get, put, post } from "../../lib/api";
 import { Btn, Empty, Group, Toggle } from "./Controls";
 import { X } from "lucide-react";
@@ -39,7 +41,7 @@ interface ProbeResult {
   ms: number;
 }
 
-export function McpPanel({ cwd, projectPath, onRestart }: { cwd: string; projectPath?: string; onRestart: () => void }) {
+export function McpPanel({ chatKey, sessionId, cwd, projectPath, onRestart }: { chatKey?: string | null; sessionId?: string; cwd: string; projectPath?: string; onRestart: () => void }) {
   const configCwd = projectPath ?? cwd;
   const [scope, setScope] = useState<"user" | "project">("user");
   const [data, setData] = useState<{ user: ScopePayload; project: ScopePayload } | null>(null);
@@ -51,37 +53,31 @@ export function McpPanel({ cwd, projectPath, onRestart }: { cwd: string; project
   const [rawMode, setRawMode] = useState(false);
   const [raw, setRaw] = useState("");
   const [probes, setProbes] = useState<Record<string, ProbeResult | "running">>({});
-  const [live, setLive] = useState<Record<string, { transport: string; status: string; detail: string; source: string }> | null>(null);
+  const [live, setLive] = useState<Record<string, { status: string; detail: string }> | null>(null);
   const [liveBusy, setLiveBusy] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const revision = useRef(0);
 
   const refreshLive = useCallback(async () => {
+    if (!chatKey || !sessionId) return;
     setLiveBusy(true);
     try {
-      const r = await post<{ lines: string[]; timedOut: boolean }>("/api/slash", { cwd, command: "/mcp list", waitMs: 8000 });
-      const map: Record<string, { transport: string; status: string; detail: string; source: string }> = {};
-      for (const line of r.lines ?? []) {
-        for (const row of line.split("\n")) {
-          const m = row.trim().match(/^([^|]+?)\s+\|\s+(stdio|http|sse)\s+\|\s+(\S+)\s+\|\s+(.*)$/i);
-          if (m) map[m[1]] = { transport: m[2], status: m[3], detail: m[4].replace(/\s*\[.*\]$/, ""), source: (m[4].match(/\[([^\]]+)\]$/) ?? [])[1] ?? "" };
-        }
-      }
-      setLive(map);
-    } catch {
-      setLive(null);
-    } finally {
-      setLiveBusy(false);
-    }
-  }, [cwd]);
+      const result = await post("/api/cmd", { key: chatKey, cmd: { type: "get_mcp_status", expectedSession: sessionId }, timeoutMs: 12000 });
+      setLive(result.ok ? result.data.servers : null);
+    } catch { setLive(null); }
+    finally { setLiveBusy(false); }
+  }, [chatKey, sessionId]);
 
-  useEffect(() => {
-    refreshLive();
-  }, [refreshLive]);
+  useEffect(() => { void refreshLive(); }, [refreshLive]);
 
   const load = useCallback(async (selected:"user"|"project") => {
+    const request = ++revision.current;
     setErr(null);
     try {
       const r = await get<{ user: ScopePayload; project: ScopePayload }>(`/api/mcp?cwd=${encodeURIComponent(configCwd)}`);
+      if (request !== revision.current) return;
+      setDrafts({});
       setData(r);
       setServers(r[selected].servers ?? {});
       setRaw(JSON.stringify(r[selected].servers ?? {}, null, 2));
@@ -109,11 +105,28 @@ export function McpPanel({ cwd, projectPath, onRestart }: { cwd: string; project
     mutate({ ...servers, [name]: { ...servers[name], ...p } });
   }
 
+  function updateList(name: string, field: "args" | "env" | "headers", text: string) {
+    setDrafts(previous => ({ ...previous, [name + "." + field]: text }));
+    const lines = text.split(/\r?\n/).filter(line => line.trim());
+    if (field === "args") patch(name, { args: lines });
+    else {
+      const pairs = lines.map(line => {
+        const separator = line.indexOf(field === "env" ? "=" : ":");
+        return separator < 1 ? ["", ""] : [line.slice(0, separator).trim(), line.slice(separator + 1).trimStart()];
+      });
+      patch(name, { [field]: Object.fromEntries(pairs) });
+    }
+  }
+
   async function save() {
     setErr(null);
     setBusy(true);
     try {
       const body = rawMode ? JSON.parse(raw) : servers;
+      for (const server of Object.values(body) as ServerCfg[]) {
+        if (Object.hasOwn(server.env ?? {}, "") || Object.hasOwn(server.headers ?? {}, ""))
+          throw Error("Complete each environment variable or header before saving.");
+      }
       const r = await put<{ ok: boolean; path: string; backup?: string }>("/api/mcp", { scope, cwd: configCwd, servers: body });
       setNote(`saved ${r.path}${r.backup ? " (backup .bak)" : ""}`);
       setDirty(false);
@@ -150,40 +163,51 @@ export function McpPanel({ cwd, projectPath, onRestart }: { cwd: string; project
   return (
     <fieldset id="mcp-servers" className="settings-stack" disabled={busy}>
       <div className="settings-toolbar">
-        <SlidingTabs tabs={[{id:"user",label:"User"},{id:"project",label:"Project"}]} label="Server scope" controls="mcp-servers" value={scope} onChange={v=>{
+        <SlidingTabs tabs={[{id:"user",label:"All projects"},{id:"project",label:"This project"}]} label={tr("Server scope")} controls="mcp-servers" value={scope} onChange={v=>{
           if(dirty){setErr("Save your changes before switching scope.");return;}
           if(!data)return;
-          setErr(null);setProbes({});
+          setErr(null);setProbes({});setDrafts({});
           const next=v as "user"|"project";
           setServers(data[next].servers??{});setRaw(JSON.stringify(data[next].servers??{},null,2));
           setScope(next);setOpenName(null);setNote(null);
         }}/>
-        <span className="settings-status min-w-0 flex-1 truncate" title={current?.path}>{scope==="user"?"All projects":"Current project"}</span>
-        <Btn onClick={refreshLive} disabled={liveBusy} title="ask the runtime for live server state (/mcp list)">
-          {liveBusy ? "probing runtime…" : "Live status"}
+        <span className="flex-1"/>
+        <Btn onClick={refreshLive} disabled={liveBusy} title={tr("Refresh MCP status for the current Pi chat")}>
+          {liveBusy ? tr("Checking…") : live === null ? tr("Status unavailable") : tr("Live status")}
         </Btn>
         <div className="ml-auto flex items-center gap-2">
-          <Btn
+          <Btn disabled={rawMode}
             onClick={() => {
               const name = prompt("Server name (e.g. filesystem)");
               if (!name) return;
-              if (servers[name]) return setErr("server already exists");
+              if (!/^[A-Za-z0-9_-]+$/.test(name)) return setErr("Use letters, numbers, underscores or hyphens.");
+              if (servers[name]) return setErr("A server with this name already exists. Choose a different name or edit the existing server.");
               mutate({ ...servers, [name]: { command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", cwd], enabled: true } });
               setOpenName(name);
             }}
           >
-            Add server
+            {tr("Add server")}
           </Btn>
-          <Btn onClick={() => setRawMode((v) => !v)}>{rawMode ? "Form" : "JSON"}</Btn>
-          {dirty?<Btn tone="primary" onClick={save}>Save</Btn>:<span className="settings-status">Saved</span>}
+          <Btn onClick={() => {
+            if (rawMode) {
+              try {
+                const parsed = JSON.parse(raw);
+                if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || Object.values(parsed).some(v => !v || typeof v !== "object" || Array.isArray(v)))
+                  throw Error("Expected an object of MCP servers.");
+                setServers(parsed);
+                setDrafts({});
+              } catch (error) { setErr((error as Error).message); return; }
+            }
+            setRawMode(!rawMode);
+          }}>{rawMode ? tr("Form") : "JSON"}</Btn>
+          {dirty?<Btn tone="primary" onClick={save}>{tr("Save")}</Btn>:null}
         </div>
       </div>
 
-      {err && <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11.5px] text-rose-200">{err}</div>}
-      {note && <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-[11.5px] text-emerald-200">{note}</div>}
-      {current?.error && <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11.5px] text-amber-200">{current.error}</div>}
+      <Notice error={err} text={note || undefined} retry={!data ? () => void load(scope) : undefined}/>
+      <Notice title={tr("Couldn’t read this configuration")} error={current?.error}/>
 
-      <SkeletonReveal loading={!data && !err} skeleton={<McpSkeleton/>} label="Loading MCP servers">
+      <SkeletonReveal loading={!data && !err} skeleton={<McpSkeleton/>} label={tr("Loading MCP servers")}>
       {rawMode ? (
         <>
           <textarea
@@ -194,16 +218,14 @@ export function McpPanel({ cwd, projectPath, onRestart }: { cwd: string; project
             }}
             rows={20}
             spellCheck={false}
-            className="w-full resize-y rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 font-mono text-[11.5px] leading-relaxed text-fog-100 focus:border-ink-500 focus:outline-none"
+            className="w-full resize-y rounded-lg border border-ink-700 bg-ink-950 px-3 py-2 font-mono text-xs leading-relaxed text-fog-100 focus:border-ink-500 focus:outline-none"
           />
-          <p className="text-[11px] text-fog-500">
-            Raw <span className="font-mono">mcpServers</span> object. Servers appear as <span className="font-mono">mcp__name__tool</span> after a session restart.
+          <p className="text-xs text-fog-500">
+            {tr("Raw")} <span className="font-mono">mcpServers</span> {tr("object. Servers appear as")} <span className="font-mono">{tr("mcp__name__tool")}</span> {tr("after a session restart.")}
           </p>
         </>
       ) : names.length === 0 ? (
-        <Empty>
-          No MCP servers in this scope. Add one, or write <span className="font-mono">mcpServers</span> JSON directly.
-        </Empty>
+        null
       ) : (
         <div className="settings-card-stack">
           {names.map((name) => {
@@ -211,30 +233,17 @@ export function McpPanel({ cwd, projectPath, onRestart }: { cwd: string; project
             const pr = probes[name];
             const isHttp = !!s.url;
             return (
-              <div key={name} className="settings-card settings-card-flush">
-                <div className="flex items-center gap-3 px-3 py-2">
+              <div key={name} className="settings-card settings-card-flush overflow-hidden">
+                <div className="flex items-center gap-2 px-4 py-3">
                   <button onClick={() => setOpenName(openName === name ? null : name)} className="min-w-0 flex-1 text-left">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[12.5px] text-fog-100">{name}</span>
-                      <span className={`rounded-full px-1.5 py-0.5 text-[9.5px] uppercase tracking-wide ${isHttp ? "bg-sky-500/15 text-sky-300" : "bg-ink-700 text-fog-400"}`}>
-                        {isHttp ? "http" : "stdio"}
-                      </span>
-                      {s.enabled === false && <span className="rounded-full bg-ink-700 px-1.5 py-0.5 text-[9.5px] text-fog-400">disabled</span>}
-                      {live?.[name] && (
-                        <span
-                          className={`rounded-full px-1.5 py-0.5 text-[9.5px] ${
-                            live[name].status === "enabled" ? "bg-emerald-500/15 text-emerald-300" : "bg-ink-700 text-fog-400"
-                          }`}
-                          title={`runtime: ${live[name].status} · ${live[name].source}`}
-                        >
-                          {live[name].status}
-                        </span>
-                      )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="min-w-0 truncate text-[12.5px] text-fog-100" title={name}>{name}</span>
+                      <span className="text-xs text-muted-foreground">{isHttp?"HTTP":"STDIO"}{s.enabled===false?tr(" · Off"):""}</span>
                     </div>
-                    <div className="truncate font-mono text-[10.5px] text-fog-500">{isHttp ? s.url : `${s.command ?? ""} ${(s.args ?? []).join(" ")}`}</div>
+                    <div className="truncate font-mono text-xs text-fog-500">{isHttp ? s.url : `${s.command ?? ""} ${(s.args ?? []).join(" ")}`}</div>
                   </button>
                   <Btn onClick={() => probe(name)} disabled={pr === "running"}>
-                    {pr === "running" ? "testing…" : "test"}
+                    {pr === "running" ? tr("testing…") : tr("test")}
                   </Btn>
                   <Toggle value={s.enabled !== false} onChange={(v) => patch(name, { enabled: v })} />
                   <button
@@ -243,27 +252,27 @@ export function McpPanel({ cwd, projectPath, onRestart }: { cwd: string; project
                       delete next[name];
                       mutate(next);
                     }}
-                    className="rounded-md px-1.5 text-[13px] leading-none text-fog-500 hover:text-rose-300"
-                    title="remove"
+                    className="grid size-7 shrink-0 place-items-center rounded-md text-fog-500 hover:bg-destructive/10 hover:text-rose-300"
+                    title={tr("remove")}
                   >
                     <X className="size-3" />
                   </button>
                 </div>
 
                 {pr && pr !== "running" && (
-                  <div className={`mx-3 mb-2 rounded-md border px-2.5 py-2 text-[11px] ${pr.ok ? "border-emerald-500/25 bg-emerald-500/5 text-emerald-200" : "border-rose-500/30 bg-rose-500/5 text-rose-200"}`}>
+                  <div className={`mx-4 mb-3 rounded-md border px-3 py-2 text-xs [overflow-wrap:anywhere] ${pr.ok ? "border-emerald-500/25 bg-emerald-500/5 text-emerald-200" : "border-rose-500/30 bg-rose-500/5 text-rose-200"}`}>
                     {pr.ok ? (
                       <>
-                        <div className="flex items-center gap-2">
-                          <span>{pr.tools?.length ?? 0} tools</span>
-                          {typeof pr.resources === "number" && <span>· {pr.resources} resources</span>}
-                          <span className="text-fog-500">· {pr.ms}ms</span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span>{pr.tools?.length ?? 0} {tr("tools")}</span>
+                          {typeof pr.resources === "number" && <span>· {pr.resources} {tr("resources")}</span>}
+                          <span className="text-fog-500">· {pr.ms}{tr("ms")}</span>
                           {pr.serverInfo?.name && <span className="text-fog-500">· {pr.serverInfo.name} {pr.serverInfo.version}</span>}
                         </div>
                         {!!pr.tools?.length && (
                           <div className="mt-1 flex flex-wrap gap-1">
                             {pr.tools.slice(0, 40).map((t) => (
-                              <span key={t.name} title={t.description} className="rounded bg-ink-800/70 px-1.5 py-0.5 font-mono text-[10px] text-fog-300">
+                              <span key={t.name} title={t.description} className="rounded bg-ink-800/70 px-1.5 py-0.5 font-mono text-xs text-fog-300">
                                 {t.name}
                               </span>
                             ))}
@@ -278,63 +287,37 @@ export function McpPanel({ cwd, projectPath, onRestart }: { cwd: string; project
 
                 {openName === name && (
                   <div className="space-y-2 border-t border-ink-800 px-3 py-2">
-                    <Row label="command">
-                      <input value={s.command ?? ""} onChange={(e) => patch(name, { command: e.target.value })} className={inputCls} placeholder="npx" />
+                    <Row label={tr("command")}>
+                      <input value={s.command ?? ""} onChange={(e) => patch(name, { command: e.target.value })} className={inputCls} placeholder={tr("npx")} />
                     </Row>
-                    <Row label="args">
-                      <input
-                        value={(s.args ?? []).join(" ")}
-                        onChange={(e) => patch(name, { args: e.target.value.split(/\s+/).filter(Boolean) })}
-                        className={inputCls}
-                        placeholder="-y @modelcontextprotocol/server-filesystem C:/path"
-                      />
+                    <Row label={tr("Arguments · one per line")}>
+                      <textarea rows={3} className={inputCls} value={drafts[name + ".args"] ?? (s.args ?? []).join("\n")}
+                        onChange={event => updateList(name, "args", event.target.value)} />
                     </Row>
-                    <Row label="url">
+                    <Row label={tr("url")}>
                       <input value={s.url ?? ""} onChange={(e) => patch(name, { url: e.target.value || undefined })} className={inputCls} placeholder="https://host/mcp (leave empty for stdio)" />
                     </Row>
-                    <Row label="env">
-                      <textarea
-                        value={Object.entries(s.env ?? {}).map(([k, v]) => `${k}=${v}`).join("\n")}
-                        onChange={(e) => {
-                          const env: Record<string, string> = {};
-                          for (const line of e.target.value.split("\n")) {
-                            const i = line.indexOf("=");
-                            if (i > 0) env[line.slice(0, i).trim()] = line.slice(i + 1);
-                          }
-                          patch(name, { env });
-                        }}
-                        rows={2}
-                        className={`${inputCls} resize-y`}
-                        placeholder="API_KEY=..."
-                      />
-                    </Row>
-                    <Row label="headers">
-                      <textarea
-                        value={Object.entries(s.headers ?? {}).map(([k, v]) => `${k}: ${v}`).join("\n")}
-                        onChange={(e) => {
-                          const headers: Record<string, string> = {};
-                          for (const line of e.target.value.split("\n")) {
-                            const i = line.indexOf(":");
-                            if (i > 0) headers[line.slice(0, i).trim()] = line.slice(i + 1).trim();
-                          }
-                          patch(name, { headers });
-                        }}
-                        rows={2}
-                        className={`${inputCls} resize-y`}
-                        placeholder="Authorization: Bearer ..."
-                      />
-                    </Row>
-                    <Row label="timeout">
+                    {(["env", "headers"] as const).map(field => (
+                      <Row key={field} label={field}>
+                        <textarea rows={2} className={inputCls}
+                          placeholder={field === "env" ? tr("NAME=value") : tr("Name: value")}
+                          value={drafts[name + "." + field] ?? Object.entries(s[field] ?? {}).map(([key, value]) =>
+                            key + (field === "env" ? "=" : ": ") + value).join("\n")}
+                          onChange={event => updateList(name, field, event.target.value)} />
+                      </Row>
+                    ))}
+                    <Row label={tr("Timeout (seconds)")}>
                       <input
                         type="number"
                         value={s.timeout ?? ""}
                         onChange={(e) => patch(name, { timeout: e.target.value ? Number(e.target.value) : undefined })}
-                        className="w-28 rounded-md border border-ink-700 bg-ink-950 px-2 py-1 font-mono text-[11.5px] text-fog-100 focus:outline-none"
-                        placeholder="ms"
+                        className="w-28 rounded-md border border-ink-700 bg-ink-950 px-2 py-1 font-mono text-xs text-fog-100 focus:outline-none"
+                        min="0" step="any" placeholder="60"
                       />
                     </Row>
-                    <Row label="exposure">
-                      <input value={s.exposure ?? ""} onChange={(e) => patch(name, { exposure: e.target.value || undefined })} className={inputCls} placeholder="lazy | eager (optional)" />
+                    {s.timeout != null && s.timeout >= 1000 && <p className="text-sm text-muted-foreground">{tr("Check this timeout. Older imports may have used milliseconds.")}</p>}
+                    <Row label={tr("exposure")}>
+                      <input value={s.exposure ?? ""} onChange={(e) => patch(name, { exposure: e.target.value || undefined })} className={inputCls} placeholder={tr("lazy | eager (optional)")} />
                     </Row>
                   </div>
                 )}
@@ -346,22 +329,22 @@ export function McpPanel({ cwd, projectPath, onRestart }: { cwd: string; project
 
       </SkeletonReveal>
       {!!current?.extra?.length && (
-        <Group title="Also loaded from project root" hint="read-only here">
+        <Group title={tr("Also loaded from project root")} hint={tr("read-only here")}>
           {current.extra.map((f) => (
             <div key={f.path} className="settings-card">
-              <div className="font-mono text-[11px] text-fog-400">{f.path}</div>
-              <div className="text-[11.5px] text-fog-500">{Object.keys(f.servers).join(", ") || "no servers"}{f.error ? " · " + f.error : ""}</div>
+              <div className="font-mono text-xs text-fog-400">{f.path}</div>
+              <div className="text-xs text-fog-500">{Object.keys(f.servers).join(", ") || tr("no servers")}{f.error ? " · " + f.error : ""}</div>
             </div>
           ))}
         </Group>
       )}
 
-      {Object.keys(live ?? {}).some(name => !names.includes(name)) && <Group title="Also discovered by Pi">
+      {Object.keys(live ?? {}).some(name => !names.includes(name)) && <Group title={tr("Also discovered by Pi")}>
         {Object.entries(live ?? {}).filter(([name]) => !names.includes(name)).map(([name, server]) => (
           <div key={name} className="min-w-0 border-b border-border py-3 last:border-0">
             <div className="break-words text-sm font-medium">{name}</div>
             <div className="break-words text-xs text-muted-foreground">
-              {server.transport} · {server.status}{server.source ? ` · ${server.source}` : ""}
+              {server.detail}
             </div>
           </div>
         ))}
@@ -370,20 +353,20 @@ export function McpPanel({ cwd, projectPath, onRestart }: { cwd: string; project
       <McpDiscoveryPanel key={`${configCwd}:${scope}`} cwd={cwd} scope={scope} dirty={dirty}
         busy={busy} nativeNames={new Set(Object.keys(live ?? {}))} onImport={importSelected} />
 
-      <div className="flex items-center gap-2 text-[11px] text-fog-500">
-        <span>Changes apply to new sessions.</span>
-        <Btn onClick={onRestart}>restart session</Btn>
+      <div className="flex items-center gap-2 text-xs text-fog-500">
+        <span>{tr("Changes apply to new sessions.")}</span>
+        <Btn onClick={onRestart}>{tr("Restart session")}</Btn>
       </div>
     </fieldset>
   );
 }
 
-const inputCls = "w-full rounded-md border border-ink-700 bg-ink-950 px-2 py-1 font-mono text-[11.5px] text-fog-100 focus:outline-none";
+const inputCls = "w-full rounded-md border border-ink-700 bg-ink-950 px-2 py-1 font-mono text-xs text-fog-100 focus:outline-none";
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex items-start gap-2">
-      <span className="w-16 shrink-0 pt-1 font-mono text-[10.5px] text-fog-500">{label}</span>
+      <span className="w-16 shrink-0 pt-1 font-mono text-xs text-fog-500">{localMessage(label)}</span>
       <div className="min-w-0 flex-1">{children}</div>
     </div>
   );

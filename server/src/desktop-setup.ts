@@ -4,8 +4,9 @@ import { execFile } from 'node:child_process';
 import os from 'node:os';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
-import { VERSION as PI_SDK_VERSION } from '@earendil-works/pi-coding-agent';
-import { PI_BINARY, selectPiBinary, piDisplay } from './pi.ts';
+import { createModelRuntime } from './providers.ts';
+import { ModelRegistry, VERSION as PI_SDK_VERSION } from '@earendil-works/pi-coding-agent';
+import { PI_RUNTIME, selectPiBinary, piDisplay } from './pi.ts';
 
 const run = promisify(execFile);
 
@@ -34,7 +35,10 @@ export function setupRuntimeCandidates(platform: NodeJS.Platform, home: string, 
 }
 
 async function findCli() {
-  const candidates = setupRuntimeCandidates(process.platform, os.homedir(), PI_BINARY, process.env.PI_BIN);
+  // A Node-backed CLI must probe the script, not Node's own --version.
+  const selected = PI_RUNTIME.prefixArgs[0] ?? PI_RUNTIME.command;
+  const candidates = setupRuntimeCandidates(process.platform, os.homedir(), selected,
+    process.env.PI_BIN || process.env.OMP_BIN ? selected : undefined);
   for (const executable of candidates) {
     const version = await probeExecutable(executable);
     if (version) {
@@ -51,11 +55,18 @@ function dataDirectory() {
   return process.env.OMP_DESKTOP_DATA;
 }
 
-export async function desktopSetupStatus() {
+export async function setupModels() {
+  const registry = new ModelRegistry(await createModelRuntime());
+  const models = registry.getAvailable();
+  const providers = [...new Set(models.map(model => model.provider))];
+  return { count: models.length, providers: providers.map(id => registry.getProvider(id)?.name || id) };
+}
+
+export async function desktopSetupStatus(quick = false) {
   let completed = false;
   try { completed = JSON.parse(await fs.readFile(path.join(dataDirectory(), 'setup.json'), 'utf8')).version === 1; }
   catch (error: any) { if (error.code !== 'ENOENT') throw error; }
-  const cliVersion = await findCli();
+  const cliVersion = quick ? null : await findCli();
   return {
     completed,
     available: !!PI_SDK_VERSION,
@@ -63,7 +74,7 @@ export async function desktopSetupStatus() {
     sdkVersion: PI_SDK_VERSION,
     runtimeKind: 'pi-sdk-in-process',
     executable: piDisplay(),
-    cli: { available: !!cliVersion, version: cliVersion },
+    cli: quick ? undefined : { available: !!cliVersion, version: cliVersion },
     platform: process.platform,
     // Nothing to download: the SDK ships with the app. The CLI is optional.
     installSupported: false,
@@ -93,7 +104,6 @@ async function verify({ report }: VerifyOptions) {
   report?.('Verifying Pi…');
   if (!PI_SDK_VERSION) throw new Error('Pi could not be loaded. Run setup again.');
   report?.(`Pi SDK ${PI_SDK_VERSION} ready. Checking for the Pi CLI…`);
-  await findCli();
   return desktopSetupStatus();
 }
 

@@ -1,3 +1,5 @@
+import { tr } from "@/lib/language";
+import { Empty } from "../ui/feedback";
 import {SettingsFilter} from "./SettingsHeading";
 import {useEffect} from "react";
 import { useMemo, useState, useSyncExternalStore } from "react";
@@ -43,13 +45,13 @@ export function CommandsPanel({
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <span className="break-all font-mono text-sm font-medium text-foreground">/{c.name}</span>
           {!!c.aliases?.length && <span className="break-words font-mono text-xs text-muted-foreground">{c.aliases.map((a: string) => "/" + a).join(" ")}</span>}
-          {!!c.subcommands?.length && <span className="text-xs text-muted-foreground">{c.subcommands.length} subcommands</span>}
+          {!!c.subcommands?.length && <span className="text-xs text-muted-foreground">{c.subcommands.length} {tr("subcommands")}</span>}
         </div>
         {c.description && <p className="mt-1 break-words text-xs text-muted-foreground">{c.description}</p>}
       </div>
       <div className="flex shrink-0 items-center gap-2 sm:gap-3">
         <Toggle value={on} onChange={() => toggle(c.name)} label={`Show /${c.name} in the composer’s slash menu`} />
-        <Button variant="outline" size="sm" onClick={() => onRun(c.name)} aria-label={`Run /${c.name} in chat`}>Run</Button>
+        <Button variant="outline" size="sm" onClick={() => onRun(c.name)} aria-label={`Run /${c.name} in chat`}>{tr("Run")}</Button>
       </div>
     </div>
   );
@@ -60,31 +62,32 @@ export function CommandsPanel({
         <SettingsFilter
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Filter commands…"
-          aria-label="Filter commands"
+          placeholder={tr("Filter commands…")}
+          aria-label={tr("Filter commands")}
           
         />
-        <SlidingTabs controls="command-visibility" label="Default command visibility" value={prefs.mode}
+        <SlidingTabs controls="command-visibility" label={tr("Default command visibility")} value={prefs.mode}
           tabs={[{id:"curated",label:"Essentials"},{id:"all",label:"All commands"}]}
           onChange={mode=>setPalettePrefs({mode:mode==="all"?"all":"curated"})}/>
-        <Button size="icon" title="Reload commands" aria-label="Reload commands" disabled={!chatKey} onClick={refreshCommands}><RefreshCw/></Button>
-        <Button variant="secondary" title="Restore visibility defaults" disabled={!Object.keys(prefs.overrides).length} onClick={() => setPalettePrefs({ overrides: {} })}><RotateCcw/>Reset overrides</Button>
+        <Button size="icon" title={tr("Reload commands")} aria-label={tr("Reload commands")} disabled={!chatKey} onClick={refreshCommands}><RefreshCw/></Button>
+        <Button variant="secondary" title={tr("Restore visibility defaults")} disabled={!Object.keys(prefs.overrides).length} onClick={() => setPalettePrefs({ overrides: {} })}><RotateCcw/>{tr("Reset overrides")}</Button>
       </div>
 
       <div id="command-visibility" role="tabpanel" className="settings-stack">
-      <p className="settings-status text-xs">{chatKey?"Choose a default set, then toggle individual commands in the slash menu. Hidden commands can still run from Settings.":"Open a conversation to load its commands."}</p>
+      <p className="settings-status text-xs">{chatKey?tr("Choose a default set, then toggle individual commands in the slash menu. Hidden commands can still run from Settings."):tr("Open a conversation to load its commands.")}</p>
 
-      <Group title={"In slash menu · "+inChat.length}>
-        {inChat.length === 0 ? <p className="py-[var(--space-row)] text-xs text-muted-foreground">No matching commands.</p> : inChat.map((c) => row(c, true))}
-      </Group>
-
-      <Group title={"Settings only · "+onlySettings.length}>
-        {onlySettings.length === 0 ? <p className="py-[var(--space-row)] text-xs text-muted-foreground">No matching commands.</p> : onlySettings.map((c) => row(c, false))}
-      </Group>
-
+      {filtered.length === 0 ? (q.trim()
+        ? <Empty search title={tr("No matching commands")} action={{label:"Clear search",onClick:()=>setQ("")}}>{tr("Try another command name or keyword.")}</Empty>
+        : <Empty title={tr("No commands available")} action={chatKey ? {label:"Reload commands", onClick:refreshCommands} : undefined}>
+            {chatKey ? tr("Pi hasn’t returned any commands for this conversation.") : tr("Open a conversation to see its slash commands.")}
+          </Empty>
+      ) : <>
+        {inChat.length > 0 && <Group title={"In slash menu · "+inChat.length}>{inChat.map(c => row(c,true))}</Group>}
+        {onlySettings.length > 0 && <Group title={"Settings only · "+onlySettings.length}>{onlySettings.map(c => row(c,false))}</Group>}
+      </>}
       </div>
       {sourceKeys.length>0 && <details>
-        <summary className="cursor-pointer text-sm font-medium">Command source settings</summary>
+        <summary className="cursor-pointer text-sm font-medium">{tr("Command source settings")}</summary>
         <div className="mt-[var(--space-content)]">
           <ConfigList settings={sourceKeys} onSave={onSave} onReset={onReset} />
         </div>

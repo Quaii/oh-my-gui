@@ -1,3 +1,4 @@
+import { localMessage, tr } from "@/lib/language";
 import {Button} from "./ui/button";
 import {Textarea} from "./ui/textarea";
 import {Attachment,AttachmentGroup,AttachmentMedia,AttachmentContent,AttachmentTitle,AttachmentDescription} from "./ui/attachment";
@@ -11,11 +12,12 @@ import { StreamingResponse } from "@/components/ui/streaming-response";
 import { GridReveal } from "@/components/ui/grid-reveal";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { Check, ChevronRight, CircleDollarSign, Copy, Pencil, RefreshCw, Sparkles, ListChecks, Undo2 } from "lucide-react";
+import { Check, ChevronRight, CircleDollarSign, Copy, Pencil, RefreshCw, Brain, FoldVertical, NotebookText, ListChecks, Undo2 } from "lucide-react";
 
-/** tables are the one thing the streaming renderer does not parse */
+// Route GFM tables through the same renderer as soon as the separator
+// arrives, including tables without leading or trailing pipes.
 function hasTable(text: string) {
-  return /^\s*\|.*\|\s*$/m.test(text);
+  return text.includes("|") && /^(?=[^\n]*\|)[ \t]*(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?\r?$/m.test(text);
 }
 
 function blockText(content: any): string {
@@ -87,7 +89,7 @@ export interface MessageActions {
 
 function RestoreAction({ actions }: { actions?: MessageActions }) {
   return actions?.onRestore ? (
-    <ActionButton label="Go back to this message (files stay unchanged)" onClick={actions.onRestore} disabled={actions.restoreDisabled}>
+    <ActionButton label={tr("Go back to this message (files stay unchanged)")} onClick={actions.onRestore} disabled={actions.restoreDisabled}>
       <Undo2 className="size-3" />
     </ActionButton>
   ) : null;
@@ -103,13 +105,13 @@ export function UserMessage({ message, actions }: { message: any; actions?: Mess
   useEffect(()=>{if(editing){editField.current?.focus();editField.current?.setSelectionRange(draft.length,draft.length);}},[editing]);
   async function resend(){if(saving||!draft.trim()||!actions?.onEdit)return;setSaving(true);setEditError("");try{if(await actions.onEdit(draft))setEditing(false);else setEditError("Message could not be sent. Your edit is still here.");}catch{setEditError("Message could not be sent. Try again.");}finally{setSaving(false);}}
   return (
-    <div className="user-message group/msg relative fade-up flex flex-col items-end">
+    <div className="user-message group/msg relative flex flex-col items-end">
       <div ref={bubble} style={editing ? { width: Math.max(224, editWidth) } : undefined} className={"user-message-surface max-w-[min(720px,92%)] rounded-xl border border-border bg-ink-800 px-4 py-2.5 "+(editing?"is-editing":"")}>
         {imgs.length > 0 && (
-          <AttachmentGroup className="mb-2">{imgs.map((img,i)=><Attachment key={i} size="sm"><AttachmentMedia variant="image"><img alt={img.name||'Attached image'} src={'data:'+(img.mimeType||'image/png')+';base64,'+img.data}/></AttachmentMedia><AttachmentContent><AttachmentTitle>{img.name||'Attached image'}</AttachmentTitle><AttachmentDescription>{(img.mimeType||'image/png').split('/')[1].toUpperCase()} · {Math.max(1,Math.round((img.data?.length||0)*.75/1024))} KB</AttachmentDescription></AttachmentContent></Attachment>)}</AttachmentGroup>
+          <AttachmentGroup className="mb-2">{imgs.map((img,i)=><Attachment key={i} size="sm"><AttachmentMedia variant="image"><img alt={img.name||tr("Attached image")} src={'data:'+(img.mimeType||'image/png')+';base64,'+img.data}/></AttachmentMedia><AttachmentContent><AttachmentTitle>{img.name||tr("Attached image")}</AttachmentTitle><AttachmentDescription>{(img.mimeType||'image/png').split('/')[1].toUpperCase()} · {Math.max(1,Math.round((img.data?.length||0)*.75/1024))} KB</AttachmentDescription></AttachmentContent></Attachment>)}</AttachmentGroup>
         )}
         {editing ? <>
-          <Textarea ref={editField} aria-label="Edit message" value={draft} rows={1} disabled={saving}
+          <Textarea ref={editField} aria-label={tr("Edit message")} value={draft} rows={1} disabled={saving}
             onChange={event => setDraft(event.target.value)}
             onKeyDown={event => {
               if (event.nativeEvent.isComposing) return;
@@ -123,21 +125,21 @@ export function UserMessage({ message, actions }: { message: any; actions?: Mess
                 void resend();
               }
             }} className="inline-message-edit chat-text" />
-          {editError && <p role="alert" className="mt-2 text-xs text-destructive">{editError}</p>}
+          {editError && <p role="alert" className="mt-2 text-xs text-destructive">{localMessage(editError)}</p>}
           <div className="message-edit-actions">
-            <Button size="sm" variant="ghost" disabled={saving} onClick={() => setEditing(false)}>Cancel</Button>
-            <Button size="sm" disabled={saving || !draft.trim()} onClick={() => void resend()}>{saving ? "Sending…" : "Send"}</Button>
+            <Button size="sm" variant="ghost" disabled={saving} onClick={() => setEditing(false)}>{tr("Cancel")}</Button>
+            <Button size="sm" disabled={saving || !draft.trim()} onClick={() => void resend()}>{saving ? tr("Sending…") : tr("Send")}</Button>
           </div>
         </> : text && <div className="chat-text whitespace-pre-wrap break-words text-[15px] leading-[1.65] text-fog-100">{text}</div>}
       </div>
       {text && !editing && (
         <ActionBar>
-          <ActionButton label="Copy message" onClick={() => actions?.onCopy?.(text)}>
+          <ActionButton label={tr("Copy message")} onClick={() => actions?.onCopy?.(text)}>
             <Copy className="size-3" />
           </ActionButton>
           <RestoreAction actions={actions} />
           {actions?.onEdit && (
-            <ActionButton label="Edit message" onClick={() => {setEditWidth(bubble.current?.getBoundingClientRect().width ?? 0);setDraft(text);setEditError("");setEditing(true);}}>
+            <ActionButton label={tr("Edit message")} onClick={() => {setEditWidth(bubble.current?.getBoundingClientRect().width ?? 0);setDraft(text);setEditError("");setEditing(true);}}>
               <Pencil className="size-3" />
             </ActionButton>
           )}
@@ -166,20 +168,20 @@ export function AssistantMessage({ message, tools, results, streaming, running, 
     .join("\n\n");
 
   return (
-    <div className={`assistant-message group/msg relative ${compact ? "turn-activity-message" : "fade-up space-y-2"}`}>
+    <div className={`assistant-message group/msg relative ${compact ? "turn-activity-message" : "assistant-reply"}`}>
       {content.map((block, i) => {
         if (!block) return null;
         if (block.type === "thinking") return <Reasoning key={i} text={block.thinking} running={!!streaming && i===content.length-1} compact={compact} />;
         if (block.type === "redactedThinking")
           return (
             <div key={i} className="text-[12px] text-muted-foreground">
-              [redacted thinking]
+              {tr("[redacted thinking]")}
             </div>
           );
         if (block.type === "text") {
           const text = block.text ?? "";
           if (!text) return null;
-          if (hasTable(text) && !streaming) return <Markdown key={i} text={text} className="chat-text text-[15px] text-fog-100" />;
+          if (hasTable(text)) return <Markdown key={i} text={text} className="chat-text text-[15px] text-fog-100" />;
           return (
             <StreamingResponse
               key={i}
@@ -209,7 +211,7 @@ export function AssistantMessage({ message, tools, results, streaming, running, 
             <GridReveal
               key={i}
               src={`data:${block.mimeType || "image/png"};base64,${block.data}`}
-              alt="assistant image"
+              alt={tr("assistant image")}
               aspect={16 / 10}
               className="max-h-80 w-full max-w-lg"
             />
@@ -220,27 +222,29 @@ export function AssistantMessage({ message, tools, results, streaming, running, 
 
       {message.stopReason === "error" && message.errorMessage && (
         <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-[13px] text-destructive">
-          {message.errorMessage}
+          {/insufficient_quota|insufficient credits/i.test(message.errorMessage)
+            ? <><p>{tr("The provider reported insufficient credits. Check your balance or switch to another model before retrying.")}</p><details className="mt-1 text-xs"><summary>{tr("Provider details")}</summary>{message.errorMessage}</details></>
+            : message.errorMessage}
         </div>
       )}
 
       {!compact && !streaming && plain.trim() && !content.some(b=>b.type==="toolCall") && (
         <ActionBar inline>
           {plain && (
-            <ActionButton label="Copy response" onClick={() => actions?.onCopy?.(plain)}>
+            <ActionButton label={tr("Copy response")} onClick={() => actions?.onCopy?.(plain)}>
               <Copy className="size-3" />
             </ActionButton>
           )}
           <RestoreAction actions={actions} />
           {actions?.onRegenerate && (
-            <ActionButton label="Regenerate response" onClick={actions.onRegenerate}>
+            <ActionButton label={tr("Regenerate response")} onClick={actions.onRegenerate}>
               <RefreshCw className="size-3" />
             </ActionButton>
           )}
           {usage?.cost?.total > 0 && (
             <span className="message-usage inline-flex items-center gap-1.5 font-mono text-[10.5px] text-muted-foreground">
               <CircleDollarSign aria-hidden="true" className="size-3.5 shrink-0" />
-              <span className="sr-only">Cost in US dollars </span>
+              <span className="sr-only">{tr("Cost in US dollars")} </span>
               {usage.cost.total.toFixed(4)}
             </span>
           )}
@@ -269,11 +273,11 @@ function activitySummary(activity: any[], tools: AssistantViewProps["tools"], re
     counts[activityToolKind(call.name)]++;
   }
   const countLabel = (count: number, word: string, plural = word + "s") =>
-    count ? `${count} ${count === 1 ? word : plural}` : "";
+    count ? `${count} ${tr(count === 1 ? word : plural)}` : "";
   const details = [
     countLabel(counts.change, "edit"), countLabel(counts.command, "command"),
     countLabel(counts.search, "web search", "web searches"), countLabel(counts.inspect, "workspace check"),
-    countLabel(counts.other, "tool call"), countLabel(notes, "note"), countLabel(failures, "failed call"),
+    countLabel(counts.other, "tool call"), countLabel(notes, "note"),
   ].filter(Boolean).join(" · ");
   return { details, failures };
 }
@@ -298,19 +302,21 @@ export function AssistantTurn({ message, ...props }: AssistantViewProps) {
       {(rows.length > 0 || thinking) && (
         <Collapsible open={open} onOpenChange={expanded => setChoice({ active, open: expanded })} className="turn-activity">
           <CollapsibleTrigger className="turn-activity-trigger">
-            {thinking ? <Sparkles className="size-3.5 shrink-0" /> : <ListChecks className="size-3.5 shrink-0" />}
-            <span className={thinking ? "shimmer motion-reduce:shimmer-none" : undefined} aria-live="polite">{thinking ? "Thinking" : "Agent activity"}</span>
-            {details && <span className={`turn-activity-summary ${failures ? "text-destructive" : ""}`}>{details}</span>}
+            {thinking ? <Brain className="size-3.5 shrink-0" /> : <ListChecks className="size-3.5 shrink-0" />}
+            <span className={thinking ? "shimmer motion-reduce:shimmer-none" : undefined} aria-live="polite">{tr(thinking ? "Thinking" : "Agent activity")}</span>
+            {(details||failures>0) && <span className="turn-activity-summary">{details}
+              {failures>0 && <>{details && " · "}<span className="text-destructive">{failures} {failures===1?tr("failed call"):tr("failed calls")}</span></>}
+            </span>}
             <ChevronRight className="turn-activity-chevron size-3.5 shrink-0" />
           </CollapsibleTrigger>
           <CollapsibleContent className="turn-activity-content">
             <div className="turn-activity-list">
-              {rows.length === 0 && <p className="text-xs text-muted-foreground">Waiting for activity from Pi.</p>}
+              {rows.length === 0 && <p className="text-xs text-muted-foreground">{tr("Waiting for activity from Pi.")}</p>}
               {rows.map(({ start, messages: items }) => items[0].role === "assistant" ? (
                 <AssistantMessage key={start} message={items[0]} tools={props.tools} results={props.results} compact
                   running={active} streaming={!!props.streaming && !reply && start === activity.length - 1} />
               ) : (
-                <TraceRow key={start} title={items.length > 1 ? `${items.length} notes` : /incomplete todo|unfinished/i.test(noteText(items[0])) ? "Task reminder" : "Note"} icon={<Sparkles className="size-3.5" />} compact>
+                <TraceRow key={start} title={items.length > 1 ? `${items.length} notes` : /incomplete todo|unfinished/i.test(noteText(items[0])) ? tr("Task reminder") : tr("Note")} icon={<NotebookText className="size-3.5" />} compact>
                   <div className="space-y-2">{items.map((note, index) => <Markdown key={index} text={noteText(note)} />)}</div>
                 </TraceRow>
               ))}
@@ -342,9 +348,9 @@ export function SummaryCard({ kind, text }: { kind: string; text: string }) {
         aria-expanded={open}
         className="flex w-full items-center gap-2 text-left text-[12.5px] text-fog-300"
       >
-        <Sparkles className="size-3 text-muted-foreground" />
-        <span className="font-medium">{kind}</span>
-        <span className="text-muted-foreground">{open ? "hide" : "show"}</span>
+        <FoldVertical className="size-3 text-muted-foreground" />
+        <span className="font-medium">{tr(kind)}</span>
+        <span className="text-muted-foreground">{open ? tr("hide") : tr("show")}</span>
       </button>
       {open && (
         <div className="mt-2 text-[13px] text-fog-300">
@@ -364,7 +370,7 @@ function noteText(message: any) {
 export function NoteLine({ message }: { message: any }) {
   const text = noteText(message);
   if (!text) return null;
-  if(["developer","custom","hookMessage"].includes(message.role))return <TraceRow title={/incomplete todo|unfinished/i.test(text)?"Task reminder":"System note"} icon={<Sparkles className="size-3.5"/>}><Markdown text={text}/></TraceRow>;
+  if(["developer","custom","hookMessage"].includes(message.role))return <TraceRow title={/incomplete todo|unfinished/i.test(text)?tr("Task reminder"):tr("System note")} icon={<NotebookText className="size-3.5"/>}><Markdown text={text}/></TraceRow>;
   return (
     <div className="border-l-2 border-ink-600 pl-3 text-[12.5px] leading-relaxed text-fog-400">
       <Markdown text={text} />

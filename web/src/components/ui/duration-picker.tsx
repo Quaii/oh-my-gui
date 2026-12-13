@@ -1,3 +1,4 @@
+import { tr } from "@/lib/language";
 'use client'
 
 import { Slot } from '@radix-ui/react-slot'
@@ -269,7 +270,7 @@ function DurationPicker({
                     type="button"
                     onClick={toggleEdit}
                     disabled={disabled}
-                    aria-label={isEditing ? 'Save duration' : 'Edit duration'}
+                    aria-label={isEditing ? tr("Save duration") : tr("Edit duration")}
                     className='w-12 h-12 bg-[#F4F4F9] dark:bg-[#262626] flex justify-center items-center active:scale-90 transition-transform disabled:active:scale-100'
                 >
                     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18">

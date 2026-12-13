@@ -1,3 +1,19 @@
+#[cfg(windows)]
+static NEEDS_REGION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+// Windows 11 tracks DWM corners automatically. Only the legacy GDI region
+// needs rebuilding for each new client size.
+pub fn resized(window: &tauri::WebviewWindow) {
+    #[cfg(windows)]
+    if NEEDS_REGION.load(std::sync::atomic::Ordering::Relaxed) {
+        if let Ok(handle) = window.hwnd() {
+            apply_region(window, handle.0);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = window;
+}
+
 /// Ask Windows to composite corners, with a region fallback for older versions.
 pub fn apply(window: &tauri::WebviewWindow) {
     #[cfg(windows)]
@@ -23,6 +39,9 @@ pub fn apply(window: &tauri::WebviewWindow) {
             );
             corner_result >= 0
         };
+        if window.label() == "main" {
+            NEEDS_REGION.store(!rounds_with_dwm, std::sync::atomic::Ordering::Relaxed);
+        }
         if window.label() == "main" && !rounds_with_dwm {
             let _ = window.set_shadow(false);
             apply_region(window, handle.0);

@@ -1,3 +1,4 @@
+import { tr } from "@/lib/language";
 // Source: user-supplied shadcn.io canvas manual installation.
 "use client";
 
@@ -770,7 +771,7 @@ export const Canvas = (props: CanvasProps) => {
       {/* biome-ignore lint/a11y/noNoninteractiveElementInteractions: an application region: it pans, zooms and hears its shortcuts. */}
       <div
         aria-describedby={helpId}
-        aria-label="Canvas"
+        aria-label={tr("Canvas")}
         aria-roledescription="canvas"
         className={cn(
           "group/canvas relative isolate size-full min-h-64 cursor-grab touch-none select-none overflow-hidden rounded-xl border bg-background text-foreground outline-none",
@@ -805,12 +806,10 @@ export const Canvas = (props: CanvasProps) => {
         {...rest}
       >
         <p className="sr-only" id={helpId}>
-          Drag the background or use the arrow keys to pan. Plus and minus zoom,
-          0 fits every node in view.
+          {tr("Drag the background or use the arrow keys to pan. Plus and minus zoom, 0 fits every node in view.")}
         </p>
         <p className="sr-only" id={nodeHelpId}>
-          Arrow keys move the node, Shift with an arrow moves it further. Enter
-          selects it.
+          {tr("Arrow keys move the node, Shift with an arrow moves it further. Enter selects it.")}
         </p>
         <p aria-live="polite" className="sr-only" role="status">
           {said}
@@ -1114,7 +1113,7 @@ const CanvasHandle = (props: { type: "source" | "target" }) => {
 
   return (
     <button
-      aria-label={output ? "Connect from this node" : "Connect to this node"}
+      aria-label={output ? tr("Connect from this node") : tr("Connect to this node")}
       aria-pressed={output ? started : undefined}
       className={cn(
         "absolute top-1/2 z-10 size-3 -translate-y-1/2 rounded-full border-2 border-background bg-muted-foreground outline-none transition-[background-color,box-shadow] motion-reduce:transition-none",
@@ -1412,7 +1411,7 @@ export const CanvasControls = (props: CanvasControlsProps) => {
   return (
     // biome-ignore lint/a11y/useSemanticElements: a row of buttons, not a form's fieldset with its border and padding.
     <div
-      aria-label="Canvas controls"
+      aria-label={tr("Canvas controls")}
       className={cn(
         "absolute z-30 flex cursor-auto gap-px rounded-lg border bg-card p-1 text-card-foreground shadow-xs data-[orientation=vertical]:flex-col",
         PANEL_POSITION[position],
@@ -1427,7 +1426,7 @@ export const CanvasControls = (props: CanvasControlsProps) => {
     >
       {showZoom ? (
         <Button
-          aria-label="Zoom in"
+          aria-label={tr("Zoom in")}
           disabled={canvas.zoom >= canvas.maxZoom - 0.001}
           onClick={() => canvas.zoomBy(ZOOM_STEP)}
           size="icon-sm"
@@ -1438,7 +1437,7 @@ export const CanvasControls = (props: CanvasControlsProps) => {
       ) : null}
       {showZoom ? (
         <Button
-          aria-label="Zoom out"
+          aria-label={tr("Zoom out")}
           disabled={canvas.zoom <= canvas.minZoom + 0.001}
           onClick={() => canvas.zoomBy(1 / ZOOM_STEP)}
           size="icon-sm"
@@ -1449,7 +1448,7 @@ export const CanvasControls = (props: CanvasControlsProps) => {
       ) : null}
       {showFitView ? (
         <Button
-          aria-label="Fit view"
+          aria-label={tr("Fit view")}
           onClick={() => canvas.fit()}
           size="icon-sm"
           variant="ghost"
@@ -1459,7 +1458,7 @@ export const CanvasControls = (props: CanvasControlsProps) => {
       ) : null}
       {showInteractive ? (
         <Button
-          aria-label="Lock"
+          aria-label={tr("Lock")}
           aria-pressed={canvas.locked}
           onClick={() => canvas.setLocked(!canvas.locked)}
           size="icon-sm"
@@ -1500,7 +1499,7 @@ export const CanvasToolbar = (props: CanvasToolbarProps) => {
   return (
     // biome-ignore lint/a11y/useSemanticElements: a row of buttons, not a form's fieldset with its border and padding.
     <div
-      aria-label="Node actions"
+      aria-label={tr("Node actions")}
       className={cn(
         "absolute inset-x-0 z-30 mx-auto flex w-max cursor-auto items-center gap-1 rounded-md border bg-background p-1 text-foreground shadow-sm [scale:calc(1/var(--canvas-zoom,1))] data-[state=closed]:hidden",
         position === "top"

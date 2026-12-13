@@ -70,7 +70,7 @@ export const settingDescriptions: Record<string, string | undefined> = {
   "codemode.mode": "How codemode presents tools: on keeps direct tools declared, codemode lists only script-callable tools, only exposes everything through codemode.",
   "codemode.inlineBudget": "Token budget for inline codemode results.",
   "sessionDir": "Folder for session transcripts. Blank uses ~/.pi/agent/sessions.",
-  "httpProxy": "Proxy URL for provider requests. Blank uses the environment.",
+  "httpProxy": "Pi CLI proxy preference. The desktop runtime may use different network settings.",
   "httpIdleTimeoutMs": "Idle timeout for provider HTTP connections in milliseconds.",
   "cacheWarming": "Cache-warming profile: off, streaming or idle. Idle also warms between runs; each refresh costs money.",
   "websocketConnectTimeoutMs": "Connect timeout for websocket transports in milliseconds.",

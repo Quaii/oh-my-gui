@@ -1,6 +1,9 @@
 "use client";
 
 import * as React from "react";
+import { motion, useReducedMotion } from "motion/react";
+import { isDesktopHost } from "@/lib/desktop";
+import { timing, transitionUpdate } from "@/lib/motion";
 
 import { cn } from "@/lib/utils";
 import {
@@ -67,11 +70,10 @@ const Tabs = ({
       }
       const values = tabValues(listRef.current);
       const forward = values.indexOf(next) > values.indexOf(value);
-      React.startTransition(() => {
-        React.addTransitionType(forward ? FORWARD : BACK);
+      transitionUpdate(() => {
         setUncontrolled(next);
         onValueChange?.(next);
-      });
+      }, forward ? FORWARD : BACK);
     },
     [value, onValueChange]
   );
@@ -150,6 +152,15 @@ const TabsTrigger = ({
 }: Omit<React.ComponentProps<"button">, "value"> & { value: string }) => {
   const { names, select, value: active, variant } = useTabs();
   const selected = value === active;
+  const desktop = isDesktopHost();
+  const reduced = useReducedMotion();
+  const indicator = {
+    "aria-hidden": true,
+    "data-slot": "tabs-indicator",
+    className: cn("absolute", variant === "pill"
+      ? "inset-0 rounded-md bg-background shadow-sm dark:bg-input/30"
+      : "inset-x-0 -bottom-px h-0.5 rounded-full bg-foreground"),
+  };
 
   const label = (
     <span
@@ -187,27 +198,19 @@ const TabsTrigger = ({
       )}
       {...props}
     >
-      {selected ? (
-        // Rendered in the active trigger only: the indicator leaving one
-        // trigger and appearing in the next share a name, so it glides.
-        <React.ViewTransition
-          name={names("indicator")}
-          default="none"
-          share={tk("tk-morph")}
-        >
-          <span
-            aria-hidden
-            data-slot="tabs-indicator"
-            className={cn(
-              "absolute",
-              variant === "pill"
-                ? "inset-0 rounded-md bg-background shadow-sm dark:bg-input/30"
-                : "inset-x-0 -bottom-px h-0.5 rounded-full bg-foreground"
-            )}
-          />
+      {selected && (desktop ? (
+        <motion.span
+          {...indicator}
+          initial={false}
+          layoutId={reduced ? undefined : names("indicator")}
+          transition={{ duration: reduced ? 0 : timing.panel, ease: timing.enterEase }}
+        />
+      ) : (
+        <React.ViewTransition name={names("indicator")} default="none" share={tk("tk-morph")}>
+          <span {...indicator} />
         </React.ViewTransition>
-      ) : null}
-      {variant === "pill" ? (
+      ))}
+      {!desktop && variant === "pill" ? (
         <React.ViewTransition default="none" update={tk("tk-morph", "tk-top")}>
           {label}
         </React.ViewTransition>

@@ -1,3 +1,4 @@
+import {tr} from "@/lib/language";
 import {toast} from "sonner";
 import {SettingsFilter} from "./SettingsHeading";
 import { PanelSkeleton } from "@/components/ui/loading-shapes";
@@ -73,7 +74,7 @@ export function SkillsPanel({
       if(refresh&&report)toast.success(`Scan complete · ${r.skills.length} skills found`,{position:"top-center",duration:2600});
       setErr(null);
     } catch (e: any) {
-      if (!controller.signal.aborted) setErr(String(e?.message ?? e));
+      if (!controller.signal.aborted) setErr(e?.name === "TimeoutError" ? "The scan took longer than 45 seconds. Check that the skill folders are accessible, then rescan." : String(e?.message ?? e));
     } finally {
       if (!controller.signal.aborted) setBusy(false);
     }
@@ -136,34 +137,36 @@ export function SkillsPanel({
   return (
     <div className="settings-stack">
       <div className="flex flex-col gap-2">
-        <p className="setting-description">Switches show or hide skills in the command menu. Pi can still use hidden skills.</p>
+        <p className="setting-description">{tr("Switches show or hide skills in the command menu. Pi can still use hidden skills.")}</p>
         <div className="settings-toolbar">
-          <SettingsFilter value={q} onChange={event=>setQ(event.target.value)} placeholder="Search skills" aria-label="Search skills"/>
+          <SettingsFilter value={q} onChange={event=>setQ(event.target.value)} placeholder={tr("Search skills")} aria-label={tr("Search skills")}/>
           {(source!=="all" || new Set(skills.map(s=>s.source)).size>1) && <Select value={source} onValueChange={setSource}>
-            <SelectTrigger aria-label="Skill source" className="w-40"><SelectValue /></SelectTrigger>
+            <SelectTrigger aria-label={tr("Skill source")} className="w-40"><SelectValue /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All sources</SelectItem>
+              <SelectItem value="all">{tr("All sources")}</SelectItem>
               {[...new Set(skills.map(skill => skill.source || "unknown"))].map(value => <SelectItem value={value} key={value}>{value}</SelectItem>)}
             </SelectContent>
           </Select>}
           <Select value={visibility} onValueChange={setVisibility}>
-            <SelectTrigger aria-label="Skill visibility" className="w-36"><SelectValue /></SelectTrigger>
+            <SelectTrigger aria-label={tr("Skill visibility")} className="w-36"><SelectValue /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All skills</SelectItem>
-              <SelectItem value="visible">Visible</SelectItem>
-              <SelectItem value="hidden">Hidden</SelectItem>
+              <SelectItem value="all">{tr("All skills")}</SelectItem>
+              <SelectItem value="visible">{tr("Visible")}</SelectItem>
+              <SelectItem value="hidden">{tr("Hidden")}</SelectItem>
             </SelectContent>
           </Select>
-          <span className="settings-status">{skills.length} skills · {disabled.size} hidden</span>
-          <Button size="icon" title="Rescan skills" aria-label="Rescan skills" onClick={()=>load(true)} disabled={busy}><RefreshCw className={busy?"animate-spin":""}/></Button>
+          <span className="settings-status">{skills.length} {tr("skills ·")} {disabled.size} {tr("hidden")}</span>
+          <Button size="icon" title={tr("Rescan skills")} aria-label={tr("Rescan skills")} onClick={()=>load(true)} disabled={busy}><RefreshCw className={busy?"animate-spin":""}/></Button>
         </div>
       </div>
-      {err && <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11.5px] text-rose-200">{err}</div>}
+      <Notice title={tr("Couldn’t scan for skills")} error={err} retry={() => load(true)}/>
       <Notice error={folderError} text={status} />
 
-      <SkeletonReveal loading={busy && !skills.length} skeleton={<PanelSkeleton panel="skills"/>} label="Discovering installed skills">
+      <SkeletonReveal loading={busy && !skills.length} skeleton={<PanelSkeleton panel="skills"/>} label={tr("Discovering installed skills")}>
       {filtered.length === 0 ? (
-        <Empty>{skills.length ? "No skills match these filters." : err ? "Skill discovery could not be completed." : "No skills found."}</Empty>
+        !err && (q.trim() || source !== "all" || visibility !== "all"
+          ? <Empty title={tr("No matching skills")} search action={{ label:"Clear filters", onClick:()=>{setQ("");setSource("all");setVisibility("all");} }}>{tr("Try another name or include more sources.")}</Empty>
+          : <Empty title={tr("No skills found")} action={{label:"Rescan",onClick:()=>load(true)}}>{tr("Add a SKILL.md file to a skill folder, then rescan.")}</Empty>)
       ) : (
         <div className="settings-card-stack">
           {filtered.map((s) => (
@@ -172,7 +175,7 @@ export function SkillsPanel({
                 <div className="flex flex-wrap items-center gap-x-2">
                   <span className={`setting-label min-w-0 wrap-anywhere ${disabled.has(s.name) ? "text-muted-foreground" : "text-foreground"}`}>{s.name}</span>
                   <div className="flex min-w-0 items-center gap-1">
-                    {s.source && !/(^|:)user$/i.test(s.source) && <Badge variant="secondary" className="min-w-0 text-[10px] font-normal"><span className="truncate">{s.source}</span></Badge>}
+                    {s.source && !/(^|:)user$/i.test(s.source) && <Badge variant="secondary" className="min-w-0 text-xs font-normal"><span className="truncate">{s.source}</span></Badge>}
                     {s.filePath && (
                       <Tooltip>
                         <TooltipTrigger asChild>
@@ -187,7 +190,7 @@ export function SkillsPanel({
                             <FolderOpen className="size-3.5" />
                           </Button>
                         </TooltipTrigger>
-                        <TooltipContent>Open folder</TooltipContent>
+                        <TooltipContent>{tr("Open folder")}</TooltipContent>
                       </Tooltip>
                     )}
                   </div>
@@ -202,7 +205,7 @@ export function SkillsPanel({
                       <Trash2 className="size-3.5" />
                     </Button>
                   </TooltipTrigger>
-                  <TooltipContent>Remove skill</TooltipContent>
+                  <TooltipContent>{tr("Remove skill")}</TooltipContent>
                 </Tooltip>}
                 <Switch checked={!disabled.has(s.name)} onCheckedChange={() => toggle(s)} aria-label={`Show ${s.name} in the command menu`} />
               </div>
@@ -217,15 +220,15 @@ export function SkillsPanel({
           {dialog && <form className="grid gap-4" onSubmit={submit}>
             <DialogHeader>
               <DialogTitle>{`Remove ${dialog.skill.name}?`}</DialogTitle>
-              <DialogDescription>{dialog.skill.removal === "local" ? "The skill folder and its files will move to removed-skills beside the skills folder."
-                : "Pi will uninstall this package from the scope where it was discovered."}</DialogDescription>
+              <DialogDescription>{dialog.skill.removal === "local" ? tr("The skill folder and its files will move to removed-skills beside the skills folder.")
+                : tr("Pi will uninstall this package from the scope where it was discovered.")}</DialogDescription>
             </DialogHeader>
             <Notice error={actionError} />
             <DialogFooter>
-              <Button type="button" variant="ghost" disabled={mutating} onClick={() => setDialog(null)}>Cancel</Button>
+              <Button type="button" variant="ghost" disabled={mutating} onClick={() => setDialog(null)}>{tr("Cancel")}</Button>
               <Button type="submit" variant="destructive"
                 disabled={mutating}>
-                {mutating ? "Removing…" : "Remove skill"}
+                {mutating ? tr("Removing…") : tr("Remove skill")}
               </Button>
             </DialogFooter>
           </form>}
@@ -233,8 +236,8 @@ export function SkillsPanel({
       </Dialog>
 
       <details className="settings-card">
-        <summary className="cursor-pointer text-sm font-medium">Advanced skill discovery</summary>
-        <SkeletonReveal loading={settingsLoading} skeleton={<NativeSettingsSkeleton prefix="skills."/>} label="Loading skill discovery settings"><ConfigList settings={discoveryKeys} onSave={onSave} onReset={onReset} /></SkeletonReveal>
+        <summary className="cursor-pointer text-sm font-medium">{tr("Advanced skill discovery")}</summary>
+        <SkeletonReveal loading={settingsLoading} skeleton={<NativeSettingsSkeleton prefix="skills."/>} label={tr("Loading skill discovery settings")}><ConfigList settings={discoveryKeys} onSave={onSave} onReset={onReset} /></SkeletonReveal>
       </details>
     </div>
   );

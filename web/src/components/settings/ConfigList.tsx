@@ -1,3 +1,4 @@
+import {tr, useLanguage} from "../../lib/language";
 import { useMemo } from "react";
 import type { Setting } from "../../lib/settings";
 import { descriptionOf, labelOf } from "../../lib/settings";
@@ -6,6 +7,7 @@ import { Group, SettingRow, Empty } from "./Controls";
 export interface ConfigListProps {
   settings: Setting[];
   query?: string;
+  clearSearch?: () => void;
   onSave: (key: string, value: unknown) => void;
   onReset: (key: string) => void;
   /** hide keys with no UI metadata (internal plumbing) */
@@ -14,7 +16,7 @@ export interface ConfigListProps {
 
 export function matchesQuery(s: Setting, q: string): boolean {
   if (!q) return true;
-  const hay = `${s.key} ${labelOf(s)} ${s.ui?.group ?? ""} ${s.ui?.tab ?? ""} ${descriptionOf(s)} ${s.ui?.description ?? s.description ?? ""}`.toLowerCase();
+  const hay = `${tr(labelOf(s))} ${tr(descriptionOf(s)??"")} ${tr(s.ui?.group??"")} ${s.key} ${labelOf(s)} ${s.ui?.group ?? ""} ${s.ui?.tab ?? ""} ${descriptionOf(s)} ${s.ui?.description ?? s.description ?? ""}`.toLowerCase();
   return q
     .toLowerCase()
     .split(/\s+/)
@@ -23,12 +25,13 @@ export function matchesQuery(s: Setting, q: string): boolean {
 }
 
 /** Renders a settings list grouped by the TUI group names, in schema order. */
-export function ConfigList({ settings, query = "", onSave, onReset, hideAdvanced }: ConfigListProps) {
+export function ConfigList({ settings, query = "", clearSearch, onSave, onReset, hideAdvanced }: ConfigListProps) {
+  const language=useLanguage();
   const grouped = useMemo(() => {
     const filtered = settings.filter((s) => (!hideAdvanced || s.ui) && matchesQuery(s, query));
     const map = new Map<string, Setting[]>();
     for (const s of filtered) {
-      const g = s.ui?.group ?? (s.ui ? "General" : "Advanced (no UI metadata)");
+      const g = s.ui?.group ?? (s.ui ? "General" : "Advanced");
       const arr = map.get(g) ?? [];
       arr.push(s);
       map.set(g, arr);
@@ -38,9 +41,11 @@ export function ConfigList({ settings, query = "", onSave, onReset, hideAdvanced
       if (b.startsWith("Advanced")) return -1;
       return a.localeCompare(b);
     });
-  }, [settings, query, hideAdvanced]);
+  }, [settings, query, hideAdvanced, language]);
 
-  if (grouped.length === 0) return <Empty>No settings match.</Empty>;
+  if (!grouped.length) return query.trim()
+    ? <Empty search title={tr("No matching settings")} action={clearSearch && { label: "Clear search", onClick: clearSearch }}>{tr("Try a shorter name or a single keyword.")}</Empty>
+    : hideAdvanced ? null : <Empty title={tr("No settings available")}>{tr("Check the Pi runtime under Installation.")}</Empty>;
 
   return (
     <div className="settings-stack">
@@ -49,10 +54,10 @@ export function ConfigList({ settings, query = "", onSave, onReset, hideAdvanced
           onSave={value => onSave(setting.key, value)} onReset={() => onReset(setting.key)} />);
         return group.startsWith("Advanced") ? (
           <details key={group} className="settings-card settings-card-list">
-            <summary className="cursor-pointer py-3 text-sm font-medium">{group}</summary>
+            <summary className="cursor-pointer py-3 text-sm font-medium">{tr(group)}</summary>
             {rows}
           </details>
-        ) : <Group key={group} title={group}>{rows}</Group>;
+        ) : <Group key={group} title={tr(group)}>{rows}</Group>;
       })}
     </div>
   );

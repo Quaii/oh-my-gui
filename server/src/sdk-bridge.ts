@@ -20,6 +20,7 @@ import {
   createAgentSessionServices,
   createAgentSessionFromServices,
   SettingsManager,
+  sessionEntryToContextMessages,
   SessionManager,
   ProjectTrustStore,
   hasTrustRequiringProjectResources,
@@ -31,12 +32,12 @@ import {
   type AgentSession,
   type AgentSessionRuntime,
 } from "@earendil-works/pi-coding-agent";
-import { trustLaunchOverride, toolModes, type ToolMode, type ToolPolicy } from "../../shared/permissions.ts";
+import { toolModes, type ToolMode, type ToolPolicy } from "../../shared/permissions.ts";
 import { branchTasks } from "./tasks.ts";
 import { BackgroundJobs } from "./background.ts";
 import { FileHistory } from "./file-history.ts";
 import type { Feature } from "../../shared/presets.ts";
-import { createModelRuntime } from "./providers.ts";
+import { createModelRuntime, providerStatuses } from "./providers.ts";
 import { customSessionDir } from "./sessions.ts";
 import { readControl } from "./control.ts";
 import { packagePaths, workspaceTools } from "./presets.ts";
@@ -49,83 +50,8 @@ export interface SdkBridgeOptions {
   args?: string[];
 }
 
-export interface SdkLaunchOptions {
-  noSession?: boolean;
-  model?: string;
-  provider?: string;
-  thinking?: string;
-  name?: string;
-  tools?: string[];
-  excludeTools?: string[];
-  noTools?: boolean;
-  noBuiltinTools?: boolean;
-  noExtensions?: boolean;
-  noSkills?: boolean;
-  noPromptTemplates?: boolean;
-  noThemes?: boolean;
-  noContextFiles?: boolean;
-  noMcp?: boolean;
-  /** true = --approve, false = --no-approve, undefined = stored/default trust. */
-  approve?: boolean;
-  systemPrompt?: string;
-  appendSystemPrompt?: string[];
-  sessionDir?: string;
-  offline?: boolean;
-}
-
-const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
-const VALUE_FLAGS = new Map<string, string>([
-  ["--model", "model"], ["--provider", "provider"], ["--thinking", "thinking"],
-  ["--name", "name"], ["-n", "name"], ["--tools", "tools"], ["-t", "tools"],
-  ["--exclude-tools", "excludeTools"], ["-xt", "excludeTools"],
-  ["--system-prompt", "systemPrompt"], ["--session-dir", "sessionDir"],
-]);
-const BOOL_FLAGS = new Map<string, string>([
-  ["--no-session", "noSession"], ["--no-tools", "noTools"], ["-nt", "noTools"],
-  ["--no-builtin-tools", "noBuiltinTools"], ["-nbt", "noBuiltinTools"],
-  ["--no-extensions", "noExtensions"], ["-ne", "noExtensions"],
-  ["--no-skills", "noSkills"], ["-ns", "noSkills"],
-  ["--no-prompt-templates", "noPromptTemplates"], ["-np", "noPromptTemplates"],
-  ["--no-themes", "noThemes"], ["--no-context-files", "noContextFiles"], ["-nc", "noContextFiles"],
-  ["--no-mcp", "noMcp"], ["--offline", "offline"],
-]);
-
-/** Parse the Pi launch flags the GUI bridge supports. Unknown flags fail explicitly. */
-export function parseSdkLaunchArgs(args: string[]): SdkLaunchOptions {
-  const options: SdkLaunchOptions = {};
-  const append: string[] = [];
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    const eq = arg.indexOf("=");
-    const flag = eq === -1 ? arg : arg.slice(0, eq);
-    const inlineValue = eq === -1 ? undefined : arg.slice(eq + 1);
-    const trust = trustLaunchOverride([arg]);
-    if (trust !== undefined) { options.approve = trust; continue; }
-    if (flag === "--append-system-prompt") {
-      const value = inlineValue ?? args[++i];
-      if (value === undefined) throw new Error("--append-system-prompt requires a value");
-      append.push(value);
-      continue;
-    }
-    const valueKey = VALUE_FLAGS.get(flag);
-    if (valueKey) {
-      const value = inlineValue ?? args[++i];
-      if (value === undefined) throw new Error(`${flag} requires a value`);
-      if (valueKey === "tools" || valueKey === "excludeTools") {
-        (options[valueKey] ??= []).push(...value.split(",").map(part => part.trim()).filter(Boolean));
-      } else {
-        (options as any)[valueKey] = value;
-      }
-      continue;
-    }
-    const boolKey = BOOL_FLAGS.get(flag);
-    if (boolKey) { (options as any)[boolKey] = true; continue; }
-    throw new Error(`The SDK bridge does not support the launch flag ${flag}. Remove it from Launch flags.`);
-  }
-  if (append.length) options.appendSystemPrompt = append;
-  if (options.thinking && !THINKING_LEVELS.has(options.thinking)) throw new Error(`Unknown thinking level: ${options.thinking}`);
-  return options;
-}
+export { parseSdkLaunchArgs, type SdkLaunchOptions } from "../../shared/launch-args.ts";
+import { parseSdkLaunchArgs, THINKING_LEVELS, type SdkLaunchOptions } from "../../shared/launch-args.ts";
 
 /** Strip live partial objects from streamed events, like pi's toJsonEvent. */
 function toJsonEvent(event: any): any {
@@ -164,6 +90,32 @@ export class SdkBridge extends EventEmitter {
     policy: ToolPolicy | null; features: Feature[]; history: FileHistory;
     jobs: BackgroundJobs; context: { removed: number; reduced: number };
   }>();
+  #live: any = null;
+  #liveTools = new Map<string, any>();
+  #statsCache?: {
+    revision: string; count: number; leaf: string | null; model: string;
+    stats: ReturnType<AgentSession["getSessionStats"]> & {
+      pricing: { estimated: number; unpriced: number; requests: number };
+    };
+  };
+  #branchCache?: { revision: string; tasks: ReturnType<typeof branchTasks>; usage: ReturnType<AgentSession["getContextUsage"]> };
+
+  #revision(session: AgentSession) {
+    const manager = session.sessionManager;
+    return JSON.stringify([session.sessionId, manager.getEntryCount(), manager.getLeafId(),
+      session.model?.provider, session.model?.id, session.thinkingLevel]);
+  }
+
+  // Capture the active branch and in-flight work synchronously at one event boundary.
+  // Pi keeps its own smaller projection for inference after compaction.
+  snapshot() {
+    const session = this.#session;
+    if (!session || this.#disposed) throw Error("Chat is no longer available.");
+    const messages = session.sessionManager.getBranch().flatMap(entry => sessionEntryToContextMessages(entry));
+    return { state: this.#state(), messages, totalMessages: messages.length,
+      live: this.#live, tools: Object.fromEntries(this.#liveTools) };
+  }
+
   #restoring = false;
   #unsubscribe: (() => void) | null = null;
   #pendingUi = new Map<string, PendingUi>();
@@ -179,6 +131,8 @@ export class SdkBridge extends EventEmitter {
     this.cwd = cwd;
     this.setMaxListeners(0);
   }
+
+  get offline(): boolean { return !!(this.#options.offline || process.env.PI_OFFLINE); }
 
   get busy(): boolean {
     const session = this.#session;
@@ -250,7 +204,7 @@ export class SdkBridge extends EventEmitter {
             { name: "codemode", factory: createCodemodeExtension(), replaceable: true, builtin: true },
             { name: "tool-search", factory: createToolSearchExtension(), replaceable: true, builtin: true },
             { name: "mcp", factory: createMcpExtension(), replaceable: true, builtin: true },
-            ...(o.noExtensions ? [] : [{ name: "workspace", factory: workspaceTools(features, policy, history, context) }]),
+            ...(o.noExtensions ? [] : [{ name: "workspace", factory: workspaceTools(features, policy, history, context, settingsManager) }]),
           ],
           noExtensions: o.noExtensions,
           disabledBuiltinExtensions: o.noMcp ? ["mcp"] : undefined,
@@ -321,8 +275,10 @@ export class SdkBridge extends EventEmitter {
     this.#runtime.setRebindSession(async () => { await this.#rebind(); });
     await this.#rebind();
     if (this.#disposed) return;
-    if (!o.offline && !process.env.PI_OFFLINE) {
-      void this.#runtime.services.modelRuntime.refresh({ signal: AbortSignal.timeout(15_000) }).catch(() => {});
+    if (!this.offline) {
+      void this.#runtime.services.modelRuntime.refresh({ signal: AbortSignal.timeout(15_000) }).then(() => {
+        if (!this.#disposed) this.emit("event", { type: "models_changed" });
+      }).catch(() => {});
     }
     this.ready = { type: "ready", state: this.#state() };
     this.sessionId = this.#session?.sessionId ?? null;
@@ -353,9 +309,37 @@ export class SdkBridge extends EventEmitter {
     if (this.#session && this.#session !== session) this.#controls.get(this.#session)?.jobs.stop();
     this.#unsubscribe?.();
     this.#session = session;
+    this.#statsCache = this.#branchCache = undefined;
+    this.#live = null;
+    this.#liveTools.clear();
     // Subscribe before binding so session_start extension events reach the client.
     this.#unsubscribe = session.subscribe((event: any) => {
       this.lastActivity = Date.now();
+      if ((event.type === "message_update" || event.type === "message_start") && event.message.role === "assistant") {
+        this.#live = event.message;
+      } else if (event.type === "message_end" && event.message.role === "assistant") {
+        this.#live = null;
+      } else if (event.type === "tool_execution_start" || event.type === "tool_execution_update") {
+        const id = event.toolCallId;
+        this.#liveTools.set(id, { id, name: event.toolName, args: event.args,
+          startedAt: this.#liveTools.get(id)?.startedAt ?? Date.now(),
+          partial: event.type === "tool_execution_update" ? event.partialResult : undefined });
+      } else if (event.type === "tool_execution_end") {
+        this.#liveTools.delete(event.toolCallId);
+      } else if (event.type === "agent_settled") {
+        this.#live = null;
+        this.#liveTools.clear();
+        this.#branchCache = undefined;
+      }
+      // Automatic compaction changes Pi's working context without navigating the UI.
+      // Append only the new summary to the human timeline.
+      if (event.type === "compaction_end" && !event.aborted && event.result && event.reason !== "manual") {
+        const leaf = session.sessionManager.getLeafId();
+        const entry = leaf && session.sessionManager.getEntry(leaf);
+        if (entry && entry.type === "compaction") {
+          for (const message of sessionEntryToContextMessages(entry)) this.emit("event", { type: "message_end", message });
+        }
+      }
       const record = toJsonEvent(event);
       this.emit("record", record);
       this.emit("event", record);
@@ -550,14 +534,52 @@ export class SdkBridge extends EventEmitter {
   }
 
   #sessionStats(session: AgentSession) {
-    const stats = session.getSessionStats();
-    let estimated = 0, unpriced = 0, requests = 0, total = 0;
-    const rates = new Map(session.modelRuntime.getAvailableSnapshot().map(model =>
-      [model.provider + "/" + model.id, model] as const));
-    for (const entry of session.sessionManager.getEntries() as any[]) {
+    const revision = this.#revision(session);
+    const cache = this.#statsCache;
+    if (cache?.revision === revision) return cache.stats;
+    const manager = session.sessionManager;
+    const count = manager.getEntryCount();
+    const leaf = manager.getLeafId();
+    const model = JSON.stringify([session.model?.provider, session.model?.id]);
+    // Pi accounts for all entries, including alternate branches. Only extend the
+    // previous totals if the entire append is a direct chain from its last leaf.
+    const delta: any[] = [];
+    let cursor = leaf;
+    if (cache && cache.model === model && cache.stats.sessionId === session.sessionId) {
+      while (cursor && delta.length < count - cache.count && cursor !== cache.leaf) {
+        const entry = manager.getEntry(cursor);
+        if (!entry || entry.type === "compaction" || entry.type === "branch_summary") break;
+        delta.push(entry);
+        cursor = entry.parentId;
+      }
+    }
+    const previous = cache && delta.length > 0 && delta.length === count - cache.count &&
+      cursor === cache.leaf ? cache.stats : undefined;
+    const stats = previous ? { ...previous, tokens: { ...previous.tokens },
+      sessionFile: session.sessionFile, contextUsage: session.getContextUsage() } : session.getSessionStats();
+    let { estimated, unpriced, requests } = previous?.pricing ?? { estimated: 0, unpriced: 0, requests: 0 };
+    let total = previous?.cost ?? 0;
+    let rates: Map<string, any> | undefined;
+    for (const entry of (previous ? delta.reverse() : manager.getEntries()) as any[]) {
+      if (previous && entry.type === "message") {
+        stats.totalMessages++;
+        const message = entry.message;
+        if (message.role === "user") stats.userMessages++;
+        if (message.role === "toolResult") stats.toolResults++;
+        if (message.role === "assistant") {
+          stats.assistantMessages++;
+          if (Array.isArray(message.content)) stats.toolCalls += message.content.filter((part: any) => part.type === "toolCall").length;
+        }
+      }
       const row = entry.type === "message" ? entry.message : entry;
       const usage = row?.usage;
       if (!usage) continue;
+      if (previous && (entry.type === "usage" || (entry.type === "message" && ["assistant", "toolResult"].includes(row.role)))) {
+        for (const key of ["input", "output", "cacheRead", "cacheWrite"] as const) {
+          stats.tokens[key] += usage[key] ?? 0;
+          stats.tokens.total += usage[key] ?? 0;
+        }
+      }
       requests++;
       const amount = typeof usage.cost === "number" ? usage.cost : usage.cost?.total;
       if (Number.isFinite(amount) && usage.cost?.totalFromProvider === true) {
@@ -566,7 +588,9 @@ export class SdkBridge extends EventEmitter {
       }
       // Pi computes cost from rates when the provider did not send a bill.
       let value = Number.isFinite(amount) ? amount : 0;
-      const rate = rates.get(row.provider + "/" + (row.model || row.modelId));
+      if (!value) rates ??= new Map(session.modelRuntime.getAvailableSnapshot().map(item =>
+        [item.provider + "/" + item.id, item] as const));
+      const rate = rates?.get(row.provider + "/" + (row.model || row.modelId));
       if (!value && rate?.cost) {
         try { value = calculateCost(rate, { ...usage, cost: {} }).total; } catch { value = 0; }
       }
@@ -575,12 +599,18 @@ export class SdkBridge extends EventEmitter {
         total += value;
       } else unpriced++;
     }
-    return { ...stats, cost: total, pricing: { estimated, unpriced, requests } };
+    const result = { ...stats, cost: total, pricing: { estimated, unpriced, requests } };
+    this.#statsCache = { revision, count, leaf, model, stats: result };
+    return result;
   }
 
   #state(includePrompt = false) {
     const session = this.#session;
     if (!session) return {};
+    const revision = this.#revision(session);
+    if (this.#branchCache?.revision !== revision) {
+      this.#branchCache = { revision, tasks: branchTasks(session.sessionManager.getBranch()), usage: session.getContextUsage() };
+    }
     return {
       model: session.model,
       thinkingLevel: session.thinkingLevel,
@@ -592,6 +622,8 @@ export class SdkBridge extends EventEmitter {
       followUpMode: session.followUpMode,
       sessionFile: session.sessionFile,
       sessionId: session.sessionId,
+      persistent: session.sessionManager.isPersisted(),
+      leafId: session.sessionManager.getLeafId(),
       sessionName: session.sessionName,
       autoCompactionEnabled: session.autoCompactionEnabled,
       messageCount: session.messages.length,
@@ -602,10 +634,10 @@ export class SdkBridge extends EventEmitter {
       trustOverride: this.#trustOverride,
       activeToolNames: session.getActiveToolNames(),
       toolPolicy: this.toolPolicy,
-      tasks: branchTasks(session.sessionManager.getBranch()),
+      tasks: this.#branchCache.tasks,
       backgroundJobs: this.#controls.get(session)?.jobs.running ?? 0,
       sessionFeatures: this.#controls.get(session)?.features ?? [],
-      contextUsage: session.getContextUsage(),
+      contextUsage: this.#branchCache.usage,
     };
   }
 
@@ -614,6 +646,14 @@ export class SdkBridge extends EventEmitter {
     if (this.#disposed) throw new Error("pi session is not running");
     await this.protocolReady;
     if (this.#disposed || !this.#session) throw new Error("pi session is not running");
+    if (cmd.expectedSession && cmd.expectedSession !== this.#session.sessionId) {
+      throw Error("This action belongs to a different chat.");
+    }
+    if (cmd.expectedLeaf !== undefined && cmd.expectedLeaf !== this.#session.sessionManager.getLeafId()) {
+      throw Error("The conversation changed. Review the current branch before sending.");
+    }
+    // A timeout cannot cancel an SDK mutation. Await its actual admission/result.
+    if (!cmd.type?.startsWith("get_")) timeoutMs = 0;
     const work = this.#handle(cmd);
     if (!timeoutMs) return work as Promise<T>;
     let timer: NodeJS.Timeout;
@@ -636,6 +676,20 @@ export class SdkBridge extends EventEmitter {
       case "session_controls":
         return this.#sessionControls(session, cmd);
       case "prompt": {
+        const slash = /^\/([^\s/]+)/.exec(String(cmd.message || ""))?.[1];
+        if (slash) {
+          const catalog = await this.#handle({ type: "get_commands" });
+          if (!catalog.commands.some((command: any) => command.name === slash)) {
+            const confirmed = await this.#dialog({
+              method: "confirm", title: "Send as plain text?",
+              message: `/${slash.slice(0, 80)} is not registered in this chat. Sending it as text may start a billable model request.`,
+            }, false, response => !response.cancelled && response.confirmed === true);
+            if (!confirmed) throw Error("Message kept for editing. No model request was sent.");
+          }
+          if (session !== this.#session || (cmd.expectedSession && session.sessionId !== cmd.expectedSession)) {
+            throw Error("Chat changed. Check the original conversation.");
+          }
+        }
         // Respond after preflight admission, not after the run finishes (RPC parity).
         return await new Promise((resolve, reject) => {
           let preflight = false;
@@ -644,7 +698,7 @@ export class SdkBridge extends EventEmitter {
             streamingBehavior: cmd.streamingBehavior,
             source: "rpc",
             preflightResult: (disposition: any) => { preflight = true; resolve({ disposition }); },
-          }).catch((error: any) => {
+          }).then(() => { if (!preflight) resolve({ disposition: "handled" }); }).catch((error: any) => {
             if (!preflight) reject(new Error(error?.message ?? String(error)));
           });
         });
@@ -784,17 +838,30 @@ export class SdkBridge extends EventEmitter {
       }
       case "get_messages":
         return { messages: session.messages };
-      case "get_providers": {
-        // Live session registry: includes extension-registered providers.
-        const modelRuntime = session.modelRuntime;
-        const providers = modelRuntime.getProviders().map(provider => {
-          const status = modelRuntime.getProviderAuthStatus(provider.id);
-          return { id: provider.id, name: provider.name ?? provider.id, authenticated: !!status?.configured, source: status?.source, label: status?.label };
-        }).sort((a, b) => a.id.localeCompare(b.id));
-        return { providers };
+      case "get_mcp_status": {
+        const runner = session.extensionRunner;
+        const command = runner.getCommand("mcp");
+        // Only query Pi's own status handler. Never dispatch a prompt or execute
+        // a similarly named third-party command when the built-in is disabled.
+        if (command?.sourceInfo.path !== "builtin:mcp") throw Error("Built-in MCP status unavailable.");
+        const ctx = runner.createCommandContext();
+        let report = "";
+        await command.handler("", { ...ctx, mode: "rpc", ui: { ...ctx.ui, notify: text => { report = text; } } });
+        if (!report || session !== this.#session) throw Error("Session changed or MCP status unavailable.");
+        const servers: Record<string, { status: string; detail: string }> = Object.create(null);
+        for (const line of report.split("\n")) {
+          const match = /^([A-Za-z0-9_-]+): (.+?) \(([^()]+)\)$/.exec(line);
+          if (!match) continue;
+          servers[match[1]] = { status: match[2].split(",")[0], detail: match[2] + " · " + match[3] };
+        }
+        if (!Object.keys(servers).length && !report.startsWith("No MCP servers")) throw Error("Could not read MCP status.");
+        return { servers };
       }
+      case "get_providers":
+        return { providers: providerStatuses(session.modelRuntime) };
       case "refresh_models": {
         await session.modelRuntime.refresh({ signal: AbortSignal.timeout(15_000) });
+        this.#statsCache = this.#branchCache = undefined;
         return {};
       }
       case "navigate_tree": {

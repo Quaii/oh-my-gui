@@ -1,3 +1,4 @@
+import { tr, localMessage } from "@/lib/language";
 import { useCallback, useEffect, useState } from "react";
 import { get } from "@/lib/api";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -21,13 +22,11 @@ export function useRemote<T = any>(url: string | null, retainWhileLoading=false)
   const refresh = useCallback(() => setVersion(v => v + 1), []);
   return { data, setData, loading, error, refresh };
 }
-export function Notice({ error, text }: { error?: string; text?: string }) {
-  if (!error && !text) return null;
-  return <div role={error ? "alert" : "status"} className={`settings-notice rounded-xl border px-4 py-3 text-[13px] leading-relaxed ${error ? "border-destructive/30 bg-destructive/5 text-destructive" : "border-border bg-secondary/40 text-muted-foreground"}`}>{error || text}</div>;
-}
+export { Notice } from "../ui/feedback";
+
 export function ModelPicker({ models, provider, modelId, onChange, label = "Model" }: { models: any[]; provider: string; modelId: string; onChange: (provider: string, id: string) => void; label?: string }) {
   const [open,setOpen]=useState(false);
   const value = provider && modelId ? JSON.stringify([provider, modelId]) : "";
   const selected = models.find(m => m.provider === provider && m.id === modelId);
-  return <Popover open={open} onOpenChange={setOpen}><PopoverTrigger asChild><Button variant="outline" role="combobox" aria-expanded={open} aria-label={label} className="h-9 w-full min-w-0 justify-between font-normal"><span className="flex min-w-0 items-center gap-2">{provider&&<ProviderIcon provider={provider}/>}<span className="truncate">{selected?.name || modelId || "Choose a model"}</span></span><ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground"/></Button></PopoverTrigger><PopoverContent className="w-[min(460px,calc(100vw-32px))] p-0" align="start"><Command><CommandInput placeholder="Search model or provider…"/><CommandList className="max-h-72"><CommandEmpty>No matching models.</CommandEmpty>{models.map(m=><CommandItem key={`${m.provider}/${m.id}`} value={`${m.provider}/${m.id} ${m.name || ""}`} onSelect={()=>{onChange(m.provider,m.id);setOpen(false);}}><ProviderIcon provider={m.provider}/><span className="min-w-0 flex-1 truncate">{m.name || m.id}</span><span className="text-xs text-muted-foreground">{m.provider}</span></CommandItem>)}</CommandList></Command></PopoverContent></Popover>;
+  return <Popover open={open} onOpenChange={setOpen}><PopoverTrigger asChild><Button variant="outline" role="combobox" aria-expanded={open} aria-label={localMessage(label)} className="h-9 w-full min-w-0 justify-between font-normal"><span className="flex min-w-0 items-center gap-2">{provider&&<ProviderIcon provider={provider}/>}<span className="truncate">{selected?.name || modelId || tr("Choose a model")}</span></span><ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground"/></Button></PopoverTrigger><PopoverContent className="w-[min(460px,calc(100vw-32px))] p-0" align="start"><Command><CommandInput placeholder={tr("Search model or provider…")}/><CommandList className="max-h-72"><CommandEmpty>{tr("No matching models.")}</CommandEmpty>{models.map(m=><CommandItem key={`${m.provider}/${m.id}`} value={`${m.provider}/${m.id} ${m.name || ""}`} onSelect={()=>{onChange(m.provider,m.id);setOpen(false);}}><ProviderIcon provider={m.provider}/><span className="min-w-0 flex-1 truncate">{m.name || m.id}</span><span className="text-xs text-muted-foreground">{m.provider}</span></CommandItem>)}</CommandList></Command></PopoverContent></Popover>;
 }

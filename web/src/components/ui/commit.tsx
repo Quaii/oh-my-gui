@@ -1,3 +1,4 @@
+import { tr } from "@/lib/language";
 // Source: user-supplied shadcn.io manual component.
 "use client";
 
@@ -350,7 +351,7 @@ function CommitCopyButton({
   return (
     <>
       <Button
-        aria-label={copied ? "Copied" : "Copy commit hash"}
+        aria-label={copied ? tr("Copied") : tr("Copy commit hash")}
         className={cn("text-muted-foreground", className)}
         data-copied={copied || undefined}
         data-slot="commit-copy-button"
@@ -384,7 +385,7 @@ function CommitCopyButton({
           ))}
       </Button>
       <span aria-live="polite" className="sr-only">
-        {copied ? "Copied" : ""}
+        {copied ? tr("Copied") : ""}
       </span>
     </>
   );
@@ -534,7 +535,7 @@ function CommitFileAdditions({
         <>
           <PlusIcon aria-hidden="true" className="size-3" />
           {count}
-          <span className="sr-only"> lines added</span>
+          <span className="sr-only"> {tr("lines added")}</span>
         </>
       )}
     </span>
@@ -564,7 +565,7 @@ function CommitFileDeletions({
         <>
           <MinusIcon aria-hidden="true" className="size-3" />
           {count}
-          <span className="sr-only"> lines removed</span>
+          <span className="sr-only"> {tr("lines removed")}</span>
         </>
       )}
     </span>

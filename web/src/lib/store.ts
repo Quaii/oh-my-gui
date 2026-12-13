@@ -176,8 +176,8 @@ export function chatReducer(s: ChatState, rec: AnyRec): ChatState {
         loaded: true,
         state: st,
         messages: rec.messages ?? [],
-        live: null,
-        tools: {},
+        live: rec.live ?? null,
+        tools: rec.tools ?? {},
         title: st?.sessionName ?? s.title,
         running: !!st?.isStreaming || st?.isSettled === false,
         error: null,
@@ -194,7 +194,7 @@ export function chatReducer(s: ChatState, rec: AnyRec): ChatState {
       // Pi may still retry or compact before the authoritative settled event.
       return s;
     case "agent_settled":
-      return { ...s, running: false, live: null, state: s.state && { ...s.state, isStreaming: false, isSettled: true, isCompacting: false, isRetrying: false } };
+      return { ...s, running: false, live: null, tools: {}, state: s.state && { ...s.state, isStreaming: false, isSettled: true, isCompacting: false, isRetrying: false } };
     case "message_start": {
       const m = rec.message ?? {};
       if (m.role === "assistant") return { ...s, live: m, running: true };
@@ -207,9 +207,16 @@ export function chatReducer(s: ChatState, rec: AnyRec): ChatState {
     }
     case "message_end": {
       const m = rec.message ?? {};
+      // Once the transcript owns the result, stop retaining a second copy.
+      let tools = s.tools;
+      if (m.role === "toolResult" && m.toolCallId && tools[m.toolCallId]) {
+        tools = { ...tools };
+        delete tools[m.toolCallId];
+      }
       const liveMatches = s.live && m.role === "assistant";
       return {
         ...s,
+        tools,
         live: liveMatches ? null : s.live,
         messages: m && m.role ? [...s.messages, m] : s.messages,
       };
@@ -236,7 +243,7 @@ export function chatReducer(s: ChatState, rec: AnyRec): ChatState {
         ...s,
         tools: {
           ...s.tools,
-          [id]: { ...prev, result: rec.result, isError: !!rec.isError, durationMs: rec.durationMs, endedAt: Date.now() },
+          [id]: { ...prev, partial: undefined, result: rec.result, isError: !!rec.isError, durationMs: rec.durationMs, endedAt: Date.now() },
         },
       };
     }

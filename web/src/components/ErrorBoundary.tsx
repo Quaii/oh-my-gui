@@ -1,3 +1,4 @@
+import { tr } from "@/lib/language";
 import { Component, type ReactNode } from "react";
 export class ErrorBoundary extends Component<
   { children: ReactNode },
@@ -9,20 +10,18 @@ export class ErrorBoundary extends Component<
   }
   render() {
     return this.state.failed ? (
-      <div role="alert" className="m-6 rounded-xl border bg-sidebar p-6">
-        <h2 className="text-lg font-semibold">This page couldn’t load</h2>
+      <div role="alert" className="settings-card m-6">
+        <h2 className="settings-heading-title">{tr("This view couldn’t load")}</h2>
         <p className="my-3 text-sm text-muted-foreground">
-          Your saved chats and files are unchanged. Retry this view or reload
-          the interface.
+          {tr("Retry this view first. Reloading the whole interface may discard unsaved drafts.")}
         </p>
-        <button
-          className="mr-4 underline"
+        <button type="button" className="mr-4 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground"
           onClick={() => this.setState({ failed: false })}
         >
-          Retry
+          {tr("Retry")}
         </button>
         <button className="underline" onClick={() => location.reload()}>
-          Reload interface
+          {tr("Reload interface")}
         </button>
       </div>
     ) : (

@@ -5,12 +5,16 @@ import {WorkspaceBackground} from './Appearance';
 export function SharedWorkspaceBackground() {
   const id=useId().replaceAll(':',''), layer=useRef<HTMLDivElement>(null), clip=useRef<SVGClipPathElement>(null);
   useLayoutEffect(()=>{
-    const shell=layer.current?.parentElement;
-    if(!shell||!clip.current)return;
+    const surface=layer.current, shell=surface?.parentElement;
+    if(!surface||!shell||!clip.current)return;
+    const multiPaneClip=surface.style.clipPath;
     let frame=0,previous='';
     const measure=()=>{
+      if(frame) cancelAnimationFrame(frame);
       frame=0;
-      const bounds=shell.getBoundingClientRect(),scale=bounds.width/shell.clientWidth||1;
+      const bounds=surface.getBoundingClientRect();
+      if (!bounds.width || !bounds.height) return;
+      const scale=bounds.width/surface.clientWidth||1;
       const {sidebarGlass,acrylic}=document.documentElement.dataset;
       const frosted=sidebarGlass==="true" && acrylic!=="true";
       const panes=Array.from(shell.querySelectorAll<HTMLElement>(frosted
@@ -26,8 +30,20 @@ export function SharedWorkspaceBackground() {
         if(right<=left)return [];
         return [{x:(left-bounds.left)/scale,y:(rect.top-bounds.top)/scale,width:(right-left)/scale,height:rect.height/scale,leftRadius:parseFloat(style.borderTopLeftRadius)||0,rightRadius:parseFloat(style.borderTopRightRadius)||0}];
       });
+      // A CSS inset tracks the trailing edges during native window resizes,
+      // including frames where the renderer hasn't measured the new size yet.
+      if (regions.length === 1) {
+        const {x,y,width,height,leftRadius:l,rightRadius:r} = regions[0];
+        const gap=(n:number)=>n<1 ? 0 : n;
+        const right=gap(surface.clientWidth-x-width), bottom=gap(bounds.height/scale-y-height);
+        const inset=`inset(${gap(y)}px ${right}px ${bottom}px ${gap(x)}px round ${l}px ${r}px ${r}px ${l}px)`;
+        if(previous!==inset) surface.style.clipPath=inset;
+        previous=inset;
+        return;
+      }
       const signature=JSON.stringify(regions);
       if(signature===previous)return;
+      surface.style.clipPath=multiPaneClip;
       previous=signature;
       clip.current?.replaceChildren(...regions.map(region=>{
         const {x,y,width,height,leftRadius,rightRadius}=region;
@@ -41,7 +57,9 @@ export function SharedWorkspaceBackground() {
       }));
     };
     const schedule=()=>{if(!frame)frame=requestAnimationFrame(measure);};
-    const resize=new ResizeObserver(schedule);
+    // ResizeObserver runs before paint. Waiting for another animation frame
+    // left a strip of the sidebar visible as the right or bottom edge grew.
+    const resize=new ResizeObserver(measure);
     const bind=()=>{
       resize.disconnect();resize.observe(shell);
       shell.querySelectorAll('.workspace-main,.file-panel-motion,.file-workspace,.sidebar-container,.settings-sidebar').forEach(node=>resize.observe(node));
@@ -51,8 +69,8 @@ export function SharedWorkspaceBackground() {
       if(records.some(record=>record.type==='attributes'||[...record.addedNodes,...record.removedNodes].some(node=>node instanceof Element&&(node.matches('.workspace-main,.file-panel-motion,.file-workspace,.sidebar-container,.settings-sidebar')||node.querySelector('.workspace-main,.file-panel-motion,.file-workspace,.sidebar-container,.settings-sidebar')))))bind();
     });
     mutations.observe(shell,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','data-focused','data-overlay']});
-    window.addEventListener('omp:appearance',schedule);bind();
-    return()=>{resize.disconnect();mutations.disconnect();cancelAnimationFrame(frame);window.removeEventListener('omp:appearance',schedule);};
+    window.addEventListener('omp:appearance',schedule);bind();measure();
+    return()=>{surface.style.clipPath=multiPaneClip;resize.disconnect();mutations.disconnect();cancelAnimationFrame(frame);window.removeEventListener('omp:appearance',schedule);};
   },[]);
   return <div ref={layer} className="shared-workspace-background" style={{clipPath:`url(#${id})`}} aria-hidden="true">
     <svg width="0" height="0"><defs><clipPath id={id} clipPathUnits="userSpaceOnUse" ref={clip}/></defs></svg>

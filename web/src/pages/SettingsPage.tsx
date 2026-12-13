@@ -1,3 +1,7 @@
+import { localMessage, useLanguage, tr } from "@/lib/language";
+import {LanguagePicker} from "../components/LanguagePicker";
+import {SurfaceSettings} from "../components/settings/AppearanceEditor";
+import { Notice } from "../components/ui/feedback";
 import {SettingsFilter} from "@/components/settings/SettingsHeading";
 import {useSmoothWheel} from "@/lib/use-smooth-wheel";
 import {DesktopWindowControls,dragDesktopWindow} from "../components/DesktopWindowControls";
@@ -10,7 +14,7 @@ import { ProviderAccounts, type LoginProvider } from '../components/settings/Pro
 import { parseLaunchArgs, formatLaunchArgs, validateGuiLaunchArgs } from '../../../shared/launch-args';
 import { SettingsMobileNavigation, SettingsNavigation, savedSettingsPanel, SETTINGS_ITEMS as ALL_ITEMS, type SettingsPanelId as PanelId } from "../components/settings/SettingsNavigation";
 import { ProviderIcon } from "../components/ProviderIcon";
-import { PanelSkeleton, ListSkeleton, ProviderSkeleton } from "@/components/ui/loading-shapes";
+import { PanelSkeleton, ProviderSkeleton, SettingsPanelFallback } from "@/components/ui/loading-shapes";
 import { Switch } from "@/components/ui/switch";
 import { Brand } from "../components/Brand";
 import { Agent, AgentHeader, AgentContent, AgentInstructions, AgentTools, AgentTool } from "@/components/ui/agent";
@@ -21,12 +25,13 @@ import UpdatesPanel, { AppVersion } from '../components/settings/UpdatesPanel';
 import { CustomProvidersPanel, ModelRolesPanel } from "../components/settings/ModelsPanel";
 import { ChatModelVisibility } from "../components/settings/ChatModelVisibility";
 import type { ChatPickerModel } from "../lib/model-visibility";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { SkeletonReveal, SettingsSkeleton } from "@/components/ui/skeleton-reveal";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { SkeletonReveal } from "@/components/ui/skeleton-reveal";
 import { api, get, post, put } from "../lib/api";
 import { fetchSettings, resetSetting, saveSetting, type Setting, type SettingsPayload } from "../lib/settings";
 import { Btn, Empty, Group } from "../components/settings/Controls";
 import { ConfigList } from "../components/settings/ConfigList";
+import { Tooltip, TooltipTrigger, TooltipContent } from "../components/ui/tooltip";
 import { SettingsHeading } from "../components/settings/SettingsHeading";
 import { McpPanel } from "../components/settings/McpPanel";
 import { SkillsPanel } from "../components/settings/SkillsPanel";
@@ -62,13 +67,13 @@ const PAGE_DESCRIPTIONS: Partial<Record<PanelId, string>> = {
   "mcp": "Connect tools and services to your agent.",
   "tools": "Manage the built-in tools available to new sessions.",
   "presets": "Choose the built-in features Pi should load for new conversations.",
-  "notifications": "Choose when you want desktop alerts from Oh My GUI.",
-  "interaction": "Set how Pi handles messages and interacts with your project.",
+  "notifications": "Manage language, layout, notifications and privacy.",
+  "interaction": "Choose when queued instructions reach Pi and how it recovers from interrupted requests.",
   "commands": "Choose which slash commands appear when you type / in chat.",
   "context": "Set how Pi summarizes long chats. The context limit comes from the model you choose.",
-  "shell": "Choose which shell runs local commands and how Pi starts it.",
+  "shell": "These defaults apply to Pi’s local tools. Package installation and CLI updates use separate commands.",
   "extensions": "Browse Pi packages from npm and manage your installations.",
-  "network": "Proxy, transport and timeout settings for provider requests.",
+
   "all": "Launch overrides take priority. Startup settings take effect after restarting the session."
 };
 
@@ -78,7 +83,7 @@ const TAB_PANELS: Partial<Record<PanelId, string>> = {
   interaction: "interaction",
   context: "context",
   shell: "shell",
-  network: "network",
+
   appearance: "appearance",
 };
 
@@ -114,6 +119,7 @@ const appearancePreviewProps: SettingsPageProps = {
 };
 
 export function SettingsPage(input: SettingsPageProps | { appearancePreview: true }) {
+  useLanguage();
   const preview = "appearancePreview" in input;
   const props = preview ? appearancePreviewProps : input;
   const { onBack, sidebarCollapsed, onToggleSidebar, chat, config, onConfigSaved, onSend, flags, setFlags, onRestart, info, onRefreshState, onRefreshModels } = props;
@@ -157,17 +163,22 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
     setRaw(config?.text ?? "");
   }, [config]);
 
+  const [settingsRevision, setSettingsRevision] = useState(0);
+  const [loadError, setLoadError] = useState("");
   useEffect(() => {
     if (preview) return;
+    let active = true;
     setLoading(true);
+    setLoadError("");
     fetchSettings()
-      .then(setPayload)
-      .catch((e) => setErr(String(e?.message ?? e)))
-      .finally(() => setLoading(false));
-  }, [preview]);
+      .then(value => { if (active) setPayload(value); })
+      .catch(e => { if (active) setLoadError(String(e?.message ?? e)); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [preview, settingsRevision]);
 
   const refreshProviders = useCallback(async () => {
-    if (providerView.current.panel !== "providers") return;
+    if (!["providers", "models"].includes(providerView.current.panel)) return;
     providerRequest.current?.abort();
     const controller = new AbortController();
     providerRequest.current = controller;
@@ -178,7 +189,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
       if (controller.signal.aborted) return;
       const next = response.providers ?? [];
       const signature = JSON.stringify(next.map(provider => [provider.id, provider.authenticated]));
-      if (lastProviderStatus.current !== undefined && lastProviderStatus.current !== signature) onRefreshModels();
+      if (lastProviderStatus.current !== undefined && lastProviderStatus.current !== signature && view.panel === "providers") onRefreshModels();
       lastProviderStatus.current = signature;
       setProviders(next);
       setProvidersError("");
@@ -188,8 +199,9 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
       if (!controller.signal.aborted) setProvidersLoading(false);
     }
   }, [onRefreshModels]);
-  useEffect(() => {
-    if (panel !== "providers") return;
+  useLayoutEffect(() => {
+    if (panel !== "providers" && panel !== "models") return;
+    if (panel === "models" && chat.loaded) onRefreshModels();
     setProvidersLoading(true);
     lastProviderStatus.current = undefined;
     void refreshProviders();
@@ -203,7 +215,10 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
       window.removeEventListener("focus", onReturn);
       document.removeEventListener("visibilitychange", onReturn);
     };
-  }, [panel, refreshProviders]);
+  }, [panel, refreshProviders, chat.loaded, chat.key, onRefreshModels]);
+  useEffect(() => {
+    if (chat.loaded && (panel === "models" || panel === "providers")) void refreshProviders();
+  }, [props.chatModels, refreshProviders]);
 
   const save = useCallback(async (key: string, value: unknown) => {
     setErr(null);
@@ -236,19 +251,48 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
 
   const settings: Setting[] = payload?.settings ?? [];
   const tab = TAB_PANELS[panel];
-  const tabSettings = useMemo(() => (tab ? settings.filter((s) => s.ui?.tab === tab && !["compaction","retry","retry.provider","branchSummary"].includes(s.key)) : []), [settings, tab]);
+  const tabSettings = useMemo(() => {
+    const groups:Record<string,string> = {
+      steeringMode:"During a response",followUpMode:"After a response",externalEditor:"Editing",defaultProjectTrust:"Project trust",
+      shellPath:"Command shell",shellCommandPrefix:"Command shell",npmCommand:"Package installation",selfUpdateCommand:"Pi CLI updates",
+      sessionDir:"Saved conversations",sessionShareDestination:"Sharing",
+    };
+    return settings.filter(s=>tab && (s.ui?.tab===tab ||
+      (tab==="interaction"&&s.key.startsWith("retry."))) &&
+      !["compaction","retry","retry.provider","branchSummary","doubleEscapeAction","treeFilterMode"].includes(s.key))
+      .map(s=>{
+        const group=groups[s.key] ?? (s.key.startsWith("branchSummary.")?"Branch summaries":
+          s.key.startsWith("compaction.")?"Automatic summaries":s.key.startsWith("retry.provider.")?"Provider retries":undefined);
+        return group?{...s,ui:{...s.ui,group}}:s;
+      });
+  }, [settings, tab]);
   const searching = !preview && q.trim().length > 0;
-  const current = ALL_ITEMS.find((i) => i.id === panel)?.label ?? "Settings";
-  const pageDescription = searching ? undefined : PAGE_DESCRIPTIONS[panel];
+  const current = tr(ALL_ITEMS.find((i) => i.id === panel)?.label ?? "Settings");
+  const pageDescription = searching ? undefined : tr(PAGE_DESCRIPTIONS[panel]||"");
+  const [packageCount,setPackageCount]=useState<number>();
   const usagePage = !searching && panel === "usage";
-  const pageHeading = <SettingsHeading level="h1" title={searching ? "Search results" : current} description={pageDescription} />;
+  const pageHeading = <SettingsHeading level="h1" title={searching ? tr("Search results") : panel==="extensions" && packageCount!==undefined ? <>{current} <span className="catalog-count">{packageCount.toLocaleString()}</span></> : current} description={pageDescription} />;
 
+  const settingsSearch = (
+        <div className="relative hidden w-full max-w-[300px] min-w-0 md:block">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={q}
+            disabled={preview}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder={tr("Search settings…")}
+            aria-label={tr("Search settings")}
+            className="h-9 rounded-xl border-0 bg-secondary/65 pl-8 text-[13px] shadow-none focus-visible:ring-2 focus-visible:ring-foreground/15"
+          />
+        </div>
+
+  );
   const selectPanel = (id: PanelId) => { if (!preview) transitionUpdate(() => { setPanel(id); setQ(""); }); };
 
   return (
     <div className="settings-layout relative isolate flex h-full min-h-0 min-w-0 flex-1">
-      <SharedWorkspaceBackground/>
-      <SettingsNavigation panel={panel} collapsed={sidebarCollapsed} onToggle={onToggleSidebar} onSelect={selectPanel} onBack={onBack} locked={preview}/>
+      {preview && <SharedWorkspaceBackground/>}
+      <SettingsNavigation search={settingsSearch} panel={panel} collapsed={sidebarCollapsed} onToggle={onToggleSidebar} onSelect={selectPanel} onBack={onBack} locked={preview}/>
 
       <main className="settings-main workspace-main relative isolate flex min-h-0 min-w-0 flex-1 flex-col bg-background">
       <header onMouseDown={dragDesktopWindow} className="settings-floating-toolbar flex items-center">
@@ -257,43 +301,28 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
           size="sm"
           disabled={preview}
           onClick={onBack}
-          aria-label="Back to workspace"
+          aria-label={tr("Back to workspace")}
           className="h-9 shrink-0 gap-2 rounded-xl text-muted-foreground md:hidden"
         >
-          <ArrowLeft className="size-4" /><span className="hidden sm:inline">Back to workspace</span>
+          <ArrowLeft className="size-4" /><span className="hidden sm:inline">{tr("Back to workspace")}</span>
         </Button>
 
-        <div className="relative hidden w-full max-w-[300px] min-w-0 md:block">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={q}
-            disabled={preview}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Search settings…"
-            aria-label="Search settings"
-            className="h-9 rounded-xl border-0 bg-secondary/65 pl-8 text-[13px] shadow-none focus-visible:ring-2 focus-visible:ring-foreground/15"
-          />
-        </div>
-
+        {sidebarCollapsed && settingsSearch}
         {/* mobile section picker */}
         <div className="ml-auto md:hidden">
           <SettingsMobileNavigation panel={panel} onSelect={selectPanel} locked={preview} />
         </div>
 
-        <Button variant="ghost" onClick={onRestart} disabled={preview} aria-label="Restart session" className="restart-session-button md:ml-auto h-9 rounded-xl"><RotateCcw className="size-3.5 shrink-0"/><span aria-hidden="true">Restart session</span></Button>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon" onClick={onRestart} disabled={preview} aria-label={tr("Restart session")} className="md:ml-auto">
+              <RotateCcw className="size-4"/>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">{tr("Restart session")}</TooltipContent>
+        </Tooltip>
         <DesktopWindowControls/>
       </header>
-      {(note || err) && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-1.5">
-          {note && <span className="truncate text-[11.5px] text-ok">{note}</span>}
-          {err && (
-            <span className="truncate text-[11.5px] text-destructive" title={err}>
-              {err}
-            </span>
-          )}
-        </div>
-      )}
-
 
         {/* content */}
         <ScrollArea className="flex-1 min-h-0" viewportRef={contentRef} viewportClassName="settings-content min-h-0 min-w-0">
@@ -305,29 +334,42 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
                   value={q}
                   disabled={preview}
                   onChange={(e) => setQ(e.target.value)}
-                  placeholder="Search settings…"
-                  aria-label="Search settings"
+                  placeholder={tr("Search settings…")}
+                  aria-label={tr("Search settings")}
                   className="h-8 pl-8 text-[12px]"
                 />
               </div>
             </div>
+            <Notice error={loadError} title={tr("Couldn’t load Pi settings")} retry={() => setSettingsRevision(n => n + 1)} />
+            <Notice error={err} text={note || undefined}/>
             {!usagePage && pageHeading}
 
-            <SkeletonReveal loading={loading && !payload && (searching || ["all", "interaction", "network", "shell", "context"].includes(panel))} skeleton={<PanelSkeleton panel={searching?"all":panel}/>} label="Loading settings">
+            <SkeletonReveal loading={(loading && !payload && (searching || ["all", "interaction", "network", "shell", "context"].includes(panel))) || (!searching && !chat.loaded && !chat.error && (panel === "models" || panel === "commands"))} skeleton={<PanelSkeleton panel={searching?"all":panel}/>} label={tr("Loading settings")}>
             <PageTransition id={searching?"search":panel} transition="fade" duration={160}>
-            <ErrorBoundary key={panel}><Suspense fallback={<>{usagePage && pageHeading}<PanelSkeleton panel={panel}/></>}>
+            <ErrorBoundary key={panel}><Suspense fallback={<SettingsPanelFallback panel={panel} heading={usagePage ? pageHeading : undefined}/>}>
             {searching ? (
-              <ConfigList settings={settings} query={q} onSave={save} onReset={reset} />
-            ) : panel === "runtime" ? (<RuntimePanel chatKey={chat.loaded ? chat.key : null}><details className="settings-card"><summary className="cursor-pointer py-3 text-sm">Launch configuration</summary><FlagsPanel flagDraft={flagDraft} setFlagDraft={setFlagDraft} onSave={() => { try { setFlags(validateGuiLaunchArgs(parseLaunchArgs(flagDraft))); onRestart(); } catch (error:any) { setErr(error.message); } }} /></details></RuntimePanel>
+              !loadError && <ConfigList settings={settings} query={q} clearSearch={() => setQ("")} onSave={save} onReset={reset} />
+            ) : panel === "runtime" ? (<RuntimePanel chatKey={chat.loaded ? chat.key : null}><details className="settings-card"><summary className="cursor-pointer py-3 text-sm">{tr("Network & connections")}</summary>
+            <p className="mb-3 text-sm text-muted-foreground">{tr("Proxy, transport and timeout settings for provider requests.")}</p>
+            <ConfigList settings={settings.filter(s=>s.ui?.tab==="network" && !s.key.startsWith("retry"))} onSave={save} onReset={reset} hideAdvanced />
+            </details><details className="settings-card"><summary className="cursor-pointer py-3 text-sm">{tr("Launch configuration")}</summary><FlagsPanel flagDraft={flagDraft} setFlagDraft={setFlagDraft} onSave={() => { try { setFlags(validateGuiLaunchArgs(parseLaunchArgs(flagDraft))); onRestart(); } catch (error:any) { setErr(error.message); } }} /></details></RuntimePanel>
             ) : panel === "updates" ? (<UpdatesPanel/>
             ) : panel === "native" ? (<NativeManager cwd={info?.cwd || ''}/>
             ) : panel === "usage" ? (<UsagePanel title={current} description={pageDescription} />
             ) : panel === "routing" ? (<RoutingPanel chatKey={chat.loaded ? chat.key : null} />
-            ) : panel === "extensions" ? (<ExtensionsPanel cwd={info?.cwd || ""} projectPath={info?.projectPath} onRestart={onRestart} />
+            ) : panel === "extensions" ? (<ExtensionsPanel onPresets={() => selectPanel("presets")} onCount={setPackageCount} cwd={info?.cwd || ""} projectPath={info?.projectPath} onRestart={onRestart} />
             ) : panel === "context-files" ? (<ContextFilesPanel flags={flags} setFlags={next=>{setFlags(next);setFlagDraft(formatLaunchArgs(next))}} cwd={info?.cwd || ""} onRestart={onRestart} chatKey={chat.loaded ? chat.key : null} />
             ) : panel === "capabilities" ? (<CapabilitiesPanel chatKey={chat.loaded ? chat.key : null} />
-            ) : panel === "models" ? (<div className="settings-stack"><ChatModelVisibility models={props.chatModels} hidden={props.hiddenChatModels} onChange={props.onChatModelsVisibilityChange}/><ModelRolesPanel settingsLoading={loading && !payload} chatKey={chat.loaded ? chat.key : null} settings={settings} onSave={save} /><ConfigList settings={tabSettings.filter(s=>s.key!=="modelRoles")} onSave={save} onReset={reset} /></div>
-            ) : panel === "notifications" ? (isDesktopHost() ? <DesktopNotificationSettings/> : <div className="settings-card">Notification controls are available in the desktop app.</div>
+            ) : panel === "models" ? (<div className="settings-stack"><ChatModelVisibility models={props.chatModels} providers={providers} connect={() => selectPanel("providers")} hidden={props.hiddenChatModels} onChange={props.onChatModelsVisibilityChange}/><ModelRolesPanel settingsLoading={loading && !payload} models={props.chatModels} settings={settings} onSave={save} /><ConfigList settings={tabSettings.filter(s=>s.key!=="modelRoles")} onSave={save} onReset={reset} /></div>
+            ) : panel === "notifications" ? (<div className="settings-stack">
+              <section className="settings-card settings-card-row">
+                <label className="settings-heading-title" htmlFor="interface-language">{tr("Interface language")}</label>
+                <LanguagePicker/>
+              </section>
+              <SurfaceSettings/>
+              {isDesktopHost() && <DesktopNotificationSettings/>}
+              <ConfigList settings={settings.filter(s=>["enableAnalytics","notices.cacheMisses","notices.cacheWarming","notices.compactionCosts","notices.reasoningDrops","warnings.anthropicExtraUsage"].includes(s.key))} onSave={save} onReset={reset}/>
+            </div>
             ) : panel === "presets" ? (<PresetSettings onApplied={()=>{if(chat.loaded)setPendingReload(chat.key)}} pending={pendingReload!==null} />
             ) : panel === "flags" ? (
               <FlagsPanel
@@ -341,7 +383,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
                 }}
               />
             ) : panel === "providers" ? (
-              <div className="settings-stack"><RuntimeOutput outputs={[]} links={chat.authLinks} /><CustomProvidersPanel onRestart={onRestart} /><ProvidersPanel
+              <div className="settings-stack"><RuntimeOutput outputs={[]} links={chat.authLinks} /><ProvidersPanel chatKey={chat.loaded ? chat.key : undefined}
                 key={chat.key}
               providers={providers}
               onCredentialsChanged={() => { void refreshProviders(); onRefreshModels(); }}
@@ -350,13 +392,13 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
                 settings={settings.filter((s) => s.ui?.tab === "providers")}
                 onSave={save}
                 onReset={reset}
-              /></div>
+              /><CustomProvidersPanel onRestart={onRestart} /></div>
             ) : panel === "tools" ? (
               <ToolsPanel settingsLoading={loading && !payload} settings={settings} chatKey={chat.loaded ? chat.key : null} onSave={save} onReset={reset} />
             ) : panel === "skills" ? (
               <SkillsPanel cwd={info?.cwd ?? ""} settingsLoading={loading && !payload} settings={settings} onSave={save} onReset={reset} />
             ) : panel === "mcp" ? (
-              <McpPanel cwd={info?.cwd ?? ""} projectPath={info?.projectPath} onRestart={onRestart} />
+              <McpPanel key={chat.state?.sessionId ?? "pending"} chatKey={chat.key} sessionId={chat.state?.sessionId} cwd={info?.cwd ?? ""} projectPath={info?.projectPath} onRestart={onRestart} />
             ) : panel === "commands" ? (
               <CommandsPanel
                 commands={chat.commands ?? []} refreshCommands={onRefreshState} chatKey={chat.loaded?chat.key:null}
@@ -386,11 +428,23 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
             ) : tab ? (
               <div className="settings-stack">
                 {panel === "appearance" && <AppearancePanel />}
+                {panel === "shell" && <section className="settings-card settings-card-stack command-execution">
+                  <h2 className="settings-heading-title">{tr("How commands run")}</h2>
+                  <p className="text-sm text-muted-foreground">{tr("Commands run in the project folder as your user. Leave the shell path empty to use the system shell. The prefix runs before every agent command.")}</p>
+                  <div className="flex flex-wrap items-center gap-2 text-sm"><code className="rounded-lg bg-secondary px-3 py-2">{String(settings.find(s=>s.key==="shellPath")?.value||tr("System shell"))}</code> →
+                  {settings.find(s=>s.key==="shellCommandPrefix")?.value ? <><code className="rounded-lg bg-secondary px-3 py-2 break-all">{String(settings.find(s=>s.key==="shellCommandPrefix")?.value)}</code> → </>:null}
+                  <span>{tr("Agent command")}</span></div>
+                </section>}
 
-                {panel === "appearance" ? <details className="harness-display-settings"><summary className="cursor-pointer py-3 text-[13px] text-muted-foreground">Harness display settings</summary>{preview ? <Empty>Available when a local Pi runtime is connected.</Empty> : <ConfigList settings={tabSettings} onSave={save} onReset={reset} hideAdvanced />}</details> : <ConfigList settings={tabSettings} onSave={save} onReset={reset} hideAdvanced />}
+                {panel === "shell" ? <>
+                  <ConfigList settings={tabSettings.filter(s=>s.key==="shellPath"||s.key==="shellCommandPrefix")} onSave={save} onReset={reset}/>
+                  <details className="settings-card"><summary className="cursor-pointer py-2 text-sm">{tr("Package and CLI commands")}</summary>
+                    <ConfigList settings={tabSettings.filter(s=>s.key!=="shellPath"&&s.key!=="shellCommandPrefix")} onSave={save} onReset={reset}/>
+                  </details>
+                </> : panel === "appearance" ? <details className="harness-display-settings"><summary className="cursor-pointer py-3 text-[13px] text-muted-foreground">{tr("Harness display settings")}</summary>{preview ? <Empty>{tr("Available when a local Pi runtime is connected.")}</Empty> : <ConfigList settings={tabSettings} onSave={save} onReset={reset} hideAdvanced />}</details> : <ConfigList settings={tabSettings} onSave={save} onReset={reset} hideAdvanced />}
               </div>
             ) : (
-              <Empty>Nothing here.</Empty>
+              <Empty title={tr("No options for this section")}>{tr("Choose another section or search for a setting by name.")}</Empty>
             )}
             </Suspense></ErrorBoundary></PageTransition>
             </SkeletonReveal>
@@ -405,7 +459,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
 
 function PresetSettings({onApplied,pending}:{onApplied:()=>void;pending:boolean}){
   const state=usePiPresets(onApplied);
-  return <section className="settings-card settings-card-stack"><PiPresets state={state}/>{pending && <p role="status">This session will reload when the current turn finishes.</p>}</section>;
+  return <section className="settings-card settings-card-stack"><PiPresets state={state}/>{pending && <p role="status">{tr("This session will reload when the current turn finishes.")}</p>}</section>;
 }
 
 function FlagsPanel({
@@ -420,31 +474,25 @@ function FlagsPanel({
   return (
     <div className="settings-card-stack">
       <p className="max-w-[70ch] text-[12.5px] leading-relaxed text-muted-foreground">
-        Extra launch arguments passed to the Pi SDK session when it starts. Quote paths or values containing spaces.
-        Changing them restarts the current session (the transcript stays on disk).
+        {tr("Extra launch arguments passed to the Pi SDK session when it starts. Quote paths or values containing spaces. Changing them restarts the current session (the transcript stays on disk).")}
       </p>
       <Textarea
         value={flagDraft}
         onChange={(e) => setFlagDraft(e.target.value)}
         rows={4}
         spellCheck={false}
-        placeholder="--approval-mode write --no-lsp --tools read,bash,edit,write"
+        placeholder={tr("--tools read,bash,edit,write")}
         className="resize-y font-mono text-[12.5px]"
       />
       <Btn tone="primary" onClick={onSave}>
-        save &amp; restart session
+        {tr("save & restart session")}
       </Btn>
-      <div className="space-y-1 settings-card font-mono text-[11.5px] text-muted-foreground">
+      <div className="space-y-1 settings-card font-mono text-xs text-muted-foreground">
         {[
-          "--approval-mode always-ask|always-ask-cached|write|yolo",
-          "--auto-approve",
           "--tools read,bash,edit,write",
-          "--no-tools / --no-lsp / --no-skills / --no-extensions",
+          "--no-tools / --no-mcp / --no-skills / --no-extensions",
           "--thinking off|low|medium|high|xhigh|max",
-          "--advisor  (passive review runtime)",
-          "--plan-yolo / --prewalk",
-          "--max-cost 5 / --max-time 30m",
-          "--session-dir <path> / --no-session",
+          "--no-session",
           "--model openai/gpt-5.2  --provider <id>",
         ].map((l) => (
           <div key={l}>{l}</div>
@@ -455,6 +503,7 @@ function FlagsPanel({
 }
 
 function ProvidersPanel({
+  chatKey,
   providers,
   onCredentialsChanged,
   loading,
@@ -463,6 +512,7 @@ function ProvidersPanel({
   onSave,
   onReset,
 }: {
+  chatKey?: string;
   providers: LoginProvider[];
   onCredentialsChanged: () => void;
   loading:boolean;
@@ -472,16 +522,20 @@ function ProvidersPanel({
   onReset: (key: string) => void;
 }) {
   const [filter,setFilter]=useState("");
+  const visible = providers.filter(p => `${p.name} ${p.id} ${p.oauth ? p.loginLabel : ""}`.toLowerCase().includes(filter.trim().toLowerCase()));
   return (
-    <div className="settings-card-stack"><SettingsHeading title="Provider accounts"/><div className="settings-toolbar"><SettingsFilter value={filter} onChange={e=>setFilter(e.target.value)} aria-label="Filter providers" placeholder="Find a provider…"/></div>
-      <SkeletonReveal loading={loading} skeleton={<ProviderSkeleton/>} label="Loading provider accounts"><div className="settings-card-stack">
-        {providers.filter(p=>`${p.name} ${p.id}`.toLowerCase().includes(filter.toLowerCase())).map((p) => (
-          <ProviderAccounts key={p.id} provider={p} onCredentialsChanged={onCredentialsChanged} />
+    <div className="settings-card-stack"><SettingsHeading title={tr("Provider accounts")}/><div className="settings-toolbar"><SettingsFilter value={filter} onChange={e=>setFilter(e.target.value)} aria-label={tr("Filter providers")} placeholder={tr("Find a provider…")}/></div>
+      <SkeletonReveal loading={loading} skeleton={<ProviderSkeleton/>} label={tr("Loading provider accounts")}><div className={filter.trim()?"provider-results":"provider-grid"}>
+        {visible.map((p) => (
+          <ProviderAccounts key={p.id} provider={p} chatKey={chatKey} onCredentialsChanged={onCredentialsChanged} />
         ))}
-        {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}{!loading&&!error&&providers.length===0&&<Empty>No providers available.</Empty>}
+        <Notice error={error} title={tr("Couldn’t load providers")} retry={onCredentialsChanged}/>
+        {!loading && !error && !visible.length && (filter.trim() ?
+          <Empty search title={tr("No matching providers")} action={{label: "Clear search", onClick: () => setFilter("")}}>{tr("Search by provider name or ID.")}</Empty> :
+          <Empty title={tr("No provider accounts yet")}>{tr("Add a custom API provider below or install a provider extension.")}</Empty>)}
       </div></SkeletonReveal>
-      <p className="text-[11px] text-muted-foreground">
-        Provider auth lives in <span className="font-mono">~/.pi/agent/auth.json</span>. Keep it private; environment credentials are managed outside the GUI.
+      <p className="text-xs text-muted-foreground">
+        {tr("Provider auth lives in")} <span className="font-mono">{tr("~/.pi/agent/auth.json")}</span>. {tr("Keep this file private. Environment credentials are managed outside Oh My GUI.")}
       </p>
       <ConfigList settings={settings} onSave={onSave} onReset={onReset} hideAdvanced />
     </div>
@@ -525,7 +579,7 @@ function RawConfigPanel({
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2">
-        <span className="truncate font-mono text-[11.5px] text-muted-foreground">{cfg?.path}</span>
+        <span className="truncate font-mono text-xs text-muted-foreground">{cfg?.path}</span>
         <ToggleGroup
           type="single"
           value={mode}
@@ -534,11 +588,11 @@ function RawConfigPanel({
           size="sm"
           className="ml-auto"
         >
-          <ToggleGroupItem value="form" className="px-2 text-[11.5px]">
-            form
+          <ToggleGroupItem value="form" className="px-2 text-xs">
+            {tr("form")}
           </ToggleGroupItem>
-          <ToggleGroupItem value="yaml" className="px-2 text-[11.5px]">
-            yaml
+          <ToggleGroupItem value="yaml" className="px-2 text-xs">
+            {tr("yaml")}
           </ToggleGroupItem>
         </ToggleGroup>
       </div>
@@ -553,21 +607,21 @@ function RawConfigPanel({
           />
           <div className="flex gap-2">
             <Btn tone="primary" onClick={() => saveConfig({ text: raw })} disabled={saving}>
-              {saving ? "saving…" : "save yaml"}
+              {saving ? tr("saving…") : tr("save yaml")}
             </Btn>
-            <Btn onClick={() => setRaw(cfg?.text ?? "")}>revert</Btn>
+            <Btn onClick={() => setRaw(cfg?.text ?? "")}>{tr("revert")}</Btn>
           </div>
         </>
       ) : (
         <>
           <ConfigTree value={cfg?.data ?? {}} onChange={(data) => setCfg({ ...cfg, data })} />
           <Btn tone="primary" onClick={() => saveConfig({ data: cfg?.data ?? {} })} disabled={saving}>
-            {saving ? "saving…" : "save settings"}
+            {saving ? tr("saving…") : tr("save settings")}
           </Btn>
         </>
       )}
-      <p className="text-[11px] text-muted-foreground">
-        This is the raw <span className="font-mono">settings.json</span> file. The typed settings above write to the same file.
+      <p className="text-xs text-muted-foreground">
+        {tr("This is the raw")} <span className="font-mono">settings.json</span> {tr("file. The typed settings above write to the same file.")}
       </p>
     </div>
   );
@@ -592,16 +646,21 @@ function AboutPanel() {
   ];
   return (
     <section className="font-sans">
+      {isDesktopHost() && <div className="settings-card mb-5 flex items-center justify-between gap-4">
+        <div><h2 className="text-sm font-medium">{tr("Getting started")}</h2>
+          <p className="mt-1 text-xs text-muted-foreground">{tr("Review your Pi tools, theme, notifications and provider setup.")}</p></div>
+        <Button variant="outline" onClick={() => window.dispatchEvent(new Event("omp:open-setup"))}>{tr("Open setup")}</Button>
+      </div>}
       <div className="flex items-baseline justify-between gap-3">
-        <h2 className="settings-heading-title">Credits</h2>
+        <h2 className="settings-heading-title">{tr("Credits")}</h2>
         <AppVersion compact />
       </div>
-      <p className="mb-4 mt-2 text-sm text-muted-foreground">The libraries and creators behind this workspace.</p>
+      <p className="mb-4 mt-2 text-sm text-muted-foreground">{tr("The libraries and creators behind this workspace.")}</p>
       <div className="settings-card settings-card-list divide-y divide-border">
         {credits.map(([name, description, url]) => (
           <a key={name} href={url} target="_blank" rel="noreferrer" className="flex flex-wrap items-center justify-between gap-2 py-4 text-[13px] hover:text-foreground">
             <span className="font-medium text-foreground">{name}</span>
-            <span className="text-xs text-muted-foreground">{description}</span>
+            <span className="text-xs text-muted-foreground">{localMessage(description)}</span>
           </a>
         ))}
       </div>
@@ -620,8 +679,8 @@ function ConfigTree({ value, onChange, path = "" }: { value: any; onChange: (v: 
         <div key={k} className="settings-card">
           <div className="flex items-center gap-2">
             <span className="font-mono text-[12px] text-fog-300">{k}</span>
-            <span className="text-[10.5px] text-muted-foreground">
-              {Array.isArray(v) ? `array(${v.length})` : v === null ? "null" : typeof v}
+            <span className="text-xs text-muted-foreground">
+              {Array.isArray(v) ? `array(${v.length})` : v === null ? tr("null") : typeof v}
             </span>
             <Button
               variant="ghost"
@@ -631,9 +690,9 @@ function ConfigTree({ value, onChange, path = "" }: { value: any; onChange: (v: 
                 delete next[k];
                 onChange(next);
               }}
-              className="ml-auto h-6 px-1.5 text-[10.5px] font-normal text-muted-foreground hover:text-destructive"
+              className="ml-auto h-6 px-1.5 text-xs font-normal text-muted-foreground hover:text-destructive"
             >
-              remove
+              {tr("remove")}
             </Button>
           </div>
           <div className="mt-1.5">
@@ -653,9 +712,9 @@ function ConfigTree({ value, onChange, path = "" }: { value: any; onChange: (v: 
           if (!key) return;
           onChange({ ...value, [key]: isArray ? [] : "" });
         }}
-        className="h-7 border-dashed text-[11px] font-normal"
+        className="h-7 border-dashed text-xs font-normal"
       >
-        + add key
+        {tr("+ add key")}
       </Button>
     </div>
   );
@@ -668,7 +727,7 @@ function PrimitiveInput({ value, onChange }: { value: any; onChange: (v: any) =>
         variant={value ? "default" : "outline"}
         size="sm"
         onClick={() => onChange(!value)}
-        className="h-6 px-2 text-[11px] font-mono"
+        className="h-6 px-2 text-xs font-mono"
       >
         {String(value)}
       </Button>

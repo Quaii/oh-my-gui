@@ -1,3 +1,4 @@
+import { tr } from "@/lib/language";
 // Source: Rare UI official registry, github-activity.
 "use client";
 
@@ -643,7 +644,7 @@ const GitHubActivity = ({
                 aria-expanded={open}
                 aria-controls={`${uid}-panel`}
                 aria-label={
-                  open ? "Hide top repositories" : "Show top repositories"
+                  open ? tr("Hide top repositories") : tr("Show top repositories")
                 }
                 className="grid size-7 shrink-0 place-items-center rounded-full bg-card"
               >

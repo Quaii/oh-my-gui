@@ -1,3 +1,4 @@
+import { localMessage, tr } from "@/lib/language";
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Check, Copy, Download, LoaderCircle } from "lucide-react";
 import { DesktopSetupFrame } from "./DesktopSetupFrame";
@@ -51,10 +52,8 @@ export function DesktopInstaller() {
       .catch((error) => setError(error.message));
   useEffect(() => {
     void load();
+    return revealDesktop("installer");
   }, []);
-  useEffect(() => {
-    if (status || error) return revealDesktop("installer");
-  }, [status, error]);
 
   useEffect(() => {
     if (!busy) return;
@@ -100,10 +99,10 @@ export function DesktopInstaller() {
     ? "This window will close when the current installation step finishes."
     : busy
       ? status?.progress?.stage === "package" && verified !== null
-        ? `Checking package: ${verified}%`
+        ? `${tr("Checking package:")} ${verified}%`
         : status?.progress?.detail || "Starting installation…"
       : status?.progress?.runtimeVersion
-        ? `Pi ${status.progress.runtimeVersion} verified`
+        ? status.progress.runtimeWarning || `Pi ${status.progress.runtimeVersion} · ${tr("Verified")}`
         : "";
 
   async function close() {
@@ -163,13 +162,13 @@ export function DesktopInstaller() {
       >
         <section>
           <h1 id="installer-title">
-            {status?.installed ? copy.done : copy.start}
+            {status?.installed ? localMessage(copy.done) : localMessage(copy.start)}
           </h1>
           <p>
             {status?.installed
-              ? freshInstall ? "Choose your Pi tools and connect a provider." : "Oh My GUI is ready to open."
-              : freshInstall ? "Setup downloads Pi and its tools for your Windows account."
-                : "Setup installs Pi if needed. Your Oh My Pi data stays in place."}
+              ? freshInstall ? tr("Choose your Pi tools and connect a provider.") : tr("Oh My GUI is ready to open.")
+              : freshInstall ? tr("Setup checks for the latest compatible Pi and installs it for your Windows account.")
+                : tr("Setup checks for Pi updates and installs them. Your chats and settings stay in place.")}
           </p>
           <div className="desktop-setup-inset desktop-installer-progress">
             <div className="flex items-center gap-3">
@@ -182,40 +181,40 @@ export function DesktopInstaller() {
               )}
               <h2>
                 {exitQueued
-                  ? "Finishing safely…"
+                  ? tr("Finishing safely…")
                   : busy
-                    ? steps[current]
+                    ? localMessage(steps[current])
                     : status?.installed
-                      ? "Installed in"
-                      : freshInstall ? "Install location" : "Current install location"}
+                      ? tr("Installed in")
+                      : freshInstall ? tr("Install location") : tr("Current install location")}
               </h2>
             </div>
-            <p className="line-clamp-2 wrap-anywhere select-text" title={status?.destination}>
-              {status?.destination || "Checking installation location…"}
+            <p className="desktop-path" title={status?.destination}>
+              {status?.destination || tr("Checking installation location…")}
             </p>
-            {status && <p>Version {!status.installed && status.previousVersion && status.previousVersion !== status.version
+            {status && <p>{tr("Version")} {!status.installed && status.previousVersion && status.previousVersion !== status.version
               ? `${status.previousVersion} → ${status.version}` : status.version}</p>}
-            {installDetail && <p className="line-clamp-2 wrap-anywhere" title={installDetail}>{installDetail}</p>}
+            {installDetail && <p className="wrap-anywhere" title={localMessage(installDetail)}>{localMessage(installDetail)}</p>}
             {(started || status?.installed) && (
               <div className="mt-2 space-y-1" aria-live="polite">
                 <div className="flex justify-between text-xs text-muted-foreground">
-                  <span>Installation stages completed</span>
+                  <span>{tr("Installation stages completed")}</span>
                   <span>
-                    {current} of {INSTALL_STEPS.length - 1}
+                    {current} {tr("of")} {INSTALL_STEPS.length - 1}
                   </span>
                 </div>
                 <div
                   role="progressbar"
-                  aria-label="Installation stages completed"
+                  aria-label={tr("Installation stages completed")}
                   aria-valuemin={0}
                   aria-valuemax={INSTALL_STEPS.length - 1}
                   aria-valuenow={current}
                   className="h-1.5 overflow-hidden rounded bg-primary/20"
                 >
                   <div
-                    className="h-full bg-primary"
+                    className="h-full origin-left bg-primary"
                     style={{
-                      width: (current / (INSTALL_STEPS.length - 1)) * 100 + "%",
+                      transform: `scaleX(${current / (INSTALL_STEPS.length - 1)})`,
                     }}
                   />
                 </div>
@@ -225,10 +224,10 @@ export function DesktopInstaller() {
         </section>
         {installerError && (
           <div className="desktop-installer-error">
-            <p role="alert" className="line-clamp-2 wrap-anywhere" title={installerError}>{installerError}</p>
+            <p role="alert" className="line-clamp-2 wrap-anywhere" title={localMessage(installerError)}>{localMessage(installerError)}</p>
             <Button variant="ghost" size="icon-sm" className="shrink-0"
-              aria-label={copiedError === installerError ? "Error details copied" : "Copy error details"}
-              title={copiedError === installerError ? "Copied" : "Copy error details"}
+              aria-label={copiedError === installerError ? tr("Error details copied") : tr("Copy error details")}
+              title={copiedError === installerError ? tr("Copied") : tr("Copy error details")}
               onClick={() => void navigator.clipboard.writeText(installerError).then(
                 () => setCopiedError(installerError),
                 () => setCopiedError(""),
@@ -240,7 +239,7 @@ export function DesktopInstaller() {
         <footer>
           {!status && error ? (
             <Button variant="outline" onClick={() => void load()}>
-              Retry
+              {tr("Retry")}
             </Button>
           ) : (
             <Button
@@ -251,11 +250,11 @@ export function DesktopInstaller() {
             >
               {busy
                 ? status?.installed
-                  ? "Opening…"
-                  : copy.busy
+                  ? tr("Opening…")
+                  : localMessage(copy.busy)
                 : status?.installed
-                  ? launchLabel
-                  : copy.start}
+                  ? localMessage(launchLabel)
+                  : localMessage(copy.start)}
               <ArrowRight className="size-4" />
             </Button>
           )}
@@ -263,16 +262,16 @@ export function DesktopInstaller() {
       </DesktopSetupFrame>
       <Dialog open={confirmAppClose && !confirmExit} onOpenChange={setConfirmAppClose}>
         <DialogContent className="desktop-installer-confirm" showCloseButton={false}>
-          <DialogTitle>Close Oh My GUI to continue?</DialogTitle>
+          <DialogTitle>{tr("Close Oh My GUI to continue?")}</DialogTitle>
           <DialogDescription>
-            This will end your current session and stop any running work. Save any unsaved changes before continuing.
+            {tr("Closing the app will interrupt running tasks and discard unsaved changes. Cancel to save your work or wait for tasks to finish.")}
           </DialogDescription>
           <DialogFooter>
-            <Button variant="outline" autoFocus onClick={() => setConfirmAppClose(false)}>Cancel</Button>
+            <Button variant="outline" autoFocus onClick={() => setConfirmAppClose(false)}>{tr("Cancel")}</Button>
             <Button onClick={() => {
               setConfirmAppClose(false);
               void action("install", true);
-            }}>Close Oh My GUI and continue</Button>
+            }}>{tr("Close Oh My GUI and continue")}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -282,14 +281,14 @@ export function DesktopInstaller() {
           showCloseButton={false}
         >
           <DialogTitle>
-            {busy ? "Close when finished?" : "Exit installer?"}
+            {busy ? tr("Close when finished?") : tr("Exit installer?")}
           </DialogTitle>
           <DialogDescription>
             {busy
-              ? "The installer will close after this step finishes. Oh My GUI won’t open."
+              ? tr("The installer will close after this step finishes. Oh My GUI won’t open.")
               : status?.installed
-                ? "Oh My GUI is installed. Close this window without opening setup?"
-                : "Exit the installer? You can run it again to retry."}
+                ? tr("Oh My GUI is installed. Close this window without opening setup?")
+                : tr("Exit the installer? You can run it again to retry.")}
           </DialogDescription>
           <DialogFooter>
             <Button
@@ -297,10 +296,10 @@ export function DesktopInstaller() {
               autoFocus
               onClick={() => setConfirmExit(false)}
             >
-              {busy ? "Keep installing" : "Stay here"}
+              {busy ? tr("Keep installing") : tr("Stay here")}
             </Button>
             <Button onClick={confirmClose}>
-              {busy ? "Finish and exit" : "Exit installer"}
+              {busy ? tr("Finish and exit") : tr("Exit installer")}
             </Button>
           </DialogFooter>
         </DialogContent>

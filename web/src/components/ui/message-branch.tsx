@@ -1,3 +1,4 @@
+import { tr } from "@/lib/language";
 // Source: user-supplied shadcn.io manual component.
 "use client";
 
@@ -196,7 +197,7 @@ export const MessageBranchSelector = (props: MessageBranchSelectorProps) => {
   return items.length > 1 ? (
     // biome-ignore lint/a11y/useSemanticElements: a row of buttons, not a form's fieldset.
     <div
-      aria-label="Versions"
+      aria-label={tr("Versions")}
       className={cn(
         "inline-flex w-fit shrink-0 items-center gap-0.5 text-muted-foreground data-[from=user]:ms-auto",
         className
@@ -221,7 +222,7 @@ export const MessageBranchPrevious = (props: ButtonProps) => {
 
   return (
     <Button
-      aria-label="Previous version"
+      aria-label={tr("Previous version")}
       className={cn("text-muted-foreground hover:text-foreground", className)}
       data-slot="message-branch-previous"
       disabled={items.length < 2}
@@ -249,7 +250,7 @@ export const MessageBranchNext = (props: ButtonProps) => {
 
   return (
     <Button
-      aria-label="Next version"
+      aria-label={tr("Next version")}
       className={cn("text-muted-foreground hover:text-foreground", className)}
       data-slot="message-branch-next"
       disabled={items.length < 2}

@@ -1,3 +1,4 @@
+import { tr } from "@/lib/language";
 import * as React from "react"
 import {
   AnimatePresence,
@@ -304,7 +305,7 @@ const ScrollProgress = ({
                 key="pill"
                 type="button"
                 onClick={() => setOpen(true)}
-                aria-label="Show sections"
+                aria-label={tr("Show sections")}
                 className="absolute inset-0 flex items-center gap-2.5 py-1.5 pl-2 pr-4"
                 initial={{
                   opacity: 0,

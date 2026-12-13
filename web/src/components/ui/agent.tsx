@@ -1,3 +1,4 @@
+import { tr } from "@/lib/language";
 // User-supplied shadcn.io Agent source; schema renderer adapted to Rare UI CodeBlock.
 "use client";
 
@@ -180,7 +181,7 @@ export const AgentTool = (props: AgentToolProps) => {
       {...rest}
     >
       <AccordionTrigger className="items-center gap-2 rounded-none px-3 py-2 text-sm hover:no-underline focus-visible:ring-inset">
-        {tool.description ?? "No description"}
+        {tool.description ?? tr("No description")}
       </AccordionTrigger>
       <AccordionContent className="px-3 pb-3">
         <AgentSchema

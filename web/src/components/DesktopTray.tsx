@@ -1,17 +1,12 @@
+import { localMessage, tr } from "@/lib/language";
 import { useEffect, useState } from "react";
 import { Button } from "./ui/button";
 import { get, post } from "../lib/api";
 import { applyThemeImmediately, getTheme } from "../lib/theme";
-import {
-  ArrowUpRight,
-  Settings2 as Settings,
-  MessagesSquare,
-  Activity,
-  LogOut,
-  RefreshCw,
-} from "./NavigationIcons";
+import { ArrowUpRight, Settings2 as Settings, LogOut, RefreshCw, Plus, MessageCircleQuestion } from "lucide-react";
+import { Brand } from "./Brand";
 
-type Chat = { key?: string; path?: string; name: string };
+type Chat = { key?: string; path?: string; name: string; waiting?: boolean; cwd?: string };
 type TrayData = { recent: Chat[]; running: Chat[] };
 export function DesktopTray() {
   const [data, setData] = useState<TrayData | null>(null),
@@ -23,7 +18,10 @@ export function DesktopTray() {
       applyThemeImmediately(getTheme());
       window.dispatchEvent(new Event("omp:appearance"));
     };
+    let refreshing = false, ready = false;
     const refresh = async () => {
+      if (refreshing) return;
+      refreshing = true;
       theme();
       try {
         const next = await get<TrayData>("/api/desktop/tray");
@@ -34,10 +32,11 @@ export function DesktopTray() {
       } catch (error: any) {
         if (active) setError(error.message);
       } finally {
-        if (active)
-          void post("/api/desktop/tray-action", { action: "ready" }).catch(
-            () => {},
-          );
+        if (active && !ready) {
+          await post("/api/desktop/tray-action", { action: "ready" })
+            .then(() => { ready = true; }).catch(() => {});
+        }
+        refreshing = false;
       }
     };
     const escape = (event: KeyboardEvent) => {
@@ -45,8 +44,8 @@ export function DesktopTray() {
         void post("/api/desktop/tray-action", { action: "dismiss" });
     };
     const timer = setInterval(() => {
-      if (document.hasFocus()) void refresh();
-    }, 5000);
+      if (!ready || document.hasFocus()) void refresh();
+    }, 2500);
     void refresh();
     window.addEventListener("omp:tray-open", refresh);
     window.addEventListener("storage", theme);
@@ -74,71 +73,58 @@ export function DesktopTray() {
       setBusy(false);
     }
   }
+  const waiting = data?.running.filter(chat => chat.waiting) ?? [];
+  const active = data?.running.filter(chat => !chat.waiting) ?? [];
+  const groups = [
+    { title: "Needs input", list: waiting },
+    { title: "Running", list: active },
+    { title: "Recent chats", list: data?.recent || [] },
+  ];
   return (
-    <main className="desktop-tray" aria-label="Oh My GUI tray menu">
-      {error && (
-        <div
-          role="alert"
-          className="m-3 rounded-lg border p-3 text-xs text-destructive"
-        >
-          {error}
-          <button
-            className="mt-2 flex gap-2 text-foreground"
-            onClick={() => window.dispatchEvent(new Event("omp:tray-open"))}
-          >
-            <RefreshCw className="size-3" />
-            Retry
-          </button>
-        </div>
-      )}
+    <main className="desktop-tray" aria-label={tr("Oh My GUI tray menu")}>
+      <header>
+        <button disabled={busy} onClick={() => action("show")} aria-label={tr("Open Oh My GUI")}>
+          <Brand className="size-5" />Oh My GUI
+        </button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => action("new")}>
+          <Plus className="size-4" />{tr("New chat")}
+        </Button>
+      </header>
       <div className="desktop-tray-lists">
-        {(["running", "recent"] as const).map((group) => (
-          <section
-            key={group}
-            aria-label={
-              group === "running" ? "Running sessions" : "Recent chats"
-            }
+        {error && (
+          <div
+            role="alert"
+            className="m-1 rounded-lg border p-2 text-xs text-destructive [overflow-wrap:anywhere]"
           >
-            <h2>
-              {group === "running" ? (
-                <Activity className="size-3.5" />
-              ) : (
-                <MessagesSquare className="size-3.5" />
-              )}
-              {group === "running" ? "Running sessions" : "Recent chats"}
-              <span className="ml-auto tabular-nums">
-                {data?.[group].length || 0}
-              </span>
-            </h2>
-            {!data ? (
-              <p role="status">Loading chats…</p>
-            ) : !data[group].length ? (
-              <p>
-                {group === "running"
-                  ? "No sessions running"
-                  : "No recent chats"}
-              </p>
-            ) : (
-              (group === "recent" ? data.recent : data.running.slice(0, 20))
-                .map((chat, index) => (
-                  <button
-                    key={chat.key || chat.path || index}
-                    disabled={busy}
-                    onClick={() => void action("chat", chat)}
-                    title={chat.name}
-                  >
-                    <span
-                      className={
-                        group === "running"
-                          ? "tray-running-dot"
-                          : "tray-chat-dot"
-                      }
-                    />
-                    <span className="truncate">{chat.name}</span>
-                    <ArrowUpRight className="ml-auto size-3 shrink-0 opacity-50" />
-                  </button>
-                ))
-            )}
+            {localMessage(error)}
+            <button
+              className="mt-2 flex gap-2 text-foreground"
+              onClick={() => window.dispatchEvent(new Event("omp:tray-open"))}
+            >
+              <RefreshCw className="size-3" />
+              {tr("Retry")}
+            </button>
+          </div>
+        )}
+        {!data && !error && <p className="p-3 text-muted-foreground" role="status">{tr("Loading chats…")}</p>}
+        {data && !groups.some(group => group.list.length) && <div className="tray-empty">
+          <strong>{tr("No recent chats")}</strong><p>{tr("Start a chat to see its progress here.")}</p>
+        </div>}
+        {groups.map(({ title, list }) => list.length > 0 && (
+          <section key={title} aria-label={localMessage(title)}>
+            <h2>{localMessage(title)}<span className="ml-auto tabular-nums">{list.length}</span></h2>
+            {list.map(chat => {
+              const project = chat.cwd?.split(/[\\/]/).filter(Boolean).pop();
+              return <button key={chat.key || chat.path} disabled={busy} onClick={() => action("chat", chat)} title={chat.name}>
+                {chat.waiting ? <MessageCircleQuestion className="size-4 shrink-0 text-primary" /> :
+                  <span className={title === "Running" ? "tray-running-dot" : "tray-chat-dot"} />}
+                <span className="min-w-0">
+                  <span className="block truncate">{chat.name}</span>
+                  {project && <small className="block truncate text-muted-foreground">{project}</small>}
+                </span>
+                <ArrowUpRight className="ml-auto size-3.5 shrink-0 opacity-50" />
+              </button>;
+            })}
           </section>
         ))}
       </div>
@@ -150,7 +136,7 @@ export function DesktopTray() {
           onClick={() => void action("settings")}
         >
           <Settings className="size-4" />
-          Settings
+          {tr("Settings")}
         </Button>
         <Button
           variant="ghost"
@@ -159,7 +145,7 @@ export function DesktopTray() {
           onClick={() => void action("quit")}
         >
           <LogOut className="size-4" />
-          Quit Oh My GUI…
+          {tr("Quit")}
         </Button>
       </footer>
     </main>

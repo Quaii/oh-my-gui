@@ -3,41 +3,34 @@
    isolate its children from the scene. The placeholder bars pulse individually. */
 .t-skel {
   position: relative;
-  --reveal-duration: 200ms;
-  --reveal-ease: cubic-bezier(.22, 1, .36, 1);
 }
+/* Crossfade without filtering a full conversation or settings page. */
 .t-skel > .t-skel-skeleton,
 .t-skel > .t-skel-content {
   inset: 0;
-  transition: opacity var(--reveal-duration) var(--reveal-ease),
-    filter var(--reveal-duration) var(--reveal-ease);
+  transition: opacity var(--dur-base) var(--ease-out);
 }
 .t-skel > .t-skel-skeleton {
   opacity: 1;
   pointer-events: none;
-  transition-duration: 140ms;
+  transition-duration: var(--dur-exit);
 }
 .t-skel > .t-skel-content {
   opacity: 0;
-  filter: blur(3px);
   visibility: hidden;
 }
 .t-skel.is-revealed > .t-skel-skeleton {
   opacity: 0;
-  filter: blur(2px);
-  transition-duration: var(--reveal-duration);
+  transition-timing-function: var(--ease-move);
 }
 .t-skel.is-revealed > .t-skel-content {
   opacity: 1;
   visibility: visible;
-  filter: none;
 }
-@starting-style {
-  .t-skel:not(.is-revealed) > .t-skel-skeleton { opacity: 0; }
-}
+/* A lazy panel may hand off directly to its data skeleton. Keep the
+   placeholder visible through that handoff instead of fading in twice. */
 @media (prefers-reduced-motion: reduce) {
   .t-skel > .t-skel-skeleton, .t-skel > .t-skel-content {
     transition: none;
-    filter: none;
   }
 }

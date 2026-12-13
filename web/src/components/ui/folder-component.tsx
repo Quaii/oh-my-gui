@@ -1,3 +1,4 @@
+import { tr } from "@/lib/language";
 // Source: Rare UI official registry.
 "use client";
 
@@ -100,7 +101,7 @@ const FolderComponent = ({
         }}
         role="button"
         tabIndex={0}
-        aria-label="Expand folder preview"
+        aria-label={tr("Expand folder preview")}
         aria-expanded={isOpen}
         onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();setIsOpen(o=>!o);}}}
         onClick={() => setIsOpen((o) => !o)}

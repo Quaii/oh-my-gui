@@ -1,3 +1,4 @@
+import { settingLiterals } from "../../shared/setting-literals.ts";
 import { promises as fs, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,6 +47,7 @@ function loadUiMeta(): Record<string, SettingUi & { type?: string }> {
 
 /** Flatten nested settings JSON into dotted leaf keys. Arrays stay leaves. */
 export function flattenSettings(value: unknown, prefix = ""): Record<string, unknown> {
+  if (prefix === "modelThinkingLevels" || prefix === "compaction.modelOverrides") return { [prefix]: value };
   const out: Record<string, unknown> = {};
   if (value && typeof value === "object" && !Array.isArray(value)) {
     const entries = Object.entries(value as Record<string, unknown>);
@@ -131,7 +133,11 @@ export async function readSettings(force = false): Promise<SettingsPayload> {
   const ui = loadUiMeta();
 
   const settings: Setting[] = [];
+  // Composite sections are represented by their children. A second JSON editor
+  // would otherwise overwrite edits made through those children.
+  const sections = new Set(Object.keys(ui).filter(k => k.includes(".")).map(k => k.slice(0, k.lastIndexOf("."))));
   for (const [key, meta] of Object.entries(ui)) {
+    if (sections.has(key)) continue;
     const group = key.split(".").reduce<any>((node, part) => node?.[part], stored);
     const grouped = meta.type === "object" && group && typeof group === "object" && !Array.isArray(group);
     const explicit = !!grouped || key in flat;
@@ -179,6 +185,24 @@ export async function readSettings(force = false): Promise<SettingsPayload> {
 }
 
 function validateValue(key: string, value: unknown, meta: (SettingUi & { type?: string }) | undefined) {
+  const literals = settingLiterals.get(key);
+  if (literals) {
+    if (!literals.some(option => option === value)) throw Error(`Invalid value for ${key}`);
+    return;
+  }
+  if (["compaction.reserveTokens","compaction.keepRecentTokens"].includes(key) &&
+      (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0))
+    throw Error("Enter a nonnegative whole number of tokens.");
+  if (key === "compaction.modelOverrides" && value && typeof value === "object") {
+    for (const limits of Object.values(value)) {
+      if (!limits || typeof limits !== "object" || Array.isArray(limits)) throw Error("Each model needs a token budget object.");
+      for (const field of ["reserveTokens", "keepRecentTokens"]) {
+        if (field in limits) validateValue("compaction." + field, limits[field], { type: "number" });
+      }
+    }
+  }
+  if (["codemode.inlineBudget","httpIdleTimeoutMs","websocketConnectTimeoutMs"].includes(key) &&
+      typeof value === "number" && value < 0) throw Error("Enter a nonnegative number.");
   const type = meta?.type ?? (value === null ? "object" : Array.isArray(value) ? "array" : typeof value);
   if (meta?.values?.length) {
     if (typeof value === "string" && meta.values.includes(value)) return;

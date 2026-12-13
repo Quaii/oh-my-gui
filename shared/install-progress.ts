@@ -15,6 +15,7 @@ export type InstallProgress = {
   bytes?: number;
   totalBytes?: number;
   runtimeVersion?: string;
+  runtimeWarning?: string;
   error?: string;
 };
 export function nativeInstallStage(log: string) {

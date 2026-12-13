@@ -1,24 +1,25 @@
 import { randomUUID } from "node:crypto";
 
-export type AgentNotification = "turn-complete" | "question";
+export type AgentNotification = "turn-complete" | "turn-failed" | "question";
 
 export class AgentNotificationEvents {
   private active = false;
-  private failed = false;
+  private outcome: "complete" | "error" | "aborted" = "complete";
 
   accept(record: Record<string, unknown>): AgentNotification | undefined {
     if (record.type === "agent_start") {
       this.active = true;
-      this.failed = false;
+      this.outcome = "complete";
     }
     if (record.type === "message_end") {
       const message = record.message as { role?: string; stopReason?: string } | undefined;
-      if (message?.role === "assistant") this.failed = ["error", "aborted"].includes(message.stopReason ?? "");
+      if (message?.role === "assistant") this.outcome =
+        message.stopReason === "error" || message.stopReason === "aborted" ? message.stopReason : "complete";
     }
     if (record.type === "agent_settled") {
-      const complete = this.active && !record.aborted && !this.failed;
+      const notify = this.active && !record.aborted && this.outcome !== "aborted";
       this.active = false;
-      if (complete) return "turn-complete";
+      if (notify) return this.outcome === "error" ? "turn-failed" : "turn-complete";
     }
     if (record.type === "extension_ui_request" && ["ask", "select", "confirm", "input", "editor"].includes(String(record.method)) &&
       typeof record.id === "string" && record.id) {

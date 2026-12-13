@@ -1,3 +1,4 @@
+import { tr } from "@/lib/language";
 import React, {
   useCallback,
   useEffect,
@@ -365,7 +366,7 @@ const ProximitySidebar = ({
 
   return (
     <nav
-      aria-label="Conversation timeline"
+      aria-label={tr("Conversation timeline")}
       className={`flex h-full min-h-0 items-center ${
         side === "left" ? "justify-start" : "justify-end"
       } ${className}`}

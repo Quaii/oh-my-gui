@@ -1,7 +1,10 @@
-import {useReducedMotion} from 'motion/react';
+import {useLanguage,tr} from "./lib/language";
+import { beginSubmission } from "./lib/use-composer-queue";
+import { validateGuiLaunchArgs } from "../../shared/launch-args";
+import { getTheme, isLightTheme } from "./lib/theme";
 import {PageTransition} from './components/transitions/page-transition';
 import {LayoutMotion} from './components/transitions/WorkspaceMotion';
-import {transitionUpdate} from './lib/motion';
+import {prefersReducedMotion,transitionUpdate} from './lib/motion';
 import {FileOpenContext} from "./lib/file-workspace";
 import {ProjectSuggestions}from"./components/ProjectSuggestions";
 import { FindInChat } from "./components/FindInChat";
@@ -9,18 +12,18 @@ import { TranscriptAnchor } from "./components/TranscriptAnchor";
 import {indexVersions, replyVersions} from "./lib/message-versions";
 import {MessageVersions} from "./components/MessageVersions";
 import {PromptSuggestions} from "./components/PromptSuggestions";
-import {projectForSession} from "../../shared/workspace";
+import {projectForSession, workspacePath} from "../../shared/workspace";
 import {conversationSections,groupedTranscript} from "./lib/transcript";
-const SettingsPage = lazy(() => import("./pages/SettingsPage").then(page => ({ default: page.SettingsPage })));
-import { ChatSkeleton, HomeSkeleton, PanelSkeleton } from "@/components/ui/loading-shapes";
+import { SettingsPage } from "./pages/SettingsPage";
+import { ChatSkeleton, HomeSkeleton } from "@/components/ui/loading-shapes";
 import { conversationRestoreTargets } from "./lib/conversation-actions";
 import { FilesChanged } from "./components/FilesChanged";
 import { fileChangeSummaries } from "./lib/file-changes";
 import { ProjectDialog } from "./components/Projects";
 import { HomeOverview } from "./components/HomeOverview";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, get, post, del, subscribeEvents } from "./lib/api";
-import { chatReducer, initialChat, dismissToast, type ChatState } from "./lib/store";
+import { api, get, post, del, submitMessage, subscribeEvents } from "./lib/api";
+import { blockText, chatReducer, initialChat, dismissToast, type ChatState } from "./lib/store";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { RightRail } from "./components/RightRail";
@@ -37,8 +40,7 @@ import { useComposerQueue } from "./lib/use-composer-queue";
 import { deliverComposerDraft, queueOwner, type QueuedDraft } from "./lib/composer-queue";
 import { Brand } from "./components/Brand";
 import {SharedWorkspaceBackground} from "./components/SharedWorkspaceBackground";
-import { Skeleton } from "@/components/ui/skeleton";
-import { SkeletonReveal, SettingsSkeleton } from "@/components/ui/skeleton-reveal";
+import { SkeletonReveal } from "@/components/ui/skeleton-reveal";
 import { SlidingTabs } from "@/components/ui/sliding-tabs";
 import ProximitySidebar from "@/components/ui/proximity-sidebar";
 import { Toaster } from "@/components/ui/sonner";
@@ -46,16 +48,22 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
-import { ArrowDown, ArrowUpRight, Code2, ScanSearch, GitPullRequest } from "lucide-react";
+import { ArrowDown } from "lucide-react";
 
 const SessionActions = lazy(() => import("./components/SessionActions").then(module => ({ default: module.SessionActions })));
 const FileWorkspace=lazy(()=>import("./components/FileWorkspace"));
 const LS_CWD = "ompfe.cwd";
 const LS_FLAGS = "ompfe.flags";
-const LS_RAIL = "ompfe.rail";
 const LS_SIDEBAR = "ompfe.sidebar.collapsed";
 
 export default function App() {
+  const [lightTheme, setLightTheme] = useState(() => isLightTheme(getTheme()));
+  useEffect(() => {
+    const sync = () => setLightTheme(document.documentElement.style.colorScheme === "light");
+    window.addEventListener("omp:appearance", sync);
+    return () => window.removeEventListener("omp:appearance", sync);
+  }, []);
+  useLanguage();
   const [chat, dispatch] = useState<ChatState>(initialChat);
   const [boot, setBoot] = useState<any>(null);
   const [models, setModels] = useState<any[]>([]);
@@ -82,7 +90,7 @@ export default function App() {
   const [connected, setConnected] = useState(false);
   const [canScrollDown, setCanScrollDown] = useState(false);
   const [seed, setSeed] = useState<{ text: string; n: number } | null>(null);
-  const [railOpen, setRailOpen] = useState<boolean>(() => localStorage.getItem(LS_RAIL) === "1");
+  const [railOpen, setRailOpen] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
   const [wide, setWide] = useState(() => window.matchMedia("(min-width: 1280px)").matches);
   useEffect(() => {
@@ -96,13 +104,15 @@ export default function App() {
   );
   const [flags, setFlagsState] = useState<string[]>(() => {
     try {
-      return JSON.parse(localStorage.getItem(LS_FLAGS) || "[]");
+      return validateGuiLaunchArgs(JSON.parse(localStorage.getItem(LS_FLAGS) || "[]"));
     } catch {
       return [];
     }
   });
 
   const keyRef = useRef<string | null>(null);
+  const flagsRef = useRef(flags);
+  const latestSession = useRef<string | undefined>(undefined);
   const attachVersion = useRef(0);
   const unsubRef = useRef<(() => void) | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -110,11 +120,40 @@ export default function App() {
   const stickRef = useRef(true);
 
   const cwd = boot?.cwd ?? localStorage.getItem(LS_CWD) ?? "";
-  const changedFilesCwd = (boot?.allSessions ?? boot?.sessions ?? []).find((session:any) => session.path === activePath)?.cwd || cwd;
-  const changedFilesRoot = projectForSession({cwd:changedFilesCwd},boot?.control?.projects || [])?.path || changedFilesCwd;
-  const fileRequest=chat.key?fileWorkspaces[chat.key]?.request:null;
+  const [offline,setOffline]=useState(false);
+  const [home,setHome] = useState(true);
+  const sessionPath = chat.state?.sessionFile || activePath;
+  const session = useMemo(() => {
+    if (!sessionPath) return undefined;
+    const matches = (entry: any) => entry.path === sessionPath;
+    return boot?.allSessions?.find(matches) ?? boot?.sessions?.find(matches);
+  }, [boot?.allSessions, boot?.sessions, sessionPath]);
+  const firstPrompt = useMemo(() => {
+    const message = chat.messages.find(item => item.role === "user");
+    return blockText(message?.content).trim().slice(0, 100).replace(/\s+/g, " ");
+  }, [chat.messages]);
+  const chatTitle = session?.name?.trim() || chat.title?.trim() || chat.state?.sessionName?.trim()
+    || session?.preview?.trim() || firstPrompt || (chat.messages.length ? tr("Untitled chat") : tr("New session"));
+  const changedFilesCwd = session?.cwd || cwd;
+  const project = projectForSession({cwd: changedFilesCwd}, boot?.control?.projects || []);
+  const changedFilesRoot = project?.path || changedFilesCwd;
+  const results = useMemo(() => buildResultMap(chat.messages), [chat.messages]);
+  const changes = useMemo(()=>fileChangeSummaries(chat.messages,results),[chat.messages,results]);
+  const hasMessages = useMemo(() => chat.messages.some(message => message.role === "user" || message.role === "assistant"), [chat.messages]);
+  const activeChat = !home && !inSettings && !offline && connected && chat.loaded && !chat.error
+    && !!chat.key && !!chat.state?.sessionId && hasMessages;
+  const fileRequest = activeChat && chat.key ? fileWorkspaces[chat.key]?.request : null;
+  const canBrowseFiles = activeChat && !!changedFilesCwd && (!!project || changes.size > 0);
+  const canShowCards = activeChat && !fileRequest && !!(chat.state?.model?.id || stats?.tokens || Object.keys(chat.statuses).length);
+  const canReview = !!project && !!chat.state?.projectTrusted && workspacePath(project.path) === workspacePath(changedFilesCwd);
 
-  const openFiles=useCallback((path?:string)=>{const key=keyRef.current;if(!key)return;transitionUpdate(()=>{setHome(false);setFileWorkspaces(previous=>({...previous,[key]:{cwd,request:{path,n:Date.now()}}}));});},[cwd]);
+  const openFiles = useCallback((path?: string) => {
+    const key = keyRef.current;
+    if (!activeChat || !changedFilesCwd || !key || key !== chat.key || (!path && !canBrowseFiles)) return;
+    transitionUpdate(() => setFileWorkspaces(previous => ({
+      ...previous, [key]: {cwd: changedFilesCwd, request: {path, n: Date.now()}},
+    })));
+  }, [activeChat, changedFilesCwd, canBrowseFiles, chat.key]);
 
   const [paletteVersion, setPaletteVersion] = useState(0);
   useEffect(() => subscribePalette(() => setPaletteVersion((v) => v + 1)), []);
@@ -130,8 +169,8 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem(LS_RAIL, railOpen ? "1" : "0");
-  }, [railOpen]);
+    setRailOpen(false);
+  }, [chat.key, chat.state?.sessionId, canShowCards]);
 
   useEffect(() => {
     localStorage.setItem(LS_SIDEBAR, sidebarCollapsed ? "1" : "0");
@@ -150,9 +189,23 @@ export default function App() {
   }, []);
 
   const reconnects=useRef(0);
-  const [offline,setOffline]=useState(false);
-  const [home,setHome] = useState(true);
+  useEffect(() => {
+    if (!window.__OMP_DESKTOP__) return;
+    const controller = new AbortController();
+    void fetch("/api/desktop/visible-chat", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ key: home || inSettings ? null : chat.key }),
+      signal: controller.signal,
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [chat.key, home, inSettings]);
   const [projectDialog,setProjectDialog] = useState(false);
+  const [startAction, setStartAction] = useState<"project" | "chat" | null>(null);
+  useEffect(() => {
+    const start = (event: Event) => setStartAction((event as CustomEvent).detail);
+    window.addEventListener("omp:setup-start", start);
+    return () => window.removeEventListener("omp:setup-start", start);
+  }, []);
 
   /* ---------- session lifecycle ---------- */
   const refreshModels = useCallback(async () => {
@@ -184,6 +237,7 @@ export default function App() {
     async (key: string, sessionPath?: string, sessionCwd?:string) => {
       if (!cwd) return;
       const version = ++attachVersion.current;
+      latestSession.current = undefined;
       unsubRef.current?.();
       unsubRef.current = null;
       stickRef.current = true;
@@ -195,7 +249,7 @@ export default function App() {
       dispatch({ ...initialChat, key, loaded: false });
       setActivePath(sessionPath ?? null);
       try {
-        const owner = await post("/api/bridge", { key, cwd:sessionCwd||cwd, sessionPath, args: flags });
+        const owner = await post("/api/bridge", { key, cwd:sessionCwd||cwd, sessionPath, args: flagsRef.current });
         if (version !== attachVersion.current) return;
         if (owner.key && owner.key !== key) {
           key = owner.key;
@@ -206,6 +260,12 @@ export default function App() {
           key,
           (rec) => {
             if (version !== attachVersion.current) return;
+            if (rec.type === "snapshot") latestSession.current = rec.state?.sessionId;
+            if (rec.type === "models_changed") { void refreshModels(); return; }
+            if (rec.type === "packages_reload_failed") {
+              setChat({ type: "extension_ui_request", method: "notify", notifyType: "error", message: "Pi could not reload extensions. Reload the session from Marketplace → Installed." });
+              return;
+            }
             setChat(rec);
             if (rec.type === 'provider_login_finished' && rec.connected) void refreshModels();
           },
@@ -225,7 +285,7 @@ export default function App() {
         setChat({ type: "snapshot_error", message: String(e?.message ?? e) });
       }
     },
-    [cwd, flags, refreshModels]
+    [cwd, refreshModels]
   );
 
   useEffect(() => {
@@ -233,7 +293,7 @@ export default function App() {
     // without loading a potentially huge previous conversation.
     if (!boot || keyRef.current || (home && !inSettings)) return;
     const recent = inSettings ? undefined : boot.sessions?.[0];
-    void attach(recent ? `s:${recent.path}` : `new:${Date.now()}`, recent?.path, boot.cwd);
+    void attach(recent ? `s:${recent.path}` : `new:${crypto.randomUUID()}`, recent?.path, boot.cwd);
   }, [boot, attach, home, inSettings]);
 
   useEffect(()=>{if(connected){reconnects.current=0;setOffline(false);return;}if(!chat.loaded)return;const timer=window.setTimeout(()=>{setOffline(true);if(!chat.error && reconnects.current<2 && keyRef.current){reconnects.current++;void attach(keyRef.current,activePath || chat.state?.sessionFile || undefined);}},2000);return()=>clearTimeout(timer);},[connected,chat.loaded,chat.error,attach,activePath]);
@@ -242,12 +302,13 @@ export default function App() {
     const key = keyRef.current;
     if (!key) return;
     const revision = lifecycleRevision.current;
+    const generation = attachVersion.current;
     const [st, s, cmds] = await Promise.all([
       post("/api/cmd", { key, cmd: { type: "get_state", light: true } }).catch(() => null),
       post("/api/cmd", { key, cmd: { type: "get_session_stats" } }).catch(() => null),
       light ? null : post("/api/cmd", { key, cmd: { type: "get_commands" } }).catch(() => null),
     ]);
-    if (key !== keyRef.current || revision !== lifecycleRevision.current) return;
+    if (key !== keyRef.current || revision !== lifecycleRevision.current || generation !== attachVersion.current) return;
     if (st?.ok) dispatch(x => {
       if (x.state?.sessionId && st.data.sessionId !== x.state.sessionId) return x;
       return { ...x, state: st.data };
@@ -258,7 +319,12 @@ export default function App() {
 
   useEffect(() => {
     if ((!chat.running && chat.state?.isSettled !== false) || !chat.loaded) return;
-    const timer = setInterval(() => void refreshState(true), 5000);
+    let refreshing = false;
+    const timer = setInterval(() => {
+      if (refreshing || document.hidden) return;
+      refreshing = true;
+      void refreshState(true).finally(() => { refreshing = false; });
+    }, 5000);
     return () => clearInterval(timer);
   }, [chat.running, chat.loaded, chat.state?.isSettled, refreshState]);
 
@@ -272,11 +338,19 @@ export default function App() {
     if (path !== activePath) { setActivePath(path); void refreshSessions(); }
   }, [chat.loaded, chat.state?.sessionFile, activePath, refreshSessions]);
 
+  const originKey = chat.key;
+  const originSession = chat.state?.sessionId;
+  const originVersion = attachVersion.current;
+  const ownsChat = useCallback(() => !!originKey && !!originSession && keyRef.current === originKey &&
+    latestSession.current === originSession && attachVersion.current === originVersion,
+    [originKey, originSession, originVersion]);
+
   const sendCmd = useCallback(
     async (cmd: any) => {
-      const key = keyRef.current;
-      if (!key) return null;
-      const r = await post("/api/cmd", { key, cmd }).catch((e) => ({ ok: false, error: String(e) }));
+      if (!ownsChat()) return null;
+      const r = await post("/api/cmd", { key: originKey, cmd: { ...cmd, expectedSession: originSession } })
+        .catch((e) => ({ ok: false, error: String(e) }));
+      if (!ownsChat()) return null;
       if (!r.ok) {
         setChat({
           type: "extension_ui_request",
@@ -289,37 +363,19 @@ export default function App() {
       refreshState();
       return r;
     },
-    [refreshState, setChat]
-  );
-
-  const onSend = useCallback(
-    async (text: string, images: any[]) => {
-      const key = keyRef.current;
-      if (!key || chat.running || chat.state?.isStreaming || chat.state?.isSettled === false) return false;
-      const cmd: any = { type: "prompt", message: text };
-      if (images.length) cmd.images = images.map((i) => ({ type: "image", data: i.data, mimeType: i.mimeType }));
-      const r = await post("/api/cmd", { key, cmd }).catch((e) => ({ ok: false, error: String(e) }));
-      if (!r.ok) {
-        setChat({
-          type: "extension_ui_request",
-          method: "notify",
-          notifyType: "error",
-          message: r.error,
-          id: Math.random().toString(36),
-        });
-      }
-      setTimeout(() => refreshState(), 400);
-      return !!r.ok;
-    },
-    [chat.running, chat.state?.isStreaming, chat.state?.isSettled, refreshState, setChat]
+    [refreshState, setChat, ownsChat, originKey, originSession]
   );
 
   const running = !!(chat.running || chat.state?.isStreaming || chat.state?.isSettled === false);
   const queueBridge = chat.key;
   const ownerKey = queueOwner(queueBridge, chat.state);
   const queueBridges = useRef(new Map<string, string>());
+  const queuedFiles = useRef(new Map<string, string>());
   useEffect(() => {
-    if (queueBridge && ownerKey) queueBridges.current.set(ownerKey, queueBridge);
+    if (queueBridge && ownerKey && chat.state?.sessionId) {
+      queueBridges.current.set(ownerKey, queueBridge);
+      if (chat.state.sessionFile) queuedFiles.current.set(ownerKey, chat.state.sessionFile);
+    }
   }, [ownerKey, queueBridge]);
   const deliverQueuedDraft = useCallback(async (owner: string, draft: QueuedDraft, interrupt: boolean, canSend: () => boolean): Promise<"sent" | "wait"> => {
     const key = queueBridges.current.get(owner);
@@ -327,13 +383,42 @@ export default function App() {
     const result = await deliverComposerDraft({
       bridge: key, owner, draft, interrupt,
       canSend: () => (!interrupt || keyRef.current === key) && queueBridges.current.get(owner) === key && canSend(),
-      call: cmd => post("/api/cmd", { key, cmd }),
+      call: cmd => cmd.type === "get_state" ? post("/api/cmd", { key, cmd }) :
+        submitMessage(key, cmd, draft.id),
     });
     if (result === "sent" && keyRef.current === key) void refreshState();
     return result;
   }, [refreshState]);
-  const composerQueue = useComposerQueue(queueOwner(queueBridge, chat.state), connected && chat.loaded && !running, deliverQueuedDraft);
+  const persistent = chat.state?.persistent !== false;
+  const composerQueue = useComposerQueue(ownerKey, connected && chat.loaded && !running, deliverQueuedDraft, persistent);
+  const recoverDraft = composerQueue.recover;
+  const onSend = useCallback(async (text: string, images: any[]) => {
+    const id = crypto.randomUUID();
+    const retain = (error: string) => {
+      recoverDraft(text, images, error, id);
+      return false;
+    };
+    if (!ownsChat() || !originKey || running) return retain("Chat changed or busy. Review before sending.");
+    const release = beginSubmission(ownerKey!, {id, text, images}, persistent);
+    if (!release) return retain("Another message is being submitted. Review before resuming.");
+    const result = await submitMessage(originKey, {
+      type: "prompt", expectedSession: originSession, message: text,
+      images: images.map(({ data, mimeType }) => ({ type: "image", data, mimeType })),
+    }, id).finally(release);
+    if (!result?.ok) return retain(result?.error ?? "Check delivery before retrying.");
+    if (ownsChat()) setTimeout(() => { if (ownsChat()) void refreshState(); }, 400);
+    return true;
+  }, [ownsChat, originKey, originSession, running, recoverDraft, refreshState, ownerKey, persistent]);
+
   const pauseQueue = composerQueue.pause;
+  useEffect(() => {
+    for (const owner of queueBridges.current.keys()) {
+      if (owner !== ownerKey && !composerQueue.queuedOwners.includes(owner)) {
+        queueBridges.current.delete(owner);
+        queuedFiles.current.delete(owner);
+      }
+    }
+  }, [ownerKey, composerQueue.queuedOwners]);
   const retainedKeys = JSON.stringify([...new Set([
     ...Object.keys(fileWorkspaces),
     ...composerQueue.queuedOwners.map(owner => queueBridges.current.get(owner)).filter(Boolean),
@@ -347,16 +432,16 @@ export default function App() {
   }, [retainedKeys]);
 
   const onAbort = useCallback(async () => {
-    const key = keyRef.current;
-    if (!key) return;
+    const key = originKey;
+    if (!key || !ownsChat()) return;
     pauseQueue();
-    await post("/api/cmd", { key, cmd: { type: "abort" } }).catch(() => {});
+    await post("/api/cmd", { key, cmd: { type: "abort", expectedSession: originSession } }).catch(() => {});
     refreshState();
-  }, [pauseQueue, refreshState]);
+  }, [pauseQueue, refreshState, originKey, originSession, ownsChat]);
 
   const onRespond = useCallback(async (d: any, response: any) => {
-    const key = keyRef.current;
-    if (!key) return false;
+    const key = originKey;
+    if (!key || keyRef.current !== key || attachVersion.current !== originVersion) return false;
     try {
       await post("/api/ui", { key, response: { id: d.id, ...response } });
       if (key !== keyRef.current) return false;
@@ -366,7 +451,7 @@ export default function App() {
       setChat({ type: 'extension_ui_request', method: 'notify', notifyType: 'error', message: 'Could not deliver your answer: ' + error.message });
       return false;
     }
-  }, []);
+  }, [originKey, originVersion]);
 
   const copy = useCallback((text: string) => {
     navigator.clipboard?.writeText(text).catch(() => {});
@@ -405,7 +490,7 @@ export default function App() {
     const el = scrollRef.current;
     if (!el) return;
     stickRef.current = true;
-    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "instant" });
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth && !prefersReducedMotion() ? "smooth" : "instant" });
   }, [home,inSettings]);
 
   useEffect(() => {
@@ -450,7 +535,7 @@ export default function App() {
   /* ---------- keyboard ---------- */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if(e.defaultPrevented)return;
+      if(e.defaultPrevented || document.documentElement.dataset.desktopSetup === "true")return;
       const tag = (e.target as HTMLElement)?.tagName;
       const typing = tag === "TEXTAREA" || tag === "INPUT";
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "e") {
@@ -465,7 +550,7 @@ export default function App() {
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
         e.preventDefault();
-        setRailOpen((v) => !v);
+        if (canShowCards) setRailOpen((v) => !v);
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j") {
         e.preventDefault();
@@ -478,12 +563,23 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [chat.running, chat.state?.isStreaming, onAbort, inSettings, openFiles]);
+  }, [chat.running, chat.state?.isStreaming, onAbort, inSettings, openFiles, canShowCards]);
 
   /* ---------- actions ---------- */
-  const leaveProject=async()=>{const b=await get("/api/bootstrap");localStorage.setItem(LS_CWD,b.cwd);setBoot(b);navigate("/");setHome(false);await attach(`new:${Date.now()}`,undefined,b.cwd);};
+  const leaveProject=async()=>{const previous=attachVersion.current;const b=await get("/api/bootstrap");if(previous!==attachVersion.current)return;localStorage.setItem(LS_CWD,b.cwd);setBoot(b);navigate("/");setHome(false);await attach(`new:${crypto.randomUUID()}`,undefined,b.cwd);};
   const newSession = () => {void leaveProject();};
-  const newProjectChat=(path:string)=>{localStorage.setItem(LS_CWD,path);setBoot((b:any)=>({...b,cwd:path}));navigate("/");setHome(false);attach(`new:${Date.now()}`,undefined,path);};
+  useEffect(() => {
+    if (!startAction || !boot) return;
+    setStartAction(null);
+    navigate("/");
+    if (startAction === "project") {
+      setProjectDialog(true);
+    } else {
+      setHome(false);
+      void attach(`new:${crypto.randomUUID()}`, undefined, boot.cwd);
+    }
+  }, [startAction, boot, attach]);
+  const newProjectChat=(path:string)=>{localStorage.setItem(LS_CWD,path);setBoot((b:any)=>({...b,cwd:path}));navigate("/");setHome(false);attach(`new:${crypto.randomUUID()}`,undefined,path);};
   const openSession = (s: any) => {
     navigate("/");
     setHome(false);
@@ -497,6 +593,8 @@ export default function App() {
   useEffect(() => {
     const handle = (event: Event) => {
       const detail = (event as CustomEvent).detail;
+      if (document.documentElement.dataset.desktopSetup === "true") return;
+      if (detail?.action === 'new') { newSession(); return; }
       if (detail?.action === 'settings') { openSettings(); return; }
       const session = detail?.session;
       if (detail?.action !== 'chat') return;
@@ -514,6 +612,10 @@ export default function App() {
     return () => window.removeEventListener('omp:tray-action', handle);
   }, [attach]);
   const deleteSession = async (s: any) => {
+    if (composerQueue.queuedOwners.some(owner => queuedFiles.current.get(owner) === s.path) || (s.path === activePath && composerQueue.items.length)) {
+      setChat({type:"bridge_error", message:"Send or remove this chat’s queued messages before deleting it."});
+      return;
+    }
     try { await del(`/api/session?path=${encodeURIComponent(s.path)}`); }
     catch (error) {
       setChat({ type: "bridge_error", message: (error as Error).message });
@@ -531,7 +633,8 @@ export default function App() {
       const version = attachVersion.current + 1;
       await attach(`s:${s.path}`, s.path, s.cwd);
       if (version !== attachVersion.current) return;
-      await sendCmd({ type: "set_session_name", name });
+      if (keyRef.current && latestSession.current) await post("/api/cmd", { key: keyRef.current,
+        cmd: { type: "set_session_name", name, expectedSession: latestSession.current } });
     }
     setTimeout(refreshSessions, 400);
   };
@@ -549,40 +652,43 @@ export default function App() {
       });
   };
   const setFlags = (f: string[]) => {
+    validateGuiLaunchArgs(f);
+    flagsRef.current = f;
     setFlagsState(f);
     localStorage.setItem(LS_FLAGS, JSON.stringify(f));
   };
 
-  const regenerate = useCallback(
-    async (index: number) => {
-      if(chat.running||chat.state?.isStreaming)return;
-      const user=chat.messages.slice(0,index).findLast(m=>m.role==='user');if(!user)return;
-      const r=await post('/api/cmd',{key:keyRef.current,cmd:{type:'get_entries',transcriptIndex:true}});if(!r.ok)return;
-      const id = conversationRestoreTargets([user], r.data?.entries ?? []).get(0);
-      if (!id) return;
-      const entry = { id };
-      const rewound=await sendCmd({type:'navigate_tree',entryId:entry.id,summarize:false});if(!rewound?.ok||rewound.data?.cancelled)return;
-      await attach(keyRef.current!,activePath||undefined);
-      const text=typeof user.content==='string'?user.content:(user.content||[]).filter((b:any)=>b.type==='text').map((b:any)=>b.text).join('\n');
-      await onSend(text,(user.content||[]).filter?.((b:any)=>b.type==='image')||[]);
-    },
-    [chat.messages,chat.running,chat.state?.isStreaming,onSend,sendCmd,attach,activePath]
-  );
+  const replayUserMessage = useCallback(async (user: any, text: string) => {
+    if (!ownsChat() || running || user?.role !== "user") return false;
+    const images = Array.isArray(user.content) ? user.content.filter((part: any) => part.type === "image") : [];
+    const preserve = () => {
+      recoverDraft(text, images, "Conversation changed. Check this edit before resuming.", crypto.randomUUID());
+      return false;
+    };
+    const response = await sendCmd({ type: "get_entries", transcriptIndex: true });
+    if (!response?.ok || !ownsChat()) return preserve();
+    const id = conversationRestoreTargets([user], response.data.entries).get(0);
+    if (!id) return preserve();
+    const result = await sendCmd({ type: "navigate_tree", entryId: id, summarize: false,
+      expectedLeaf: response.data.leafId, keepDraft: true });
+    if (!result?.ok || result.data?.cancelled || !ownsChat()) return preserve();
+    // The host broadcasts a fresh branch snapshot. Reattaching here would discard
+    // concurrent events and could accidentally target a different conversation.
+    return onSend(text, images);
+  }, [ownsChat, running, sendCmd, recoverDraft, onSend]);
 
-  async function editMessage(index:number,text:string){
-    if(chat.running||chat.state?.isStreaming)return false;
-    const user=chat.messages[index];if(user?.role!=='user')return false;
-    const response=await post('/api/cmd',{key:keyRef.current,cmd:{type:'get_entries',transcriptIndex:true}});
-    const id = conversationRestoreTargets([user], response.data?.entries ?? []).get(0);
-    if (!id) return false;
-    const entry = { id };
-    const rewound=await sendCmd({type:'navigate_tree',entryId:entry.id,summarize:false});if(!rewound?.ok||rewound.data?.cancelled)return false;
-    await attach(keyRef.current!,activePath||undefined);
-    return onSend(text,Array.isArray(user.content)?user.content.filter((b:any)=>b.type==='image'):[]);
+  const regenerate = useCallback(async (index: number) => {
+    const user = chat.messages.slice(0, index).findLast(m => m.role === "user");
+    if (!user) return;
+    const text = typeof user.content === "string" ? user.content :
+      (user.content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("\n");
+    await replayUserMessage(user, text);
+  }, [chat.messages, replayUserMessage]);
+
+  function editMessage(index: number, text: string) {
+    return replayUserMessage(chat.messages[index], text);
   }
 
-  const results = useMemo(() => buildResultMap(chat.messages), [chat.messages]);
-  const changes = useMemo(()=>fileChangeSummaries(chat.messages,results),[chat.messages,results]);
   const [runningPaths, setRunningPaths] = useState<ReadonlySet<string>>(() => new Set());
   const sidebarReady = !!boot && !inSettings;
   useEffect(() => {
@@ -623,8 +729,7 @@ export default function App() {
   async function restoreMessage(index: number) {
     const entryId = restoreTargets.get(index);
     if (running || !entryId) return;
-    const response = await sendCmd({ type: "navigate_tree", entryId, summarize: false });
-    if (response?.ok && !response.data?.cancelled) await attach(keyRef.current!, activePath || undefined);
+    await sendCmd({ type: "navigate_tree", entryId, summarize: false });
   }
   function renderRow({ message, index, firstIndex, streaming, continuation }: (typeof history)[number],
     working: boolean, pinned: boolean, tools: ChatState["tools"]) {
@@ -646,8 +751,7 @@ export default function App() {
             <MessageVersions versions={versions} currentTimestamp={message.timestamp} currentMessage={message}
               files={files} cwd={changedFilesCwd} projectRoot={changedFilesRoot}
               onContinue={async id => {
-                const response = await sendCmd({ type: "navigate_tree", entryId: id, summarize: false });
-                if (response?.ok && !response.data?.cancelled) await attach(keyRef.current!, activePath || undefined);
+                await sendCmd({ type: "navigate_tree", entryId: id, summarize: false });
               }}
               tools={tools} results={results} actions={actions}
             />
@@ -682,15 +786,14 @@ export default function App() {
 
   const turnSections = useMemo(() => conversationSections(visibleMessages), [visibleMessages]);
 
-  const composerRef=useRef<HTMLDivElement>(null);
-  useEffect(()=>{const node=composerRef.current;if(!node)return;const observer=new ResizeObserver(()=>node.closest<HTMLElement>(".workspace-main")?.style.setProperty("--composer-height",`${node.offsetHeight}px`));observer.observe(node);return()=>observer.disconnect();},[home,empty]);
+
 
   return (
     <FileOpenContext.Provider value={openFiles}><div className="app-shell relative isolate flex h-full w-full overflow-hidden bg-background text-foreground">
-      {!inSettings&&<SharedWorkspaceBackground/>}
+      <SharedWorkspaceBackground/>
       <PageTransition id={inSettings?"settings":"workspace"} transition="fade" duration={180} className={`workspace-route flex h-full min-h-0 min-w-0 flex-1 ${fileRequest&&focusedEditor===chat.key&&!inSettings&&!home?"editor-focused":""}`}>
       {inSettings ? (
-        <Suspense fallback={<SettingsSkeleton/>}><SettingsPage
+        <SettingsPage
           onBack={closeSettings}
           sidebarCollapsed={sidebarCollapsed}
           onToggleSidebar={()=>transitionUpdate(()=>setSidebarCollapsed(v=>!v))}
@@ -701,14 +804,26 @@ export default function App() {
           onSend={(t) => onSend(t, [])}
           flags={flags}
           setFlags={setFlags}
-          onRestart={async () => { if(running) { dispatch(s=>({...s,toasts:[...s.toasts,{id:String(Date.now()),kind:"info",text:"Finish or stop the current turn before restarting the runtime."}]})); return; } const current=keyRef.current; const file=activePath || chat.state?.sessionFile; unsubRef.current?.(); if(current) await del(`/api/bridge?key=${encodeURIComponent(current)}`); await attach(current || `new:${Date.now()}`,file || undefined); }}
+          onRestart={async () => {
+            const current = keyRef.current;
+            const version = attachVersion.current;
+            const file = chat.state?.sessionFile || activePath;
+            try {
+              if (running || composerQueue.items.length || chat.state?.backgroundJobs || chat.dialogs.length)
+                throw Error("Finish pending work or clear queued messages before restarting.");
+              const restart = current ? await del(`/api/bridge?key=${encodeURIComponent(current)}`) : null;
+              if (version === attachVersion.current) await attach(current || `new:${crypto.randomUUID()}`, restart?.empty ? undefined : file || undefined);
+            } catch (error) {
+              setChat({type:"extension_ui_request",method:"notify",notifyType:"error",message:(error as Error).message,id:crypto.randomUUID()});
+            }
+          }}
           info={{ ...boot, cwd, projectPath: projectForSession({ cwd }, boot?.control?.projects || [])?.path }}
           onRefreshState={refreshState}
           onRefreshModels={refreshModels}
           chatModels={models}
           hiddenChatModels={hiddenChatModels}
           onChatModelsVisibilityChange={updateModelVisibility}
-        /></Suspense>
+        />
       ) : (
         <>
       <LayoutMotion><div className="sidebar-container hidden h-full shrink-0 overflow-hidden md:flex" style={{width:sidebarCollapsed?64:264}}>
@@ -743,7 +858,7 @@ export default function App() {
 
       <Sheet open={mobileNav} onOpenChange={setMobileNav}>
         <SheetContent side="left" className="w-[280px] border-sidebar-border bg-sidebar p-0">
-          <SheetTitle className="sr-only">Navigation</SheetTitle>
+          <SheetTitle className="sr-only">{tr("Navigation")}</SheetTitle>
           <Sidebar
             cwd={cwd}
             loading={!boot}
@@ -791,47 +906,42 @@ export default function App() {
           home={home}
           chatKey={chat.key ?? undefined}
           showWindowControls={!fileRequest || home}
-          title={home ? "Home" : chat.title || boot?.sessions?.find((s:any)=>s.path===activePath)?.name || (chat.messages.length ? "Untitled session" : "New session")}
-          cwd={cwd}
-          inProject={!!projectForSession({cwd},boot?.control?.projects||[])}
+          title={home ? tr("Home") : chatTitle}
+          cwd={changedFilesCwd}
+          inProject={!!project}
           onLeaveProject={leaveProject}
-          connected={connected}
+          connected={activeChat}
           modelId={chat.state?.model?.id}
           provider={chat.state?.model?.provider}
           running={running}
           notice={chat.notice}
           contextPercent={chat.state?.contextUsage?.percent}
-          actions={!home && chat.loaded && connected && <Suspense fallback={null}>
-            <SessionActions chat={chat} cmd={sendCmd} queued={!!composerQueue.items.length} onWorkspace={newProjectChat} />
+          actions={activeChat && !fileRequest && <Suspense fallback={null}>
+            <SessionActions key={chat.state?.sessionId} title={chatTitle} canReview={canReview} chat={chat} cmd={sendCmd} queued={!!composerQueue.items.length} onWorkspace={newProjectChat} />
           </Suspense>}
-          onOpenFiles={!home?()=>openFiles():undefined}
+          onOpenFiles={canBrowseFiles && !fileRequest ? () => openFiles() : undefined}
           filesOpen={!!fileRequest}
-          showWorkspaceCards={!home&&!fileRequest}
-          inspector={home||fileRequest?null:<RightRail enabled={!home} manual={railOpen} chat={chat} stats={stats} cwd={cwd} />}
-          railOpen={railOpen}
+          showWorkspaceCards={canShowCards}
+          inspector={canShowCards && railOpen ? <RightRail key={chat.state?.sessionId} onClose={() => setRailOpen(false)} chat={chat} stats={stats} cwd={project && chat.state?.projectTrusted ? changedFilesCwd : undefined} /> : null}
+          railOpen={canShowCards && railOpen}
           onOpenSidebar={() => setMobileNav(true)}
           onToggleRail={() => transitionUpdate(()=>setRailOpen((v) => !v))}
         />
 
         <div className="transcript-region relative min-h-0 flex-1">
           {!home && chat.loaded && <FindInChat key={chat.key} rows={history}/>}
-          <div ref={scrollRef} className="h-full overflow-y-auto">
-          {home ? <SkeletonReveal loading={!boot} skeleton={<HomeSkeleton />} label="Loading workspace">
+          <div ref={scrollRef} className="transcript-scroll h-full overflow-y-auto">
+          {home ? <SkeletonReveal loading={!boot} skeleton={<HomeSkeleton />} label={tr("Loading workspace")}>
             <HomeOverview projects={boot?.control?.projects ?? []} sessions={boot?.allSessions ?? boot?.sessions ?? []}
               runningPaths={runningPaths} activePath={activePath} running={running}
               onCreate={() => setProjectDialog(true)} onProject={changeCwd} onProjectChat={newProjectChat}
               onSession={openSession} onNewChat={newSession} />
           </SkeletonReveal> : <>
             <div className="transcript-content mx-auto w-full max-w-[800px] py-8">
-              {false && chat.error && (
-                <div className="mb-4 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-[12.5px] text-destructive">
-                  {chat.error}
-                </div>
+              <SkeletonReveal loading={!chat.error && !offline && !chat.loaded && !chat.key?.startsWith("new:")} skeleton={<ChatSkeleton/>} label={tr("Loading conversation history")}>
+              {!chat.error && !offline && (chat.loaded || chat.key?.startsWith("new:")) && visibleMessages.length === 0 && !chat.live && (
+                <EmptyState cwd={projectForSession<{path:string;name:string}>({cwd},boot?.control?.projects||[])?.name||""} />
               )}
-              {chat.loaded && visibleMessages.length === 0 && !chat.live && (
-                <EmptyState cwd={projectForSession<{path:string;name:string}>({cwd},boot?.control?.projects||[])?.name||""} onPick={(text) => void onSend(text,[])} />
-              )}
-              <SkeletonReveal loading={!chat.loaded} skeleton={<ChatSkeleton/>} label="Loading conversation history">
               <div ref={transcriptListRef} className="transcript-list">
                 {priorRows}
                 {tail}
@@ -847,14 +957,14 @@ export default function App() {
               <TooltipTrigger asChild>
                 <button
                   onClick={() => scrollToLatest()}
-                  aria-label="Jump to latest"
-                  className="absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-popover px-3 py-1.5 text-[11.5px] text-fog-200 elevate transition-colors t-fast hover:bg-secondary hover:text-fog-100"
+                  aria-label={tr("Jump to latest")}
+                  className="jump-latest absolute left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs text-foreground transition-colors"
                 >
                   <ArrowDown className="size-3" />
-                  latest
+                  {tr("latest")}
                 </button>
               </TooltipTrigger>
-              <TooltipContent side="top">You are reading older messages</TooltipContent>
+              <TooltipContent side="top">{tr("You are reading older messages")}</TooltipContent>
             </Tooltip>
           )}
 
@@ -867,11 +977,11 @@ export default function App() {
           )}
         </div>
 
-        {!home && <div ref={composerRef} className="composer-region relative z-10 shrink-0 pt-3 pb-5">
+        {!home && <div className="composer-region relative z-10 shrink-0 pb-5">
           <div className="composer-frame relative mx-auto w-full max-w-[752px]">
             <ExtensionWidgets widgets={chat.widgets} placement="aboveEditor" />
             {projectForSession({cwd},boot?.control?.projects||[])&&chat.loaded&&<ProjectSuggestions chatKey={chat.key} projectPath={cwd} revision={chat.messages.length} running={running} empty={empty} onSelect={text=>void onSend(text,[])}/>}
-            <Composer
+            <Composer key={ownerKey ?? "loading"}
               chat={chat}
               stats={stats}
               commands={paletteCommands}
@@ -897,40 +1007,30 @@ export default function App() {
       )}
 
       </PageTransition>
-      {Object.entries(fileWorkspaces).map(([key,pane])=><Suspense key={key} fallback={null}><FileWorkspace chatKey={key} focused={focusedEditor===key} onToggleFocus={()=>transitionUpdate(()=>setFocusedEditor(current=>current===key?null:key))} cwd={pane.cwd} request={pane.request} hidden={home||inSettings||key!==chat.key} onClose={()=>{setFocusedEditor(current=>current===key?null:current);setFileWorkspaces(previous=>{const next={...previous};delete next[key];return next;});}}/></Suspense>)}
+      {Object.entries(fileWorkspaces).map(([key,pane])=><Suspense key={key} fallback={null}><FileWorkspace chatKey={key} focused={focusedEditor===key} onToggleFocus={()=>transitionUpdate(()=>setFocusedEditor(current=>current===key?null:key))} cwd={pane.cwd} request={pane.request} hidden={!activeChat||key!==chat.key} onClose={()=>{setFocusedEditor(current=>current===key?null:current);setFileWorkspaces(previous=>{const next={...previous};delete next[key];return next;});}}/></Suspense>)}
       <ProjectDialog open={projectDialog} onOpenChange={setProjectDialog} cwd={cwd} onCreated={changeCwd}/>
 
-      {(chat.error || offline) && <div className="pointer-events-none fixed inset-0 z-40 grid place-items-center p-6"><div role="alert" className="pointer-events-auto w-full max-w-md rounded-2xl border bg-popover p-6 shadow-2xl"><h2 className="text-base font-semibold">Pi is unavailable</h2><p className="mt-3 break-words text-sm leading-relaxed text-muted-foreground">{chat.error || "The connection to the runtime was interrupted."}</p><p className="mt-3 text-xs leading-relaxed text-muted-foreground">Make sure the local server and Pi runtime are running, then reconnect. Runtime details are available in Settings → Installation.</p><button className="mt-5 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground" onClick={async()=>{reconnects.current=0;setOffline(false);if(!boot){try{const b=await get("/api/bootstrap");setBoot(b);dispatch(s=>({...s,error:null}));}catch(e:any){setChat({type:"snapshot_error",message:e.message});}}else await attach(keyRef.current || `new:${Date.now()}`,activePath || chat.state?.sessionFile || undefined);}}>Reconnect</button></div></div>}
+      {(chat.error || offline) && <div className="pointer-events-none fixed inset-0 z-40 grid place-items-center p-6"><div role="alert" className="pointer-events-auto w-full max-w-md rounded-2xl border bg-popover p-6 shadow-2xl"><h2 className="text-base font-semibold">{offline ? tr("Connection interrupted") : boot ? tr("Couldn’t open this chat") : tr("Couldn’t start Oh My GUI")}</h2><p className="mt-3 break-words text-sm leading-relaxed text-muted-foreground">{chat.error || tr("The connection to the runtime was interrupted.")}</p><p className="mt-3 text-xs leading-relaxed text-muted-foreground">{tr("Make sure the local server and Pi runtime are running, then reconnect. Runtime details are available in Settings → Installation.")}</p><button className="mt-5 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground" onClick={async()=>{reconnects.current=0;setOffline(false);if(!boot){try{const b=await get("/api/bootstrap");setBoot(b);dispatch(s=>({...s,error:null}));}catch(e:any){setChat({type:"snapshot_error",message:e.message});}}else await attach(keyRef.current || `new:${crypto.randomUUID()}`,activePath || chat.state?.sessionFile || undefined);}}>{tr("Reconnect")}</button></div></div>}
       <DialogHost dialogs={chat.dialogs} authLinks={chat.authLinks} onRespond={onRespond} />
       <Toasts chat={chat} onDismiss={(id) => dispatch((s) => dismissToast(s, id))} />
-      <Toaster position="bottom-right" theme="dark" />
+      <Toaster position="bottom-right" theme={lightTheme ? "light" : "dark"} />
 
     </div></FileOpenContext.Provider>
   );
 }
 
-function EmptyState({
-  cwd,
-  onPick,
-}: {
-  cwd: string;
-  onPick: (text: string) => void;
-}) {
-  const [active, setActive] = useState(0);
-  const reduce = useReducedMotion();
-  const suggestions = [
-    { label: "Build", icon: Code2, prompts: ["Build a new feature in this project", "Help me turn an idea into a working prototype", "Write tests for the main entry points"] },
-    { label: "Explore", icon: ScanSearch, prompts: ["Walk me through the architecture of this codebase", "Explain how data flows through this project", "Find the most useful place to start contributing"] },
-    { label: "Review", icon: GitPullRequest, prompts: ["Review the latest changes for bugs", "Find and fix any failing tests", "Look for performance bottlenecks in this project"] },
-  ];
+function EmptyState({ cwd }: { cwd: string }) {
   return (
-    <div className="welcome fade-up">
-      <div className="mb-7 flex items-center gap-2.5 text-[13px] text-muted-foreground"><Brand className="size-6" />{cwd&&<span>{cwd.split(/[\\/]/).filter(Boolean).pop()}</span>}</div>
-      <div>
-        <h1 className="text-[clamp(28px,3.2vw,42px)] font-medium leading-[1.15] tracking-[-0.045em]">What are we working on?</h1>
-        <p className="mt-3 text-[14px] leading-relaxed text-muted-foreground">Build, explore, or review your next idea.</p>
+    <div className="welcome">
+      <div className="mb-4 flex items-center gap-2 text-sm text-muted-foreground">
+        <Brand className="size-6" />{tr("New chat")}
       </div>
-
+      <h1 className="text-[length:var(--ui-title)] leading-tight font-semibold tracking-[-.02em] wrap-anywhere">
+        {cwd || tr("Chat with Pi")}
+      </h1>
+      <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+        {tr("Ask Pi about a file, plan a change or review your edits")}
+      </p>
     </div>
   );
 }

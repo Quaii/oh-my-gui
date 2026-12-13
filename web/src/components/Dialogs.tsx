@@ -1,3 +1,4 @@
+import { tr } from "@/lib/language";
 import { useEffect, useRef, useState } from "react";
 import type { ChatState, DialogRequest } from "../lib/store";
 import {
@@ -113,27 +114,27 @@ function NativeDialog({
             initialOption.current.focus();
           }
         }}
-        className="max-w-lg gap-0 overflow-hidden p-0"
+        className="max-w-lg gap-0 overflow-x-hidden overflow-y-auto p-0"
         showCloseButton={false}
       >
         <DialogHeader className="border-b border-border px-5 py-4">
           <DialogTitle className="whitespace-pre-wrap text-sm">
             {d.method === "confirm"
-              ? "Permission requested"
-              : d.authProvider ? "Complete provider sign-in" : d.title || "A question from Pi"}
+              ? tr("Permission requested")
+              : d.authProvider ? tr("Complete provider sign-in") : d.title || tr("A question from Pi")}
             {count > 1 && (
               <span className="ml-2 text-xs text-muted-foreground">
-                {count} pending
+                {count} {tr("pending")}
               </span>
             )}
           </DialogTitle>
           <DialogDescription className="max-h-[38vh] overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] text-xs">
             {d.message ||
               (d.method === "ask"
-                ? "Choose an option or write your own answer."
+                ? tr("Choose an option or write your own answer.")
                 : d.authProvider
-                  ? "The extension uses the callback to complete sign-in."
-                  : "Your response is sent to the running agent.")}
+                  ? tr("The extension uses the callback to complete sign-in.")
+                  : tr("Your response is sent to the running agent."))}
           </DialogDescription>
           {authLink && <AuthLinkActions link={authLink} />}
         </DialogHeader>
@@ -251,7 +252,7 @@ function NativeDialog({
                       {option.label}
                       {optionIndex === question.recommended && (
                         <span className="ml-2 text-xs text-muted-foreground">
-                          Recommended
+                          {tr("Recommended")}
                         </span>
                       )}
                       {option.description && (
@@ -270,7 +271,7 @@ function NativeDialog({
                 <Textarea
                   aria-label={`Your answer to ${question.header || question.question}`}
                   rows={2}
-                  placeholder="Your own answer…"
+                  placeholder={tr("Your own answer…")}
                   value={answers[index].customInput ?? ""}
                   onChange={(e) =>
                     setAnswers((previous) =>
@@ -298,7 +299,7 @@ function NativeDialog({
               autoComplete="off"
               value={value}
               placeholder={d.placeholder}
-              aria-label={d.title || "Answer"}
+              aria-label={d.title || tr("Answer")}
               onChange={(e) => setValue(e.target.value)}
             />
           )}
@@ -307,14 +308,14 @@ function NativeDialog({
               autoFocus
               rows={10}
               value={value}
-              aria-label={d.title || "Answer"}
+              aria-label={d.title || tr("Answer")}
               onChange={(e) => setValue(e.target.value)}
               className={d.promptStyle ? "" : "font-mono text-xs"}
             />
           )}
           {d.method === "confirm" && (
             <p className="whitespace-pre-wrap text-sm">
-              {d.title || "Allow this action?"}
+              {d.title || tr("Allow this action?")}
             </p>
           )}
         </div>
@@ -329,7 +330,7 @@ function NativeDialog({
                 : cancel
             }
           >
-            {d.method === "confirm" ? "Deny" : "Cancel"}
+            {d.method === "confirm" ? tr("Deny") : tr("Cancel")}
           </Button>
           {!checkbox && (
             <Button
@@ -341,7 +342,7 @@ function NativeDialog({
               }
               onClick={submit}
             >
-              {d.method === "confirm" ? "Approve" : "Submit"}
+              {d.method === "confirm" ? tr("Approve") : tr("Submit")}
             </Button>
           )}
         </DialogFooter>

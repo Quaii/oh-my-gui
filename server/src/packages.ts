@@ -3,7 +3,7 @@ import path from "node:path";
 import { DefaultPackageManager, SettingsManager, ProjectTrustStore, type ProgressEvent } from "@earendil-works/pi-coding-agent";
 import { AGENT_DIR } from "./sessions.ts";
 import { invalidateSettings } from "./settings.ts";
-import type { GalleryPackage, GalleryPage } from "../../shared/marketplace.ts";
+import { packageMatches, type GalleryPackage, type GalleryPage } from "../../shared/marketplace.ts";
 import { catalogRelease, verifyInstall } from "./marketplace.ts";
 import { invalidateSkills } from "./skills.ts";
 
@@ -180,11 +180,16 @@ export async function searchPackages(query: string, from = 0, size = 30): Promis
   const packages: GalleryPackage[] = objects.flatMap((entry: any) => {
     const pkg = entry?.package;
     if (!catalogRelease(pkg?.name, pkg?.version) || !Array.isArray(pkg.keywords) || !pkg.keywords.includes("pi-package")) return [];
+    const description = typeof pkg.description === "string" ? pkg.description.slice(0, 500) : "";
+    if (query.trim()) {
+      const tags = pkg.keywords.filter((tag: unknown) => typeof tag === "string" && tag !== "pi-package");
+      if (!packageMatches(query, pkg.name, description, tags.join(" "))) return [];
+    }
     return [{
       id: pkg.name,
       name: pkg.name,
       version: pkg.version,
-      description: typeof pkg.description === "string" ? pkg.description.slice(0, 500) : "",
+      description,
       npmUrl: `https://www.npmjs.com/package/${pkg.name}`,
       publishedAt: typeof pkg.date === "string" ? pkg.date : undefined,
       downloadsLastMonth: Number.isSafeInteger(entry.downloads?.monthly) && entry.downloads.monthly >= 0 ? entry.downloads.monthly : null,
@@ -219,6 +224,8 @@ export async function searchPackages(query: string, from = 0, size = 30): Promis
       }),
     ]);
   }
+  // Page offsets refer to registry entries, including any discarded suggestions.
   const total = typeof data?.total === "number" ? data.total : packages.length;
-  return { total: objects.length < safeSize ? safeFrom + objects.length : total, from: safeFrom, packages };
+  const end = objects.length < safeSize ? safeFrom + objects.length : total;
+  return { total: !safeFrom && end <= safeSize ? packages.length : end, from: safeFrom, packages };
 }

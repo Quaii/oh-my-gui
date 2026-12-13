@@ -9,7 +9,7 @@ export function useSmoothWheel(ref:RefObject<HTMLElement|null>,selector?:string,
   let position=0,applied=0;
   const tick=(time:number)=>{
    frame=0;
-   if(Math.abs(el.scrollTop-applied)>1)return;
+   if(reduced.matches||Math.abs(el.scrollTop-applied)>1)return;
    const dt=Math.max(1,Math.min(40,time-last));last=time;
    target=Math.min(target,Math.max(0,el.scrollHeight-el.clientHeight));
    // Keep subpixel progress even when the WebView rounds scrollTop.
@@ -24,8 +24,10 @@ export function useSmoothWheel(ref:RefObject<HTMLElement|null>,selector?:string,
    for(let node=e.target as HTMLElement|null;node && node!==el;node=node.parentElement){
      if(node.scrollHeight>node.clientHeight && /auto|scroll/.test(getComputedStyle(node).overflowY))return;
    }
-   const discrete=e.deltaMode===1||(e.deltaMode===0&&Math.abs(e.deltaY)>=36);
+   const discrete=e.deltaMode===1||(e.deltaMode===0&&Math.abs(e.deltaY)>=36&&Number.isInteger(e.deltaY));
    if(!discrete){stop();return;}
+   // Don't keep moving toward the old target when the user reverses direction.
+   if(frame && (Math.abs(el.scrollTop-applied)>1 || (target-position)*e.deltaY<0))stop();
    const max=el.scrollHeight-el.clientHeight,delta=e.deltaY*(e.deltaMode===1?18:1),next=Math.max(0,Math.min(max,(frame?target:el.scrollTop)+delta));
    if(max<=0)return;
    if(next===(frame?target:el.scrollTop)){if(frame)e.preventDefault();return;}

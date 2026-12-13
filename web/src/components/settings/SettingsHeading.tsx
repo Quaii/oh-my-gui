@@ -1,3 +1,4 @@
+import { localMessage } from "@/lib/language";
 import {Search} from "lucide-react";
 import {Input} from "@/components/ui/input";
 export function SettingsFilter(props:React.ComponentProps<typeof Input>){
@@ -15,8 +16,8 @@ export function SettingsHeading({ title, description, action, level = "h2" }: {
   return (
     <header className={level === "h1" ? "settings-heading settings-page-heading" : "settings-heading"}>
       <div className="settings-heading-copy">
-        <Heading className="settings-heading-title">{title}</Heading>
-        {description && <p className="settings-heading-description">{description}</p>}
+        <Heading className="settings-heading-title">{localMessage(title)}</Heading>
+        {description && <p className="settings-heading-description">{localMessage(description)}</p>}
       </div>
       {action && <div className="settings-heading-action">{action}</div>}
     </header>

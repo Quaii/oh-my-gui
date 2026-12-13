@@ -1,3 +1,4 @@
+import { tr, localMessage } from "@/lib/language";
 import { useState } from "react";
 import type { ChatState } from "../../lib/store";
 import { blockText } from "../../lib/store";
@@ -5,16 +6,11 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
-import { Group } from "./Controls";
+import { Copy, Download, CopyPlus } from "lucide-react";
 import { flattenNativeTree } from "../../lib/native-tree";
 
 type Command = (command: any) => Promise<any>;
 
-/**
- * Advanced session diagnostics for the Pi surface: tree reads and navigation,
- * fork/clone, compaction, retry/model cycling and shell execution. Pi has no
- * native goals or side questions; those are extension territory.
- */
 export function SessionWorkflows({
   chat,
   cmd,
@@ -25,7 +21,9 @@ export function SessionWorkflows({
   cmd: Command;
 }) {
   const [sources, setSources] = useState<any[]>([]);
-  const locked = queued || chat.running || chat.state?.isStreaming || !!chat.state?.pendingMessageCount;
+  const locked = queued || chat.running || chat.state?.isStreaming || chat.state?.isSettled === false || !!chat.state?.pendingMessageCount;
+  const hasReply = chat.messages.some(message => message.role === "assistant" && blockText(message.content).trim());
+  const canRunShell = chat.state?.projectTrusted && !chat.state?.toolPolicy?.planning && chat.state?.toolPolicy?.mode !== "readOnly";
   const [entries, setEntries] = useState<any[]>([]),
     [entryId, setEntryId] = useState("");
   const [label, setLabel] = useState("");
@@ -38,7 +36,9 @@ export function SessionWorkflows({
     [busy, setBusy] = useState(""),
     [result, setResult] = useState("");
   async function run(command: any, receive?: (data: any) => void) {
+    if (busy && command.type !== "abort_bash") return;
     setError("");
+    setResult("");
     setBusy(command.type);
     try {
       const response = await cmd({ ...command, expectedSession: chat.state?.sessionId });
@@ -50,20 +50,45 @@ export function SessionWorkflows({
         setEntries([]);
         setEntryId("");
       }
-      receive?.(response.data);
+      await receive?.(response.data);
       return response.data;
     } catch (e: any) {
       setError(e.message);
       return null;
     } finally {
-      setBusy("");
+      if (command.type !== "abort_bash") setBusy("");
     }
   }
   return (
-    <div className="settings-stack">
+    <div className="space-y-3">
+      <h3 className="text-sm font-semibold">{tr("Conversation")}</h3>
+      <div className="flex flex-wrap gap-2">
+        {hasReply && <Button size="sm" variant="secondary" disabled={!!busy || !!locked} onClick={() =>
+          void run({type:"get_last_assistant_text"}, async data => {
+            if (!data?.text) throw new Error(tr("No response to copy."));
+            await navigator.clipboard.writeText(data.text);
+            setResult(tr("Copied"));
+          })}><Copy />{tr("Copy last response")}</Button>}
+        <Button size="sm" variant="secondary" disabled={!!busy} onClick={() =>
+          void run({type:"export_html"}, data => {
+            if (!window.__OMP_DESKTOP__) {
+              const anchor = document.createElement("a");
+              anchor.href = data.downloadUrl;
+              anchor.download = "conversation.html";
+              anchor.click();
+            }
+            setResult(data.path ? tr("Export HTML") + " · " + data.path : tr("Export HTML"));
+          })}><Download />{tr("Export HTML")}</Button>
+        <Button size="sm" variant="secondary" disabled={!!busy || !!locked}
+          onClick={() => void run({type:"clone"}, () => setResult(tr("Cloned the active branch into a new session.")))}>
+          <CopyPlus />{tr("Clone session")}
+        </Button>
+        {chat.state?.isRetrying && <Button size="sm" variant="outline" disabled={!!busy}
+          onClick={() => void run({type:"abort_retry"})}>{tr("Stop retry")}</Button>}
+      </div>
       {error && (
         <p role="alert" className="text-sm text-destructive">
-          {error}
+          {localMessage(error)}
         </p>
       )}
       {result && (
@@ -74,9 +99,10 @@ export function SessionWorkflows({
           {result}
         </p>
       )}
-      <Group title="Branches and checkpoints">
-        <p className="text-xs text-muted-foreground">A fork keeps the original chat. Both conversations use the same files. Choose Git review for a separate working directory.</p>
-        {locked && <p className="text-xs text-muted-foreground">Finish the turn and queued messages before changing branches.</p>}
+      <details className="action-section">
+        <summary>{tr("Branches and checkpoints")}</summary>
+        <p className="pt-1 text-xs text-muted-foreground">{tr("A fork keeps the original chat. Both conversations share the same files.")}</p>
+        {locked && <p className="text-xs text-muted-foreground">{tr("Finish the turn and queued messages before changing branches.")}</p>}
         <div className="space-y-3 py-4">
           <div className="flex flex-wrap gap-2">
             <Button
@@ -88,7 +114,7 @@ export function SessionWorkflows({
                 )
               }
             >
-              Load branch tree
+              {tr("Load branch tree")}
             </Button>
             <Button
               size="sm"
@@ -99,15 +125,15 @@ export function SessionWorkflows({
                 )
               }
             >
-              Load all entries
+              {tr("Load all entries")}
             </Button>
           </div>
           {entries.length > 0 && (
             <>
               <Select value={entryId ? `entry:${entryId}` : "none"} onValueChange={value => setEntryId(value === "none" ? "" : value.slice(6))}>
-                <SelectTrigger aria-label="Session entry" className="w-full"><SelectValue /></SelectTrigger>
+                <SelectTrigger aria-label={tr("Session entry")} className="w-full"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="none">Choose a checkpoint…</SelectItem>
+                  <SelectItem value="none">{tr("Choose a checkpoint…")}</SelectItem>
                   {entries.map((entry) => (
                     <SelectItem key={entry.id} value={`entry:${entry.id}`}>
                       {"　".repeat(Math.min(entry.depth ?? 0, 16))}{entry.id.slice(0, 8)} · {entry.type} ·{" "}
@@ -117,10 +143,10 @@ export function SessionWorkflows({
                 </SelectContent>
               </Select>
               <Input
-                aria-label="Branch label"
+                aria-label={tr("Branch label")}
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
-                placeholder="Label this checkpoint"
+                placeholder={tr("Label this checkpoint")}
               />
               <label className="flex items-center gap-2 text-xs">
                 <input
@@ -128,7 +154,7 @@ export function SessionWorkflows({
                   checked={summarize}
                   onChange={(e) => setSummarize(e.target.checked)}
                 />
-                Summarize the abandoned branch (uses the session model)
+                {tr("Summarize the abandoned branch (uses the session model)")}
               </label>
               <div className="flex flex-wrap gap-2">
                 <Button
@@ -137,16 +163,16 @@ export function SessionWorkflows({
                   disabled={!entryId || !!busy || !!locked}
                   onClick={() => void run({ type: "navigate_tree", entryId, summarize, customInstructions: instructions || undefined })}
                 >
-                  Continue here
+                  {tr("Continue here")}
                 </Button>
                 <Button
                   size="sm"
                   variant="outline"
                   disabled={!entryId || !!busy || !!locked || entries.find(item => item.id === entryId)?.message?.role !== "user"}
-                  title="Choose a user message to fork before it"
+                  title={tr("Choose a user message to fork before it")}
                   onClick={() => void run({ type: "fork", entryId }, () => setResult("Forked the conversation."))}
                 >
-                  Fork here
+                  {tr("Fork here")}
                 </Button>
                 <Button
                   size="sm"
@@ -154,25 +180,22 @@ export function SessionWorkflows({
                   disabled={!entryId || !!busy || !!locked}
                   onClick={() => void run({ type: "set_label", entryId, label: label || undefined })}
                 >
-                  Set label
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={!!busy || !!locked}
-                  onClick={() => void run({ type: "clone" }, () => setResult("Cloned the active branch into a new session."))}
-                >
-                  Clone session
+                  {tr("Set label")}
                 </Button>
               </div>
             </>
           )}
+        </div>
+      </details>
+      <details className="action-section">
+        <summary>{tr("Compact conversation")}</summary>
+        <div className="space-y-3 pb-4 pt-1">
           <Textarea
             rows={2}
             value={instructions}
             onChange={(e) => setInstructions(e.target.value)}
-            aria-label="Summary and compaction instructions"
-            placeholder="Optional summary or compaction instructions"
+            aria-label={tr("Summary and compaction instructions")}
+            placeholder={tr("Optional summary or compaction instructions")}
           />
           <div className="flex flex-wrap gap-2">
             <Button
@@ -186,84 +209,43 @@ export function SessionWorkflows({
                 })
               }
             >
-              Compact with instructions
-            </Button>
-            <Button size="sm" variant="ghost" disabled={!!busy} onClick={() =>
-              void run({ type: "export_html" }, data => {
-                if (!window.__OMP_DESKTOP__) {
-                  const anchor = document.createElement("a");
-                  anchor.href = data.downloadUrl;
-                  anchor.download = "conversation.html";
-                  anchor.click();
-                }
-                setResult("HTML saved to " + data.path);
-              })}>Export HTML</Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() =>
-                void run({ type: "get_last_assistant_text" }, (data) => {
-                  if (data.text) void navigator.clipboard.writeText(data.text);
-                })
-              }
-            >
-              Copy last response
+              {instructions.trim() ? tr("Compact with instructions") : tr("Compact conversation")}
             </Button>
           </div>
         </div>
-      </Group>
-      <Group title="Active settings">
+      </details>
+      <h3 className="pt-3 text-sm font-semibold">{tr("Session settings")}</h3>
+      <details className="action-section">
+        <summary>{tr("Active settings")}</summary>
         <div className="grid gap-3 py-3 text-sm">
-          <p className="text-xs text-muted-foreground">Settings edits change your global defaults. Trusted projects can override them. Reload to apply changes to this chat.</p>
-          <Button size="sm" variant="outline" onClick={() => void run({ type: "get_session_preferences" }, setSources)}>Compare loaded settings</Button>
+          <p className="text-xs text-muted-foreground">{tr("Settings edits change your global defaults. Trusted projects can override them. Reload to apply changes to this chat.")}</p>
+          <Button size="sm" variant="outline" onClick={() => void run({ type: "get_session_preferences" }, setSources)}>{tr("Compare loaded settings")}</Button>
           {!!sources.length && <div className="overflow-auto"><table className="w-full text-left text-xs">
-            <thead><tr>{["Setting", "Global", "Project", "Active"].map(name => <th className="p-2" key={name}>{name}</th>)}</tr></thead>
+            <thead><tr>{["Setting", "Global", "Project", "Active"].map(name => <th className="p-2" key={name}>{tr(name)}</th>)}</tr></thead>
             <tbody>{sources.map(row => <tr key={row.key}>{["key", "global", "project", "current"].map(column =>
               <td className="p-2" key={column}>{String(row[column] ?? "—")}</td>)}</tr>)}</tbody>
           </table></div>}
-          <p>Pi message delivery</p>
-          <p className="text-xs text-muted-foreground">Steering runs between tool calls. Follow-ups run after the agent finishes. Pi can take one message or all waiting messages at each opportunity. The editable composer queue sends one at a time.</p>
+          <p>{tr("Pi message delivery")}</p>
+          <p className="text-xs text-muted-foreground">{tr("These settings apply here and become defaults for future chats. Pi delivers steering between tool calls and follow-ups after the turn. The editable desktop queue sends one at a time.")}</p>
           {(["steering", "follow_up"] as const).map(mode => <label key={mode} className="flex items-center justify-between gap-2">
-            {mode === "steering" ? "Steering" : "Follow-ups"}
+            {mode === "steering" ? tr("Steering") : tr("Follow-ups")}
             <Select value={chat.state?.[mode === "steering" ? "steeringMode" : "followUpMode"] ?? "one-at-a-time"}
               onValueChange={value => void run({type: `set_${mode}_mode`, mode: value}, () => setSources([]))}>
               <SelectTrigger className="w-44"><SelectValue/></SelectTrigger>
-              <SelectContent><SelectItem value="one-at-a-time">One at a time</SelectItem><SelectItem value="all">All waiting</SelectItem></SelectContent>
+              <SelectContent><SelectItem value="one-at-a-time">{tr("One at a time")}</SelectItem><SelectItem value="all">{tr("All waiting")}</SelectItem></SelectContent>
             </Select>
           </label>)}
         </div>
-      </Group>
-      <Group title="Session execution">
-        <div className="space-y-3 py-4">
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => void run({ type: "abort_retry" })}
-            >
-              Stop retry
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => void run({ type: "cycle_model" })}
-            >
-              Cycle model
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => void run({ type: "cycle_thinking_level" })}
-            >
-              Cycle thinking
-            </Button>
-          </div>
+      </details>
+      {canRunShell && <details className="action-section">
+        <summary>{tr("Shell command")}</summary>
+        <div className="space-y-3 pb-4 pt-1">
           <Textarea
             rows={2}
             value={shell}
             onChange={(e) => setShell(e.target.value)}
-            aria-label="Shell command"
-            placeholder="Run a shell command in this session…"
+            aria-label={tr("Shell command")}
+            placeholder={tr("Run a shell command in this session…")}
           />
           <label className="flex items-center gap-2 text-xs">
             <input
@@ -271,12 +253,12 @@ export function SessionWorkflows({
               checked={exclude}
               onChange={(e) => setExclude(e.target.checked)}
             />
-            Exclude command and output from model context
+            {tr("Exclude command and output from model context")}
           </label>
           <div className="flex gap-2">
             <Button
               size="sm"
-              disabled={!shell.trim() || !!busy || !!locked || chat.state?.toolPolicy?.mode === "readOnly" || !chat.state?.projectTrusted || chat.state?.toolPolicy?.planning}
+              disabled={!shell.trim() || !!busy || !!locked || !canRunShell}
               onClick={() =>
                 void run(
                   { type: "bash", command: shell, excludeFromContext: exclude },
@@ -287,15 +269,15 @@ export function SessionWorkflows({
                 )
               }
             >
-              Run command
+              {tr("Run command")}
             </Button>
-            <Button
+            {busy === "bash" && <Button
               size="sm"
               variant="outline"
               onClick={() => void run({ type: "abort_bash" })}
             >
-              Stop command
-            </Button>
+              {tr("Stop command")}
+            </Button>}
           </div>
           {shellOutput && (
             <pre className="max-h-64 overflow-auto whitespace-pre-wrap text-xs">
@@ -303,10 +285,10 @@ export function SessionWorkflows({
             </pre>
           )}
           <p className="text-xs text-muted-foreground">
-            Commands run directly in the trusted working directory. File checkpoints do not cover shell changes.
+            {tr("Commands run directly in the trusted working directory. File checkpoints do not cover shell changes.")}
           </p>
         </div>
-      </Group>
+      </details>}
     </div>
   );
 }

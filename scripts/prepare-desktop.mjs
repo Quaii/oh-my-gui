@@ -26,6 +26,15 @@ await fs.rm(destModules, { recursive: true, force: true });
 if (windows) {
   const { desktopPiLock } = await import('./desktop-pi-lock.mjs');
   await fs.writeFile(path.join(runtime, 'pi-lock.json'), await desktopPiLock(root));
+  // Link exactly the SDK imports used by this build in an isolated Node process
+  // before making a downloaded runtime active. Do not start a second backend.
+  const { default: ts } = await import('typescript');
+  const code = await fs.readFile(path.join(runtime, 'server/src/backend.mjs'), 'utf8');
+  const backend = ts.createSourceFile('backend.mjs', code, ts.ScriptTarget.Latest);
+  const imports = backend.statements.filter(node => ts.isImportDeclaration(node) &&
+    node.moduleSpecifier.text.startsWith('@earendil-works/pi-'));
+  if (!imports.length) throw Error('Could not determine Pi imports for this build.');
+  await fs.writeFile(path.join(runtime, 'pi-imports.mjs'), imports.map(node => node.getText(backend)).join('\n'));
   await compile('desktop-bootstrap.ts', 'index.mjs');
 } else {
   // Ship the real production node_modules. The Pi SDK resolves native/wasm assets
@@ -68,6 +77,10 @@ if (process.platform === 'darwin') {
   await fs.chmod(sidecar, 0o755);
 }
 await fs.mkdir(path.join(runtime,'licenses'),{recursive:true});
+for (const family of ['geist', 'geist-mono']) {
+  await fs.copyFile(path.join(root, 'node_modules/@fontsource-variable', family, 'LICENSE'),
+    path.join(runtime, 'licenses', family + '.txt'));
+}
 if (!windows) {
   await fs.copyFile(path.join(destModules, 'typescript/LICENSE.txt'), path.join(runtime, 'licenses/typescript.txt'));
   await fs.copyFile(path.join(root,'node_modules/yaml/LICENSE'),path.join(runtime,'licenses/yaml.txt'));

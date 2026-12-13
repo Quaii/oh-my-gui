@@ -26,6 +26,27 @@ export async function contextFiles(cwd: string) {
   }
   return files;
 }
+// Roles are regular Pi prompt templates; the CLI sees the same slash commands.
+export async function createRole(cwd:string, scope:string, name:string, persona:string) {
+  if (!["user","project"].includes(scope) || !/^[a-z][a-z0-9-]{0,39}$/.test(name) ||
+      !persona.trim() || persona.length>12000) throw Error("Enter a role name and instructions.");
+  const root=await fs.realpath(scope==="user"?AGENT_DIR:cwd);
+  let dir=root;
+  for(const segment of scope==="project"?[".pi","prompts"]:["prompts"]) {
+    dir=path.join(dir,segment);
+    await fs.mkdir(dir).catch(e=>{if(e.code!=="EEXIST")throw e;});
+    if(!(await fs.lstat(dir)).isDirectory() || await fs.realpath(dir)!==dir) throw Error("Choose a local prompts directory without links.");
+  }
+  const file=path.join(dir,"role-"+name+".md");
+  if(await fs.lstat(file+".disabled").catch(()=>null)) throw Error("This role already exists. Enable it instead.");
+  await fs.writeFile(file, persona.trim()+"\n\n$ARGUMENTS\n", {flag:"wx",mode:0o600}).catch(e=>{
+    if(e.code==="EEXIST") throw Error("A role with that name already exists.");
+    throw e;
+  });
+  const files=await contextFiles(cwd);
+  return {files, id:files.find(f=>path.resolve(f.path)===file)?.id};
+}
+
 export async function contextFile(cwd: string, id: string, text?: string, enabled?: boolean) {
   const file = (await contextFiles(cwd)).find(entry => entry.id === id);
   if (!file) throw new Error("Choose a listed context file");

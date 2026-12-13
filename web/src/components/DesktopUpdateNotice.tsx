@@ -1,3 +1,4 @@
+import { tr, localMessage } from "@/lib/language";
 import { useEffect, useState } from "react";
 import { Button } from "./ui/button";
 import {
@@ -57,21 +58,21 @@ export function DesktopUpdateNotice() {
         document.documentElement.dataset.desktopSetup !== "true" && (
           <aside
             className="desktop-update-notice workspace-floating-surface"
-            aria-label="App update"
+            aria-label={tr("App update")}
           >
             <p className="text-sm font-medium">
-              Oh My GUI {status.version} is available
+              Oh My GUI {status.version} {tr("is available")}
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button size="sm" onClick={() => setOpen(true)}>
-                View update
+                {tr("View update")}
               </Button>
               <Button
                 size="sm"
                 variant="ghost"
                 onClick={() => void action("remind")}
               >
-                Remind me tomorrow
+                {tr("Remind me tomorrow")}
               </Button>
             </div>
           </aside>
@@ -84,27 +85,26 @@ export function DesktopUpdateNotice() {
       >
         <DialogContent className="desktop-update-dialog">
           <DialogTitle>
-            Update Oh My GUI{status?.version ? ` to ${status.version}` : ""}
+            {tr("Update Oh My GUI")}{status?.version ? ` to ${status.version}` : ""}
           </DialogTitle>
           <DialogDescription>
-            Install the latest version and restart. Your chats and settings are
-            kept.
+            {tr("Install the latest version and restart. Your chats and settings are kept.")}
           </DialogDescription>
           {status?.notes && (
             <div
               className="max-h-56 overflow-y-auto text-sm leading-relaxed text-muted-foreground"
-              aria-label="Release notes"
+              aria-label={tr("Release notes")}
             >
               <Markdown text={status.notes} />
             </div>
           )}
           <p role="status" className="text-sm">
-            {status?.message || "Loading update…"}
+            {status?.message || tr("Loading update…")}
           </p>
           {status?.phase === "downloading" && (
             <div
               role="progressbar"
-              aria-label="Update download"
+              aria-label={tr("Update download")}
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={progress}
@@ -120,7 +120,7 @@ export function DesktopUpdateNotice() {
           )}
           {(error || guard) && (
             <p role="alert" className="text-sm text-destructive">
-              {guard || error}
+              {guard || localMessage(error)}
             </p>
           )}
           <div className="flex flex-wrap justify-end gap-2">
@@ -132,12 +132,12 @@ export function DesktopUpdateNotice() {
                 setOpen(false);
               }}
             >
-              Remind me tomorrow
+              {tr("Remind me tomorrow")}
             </Button>
             {status?.phase === "ready" ? (
               <Button onClick={() => void install()}>
                 <RefreshCw className="size-4" />
-                Install and restart
+                {tr("Install and restart")}
               </Button>
             ) : (
               <Button
@@ -151,11 +151,11 @@ export function DesktopUpdateNotice() {
                 <Download className="size-4" />
                 {busy
                   ? status?.phase === "installing"
-                    ? "Restarting…"
-                    : "Preparing update…"
+                    ? tr("Restarting…")
+                    : tr("Preparing update…")
                   : status?.phase === "available"
-                    ? "Update now"
-                    : "Check again"}
+                    ? tr("Update now")
+                    : tr("Check again")}
               </Button>
             )}
           </div>

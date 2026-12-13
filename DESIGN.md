@@ -319,9 +319,11 @@ changes live. No Select Color header, Done button, or second filled field inside
 Transition-kit is the shared system for fitting navigation, tabs, disclosures and layout changes.
 Use [WorkspaceMotion](web/src/components/transitions/WorkspaceMotion.tsx),
 [PageTransition](web/src/components/transitions/page-transition.tsx), and
-[transitionUpdate](web/src/lib/motion.ts). Route fades currently request 180ms; settings sections 160ms.
-Theme fades use 160ms out/220ms in. The shared registry's morph timing defaults to 380ms; do not
-misstate that every interaction uses a universal 200ms duration.
+[transitionUpdate](web/src/lib/motion.ts). Use [workspace-motion.css](web/src/components/transitions/workspace-motion.css)
+for shared CSS timings and the matching timing constants in motion.ts for Motion components.
+Hover feedback takes 120ms, controls and settings sections 160ms, route changes 180ms and
+panels 220ms. Dialogs and context cards exit in 140ms. Theme fades use 160ms out and 220ms in.
+The browser registry retains its 380ms default for layout morphs.
 
 Layout snapshots use `tk-morph`, `tk-clip`, **and `tk-text`** to preserve natural text proportions.
 Disclosures must clip/reveal rather than stretch words. Keep required flex sizing/min-height classes
@@ -334,10 +336,14 @@ stays in place. Choice lists match the trigger width and prefer opening below it
 composer toolbar would run off-screen, so composer controls prefer opening upward. Menus respect
 viewport space and reduced motion.
 
-The Tauri WebView is an explicit exception: frequent desktop state changes and navigation commit
-immediately without full-canvas snapshots; sidebar width uses a 160ms CSS transition. This avoids
-snapshotting the blurred shader canvas on every interaction. The native window icon follows the
-active accent through the local desktop host. Browser transition behavior remains unchanged.
+The Tauri WebView commits navigation immediately. It fades incoming content locally and skips
+the fade while a loading state owns the reveal. Desktop tabs move only the indicator. Sidebar
+width changes over 160ms. This keeps full-canvas snapshots off the desktop interaction path.
+The native window icon follows the active accent through the local desktop host.
+
+Keep transcript history steady when an offscreen row mounts again. The composer fades a
+submitted prompt as one clipped block. New input interrupts that transition. Only an explicit
+jump to the latest message requests smooth scrolling. Stream updates follow the bottom instantly.
 
 ## Review before calling a visual change finished
 
@@ -505,8 +511,8 @@ install scope when a package can target a registered project. Extension-owned se
 package config files are edited in place.
 
 Floating controls, including Restart session, share the window controls’ backdrop and tint.
-Skeleton cards use the same material. Only the placeholder marks pulse. Over 200ms the
-placeholders fade out as the content comes into focus. Reduced motion switches immediately.
+Skeleton cards use the same material. Only the placeholder marks pulse. Placeholders fade out in 140ms while
+content fades in over 180ms. Keep the crossfade free of full-page blur filters. Reduced motion switches immediately.
 MCP discovery shows one row per name in each scope and a source picker for distinct configurations.
 
 Desktop workspace cards enter with a 220ms fade and 6px rise and exit in 140ms. Reduced motion removes travel and duration. Streaming updates do not replay this entrance; browser cards retain transition-kit.

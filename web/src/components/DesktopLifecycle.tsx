@@ -1,3 +1,4 @@
+import { tr, localMessage } from "@/lib/language";
 import { hasQueuedDrafts } from "../lib/use-composer-queue";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -12,7 +13,7 @@ import { api, post } from "../lib/api";
 import { hasPendingEditorChanges } from "../lib/editor-session";
 
 export function DesktopLifecycle() {
-  const [warning, setWarning] = useState<{ running: number | null; unsaved: boolean }>();
+  const [warning, setWarning] = useState<{ running: number | null; unsaved: boolean; names?: string[] }>();
   const [error, setError] = useState("");
   const [acting, setActing] = useState(false);
   const actionPending = useRef(false);
@@ -25,11 +26,13 @@ export function DesktopLifecycle() {
       setError("");
       checking = true;
       let running: number | null = null;
+      let names: string[] = [];
       try {
-        const status = await api<{ running: unknown[] }>("/api/desktop/tray", {
+        const status = await api<{ running: {name: string}[] }>("/api/desktop/tray", {
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(2500)]),
         });
         running = status.running.length;
+        names = status.running.slice(0, 3).map(row => row.name);
       } catch {
         // Let the user choose if the backend cannot confirm the window is idle.
       }
@@ -37,10 +40,10 @@ export function DesktopLifecycle() {
         if (controller.signal.aborted) return;
         const unsaved = hasPendingEditorChanges() || hasQueuedDrafts();
         if (running === 0 && !unsaved) await post("/api/desktop/window", { action: "close-confirmed" });
-        else setWarning({ running, unsaved });
+        else setWarning({ running, unsaved, names });
       } catch {
         setWarning({ running, unsaved: hasPendingEditorChanges() || hasQueuedDrafts() });
-        setError("The window action failed. Please retry.");
+        setError("Activity changed or the window could not close. Review your work before quitting.");
       } finally {
         checking = false;
       }
@@ -57,7 +60,7 @@ export function DesktopLifecycle() {
     setActing(true);
     setError("");
     try {
-      await post("/api/desktop/window", { action });
+      await post("/api/desktop/window", { action, explicitQuit: action === "close-confirmed" });
       setWarning(undefined);
     } catch {
       setError("The window action failed. Please retry.");
@@ -73,37 +76,38 @@ export function DesktopLifecycle() {
     <Dialog open={!!warning} onOpenChange={(open) => { if (!open && !actionPending.current) setWarning(undefined); }}>
       <DialogContent className="gap-3 p-4 sm:max-w-sm">
         <DialogHeader className="text-left">
-          <DialogTitle>Quit Oh My GUI?</DialogTitle>
+          <DialogTitle>{tr("Quit Oh My GUI?")}</DialogTitle>
           <DialogDescription asChild>
             <div className="space-y-2">
               <p>
                 {running === null
-                  ? "Quitting stops any running sessions."
+                  ? tr("Quitting stops any running sessions.")
                   : running
                     ? `Quitting will stop ${running} running session${running === 1 ? "" : "s"}.`
-                    : !warning?.unsaved && "Quitting closes the app."}
+                    : !warning?.unsaved && tr("Quitting closes the app.")}
                 {running !== 0 && warning?.unsaved && " "}
-                {warning?.unsaved && "Queued messages and unsaved editor changes will be lost."}
+                {warning?.unsaved && tr("Unsaved edits and attachments may be lost. Recovered messages will stay paused.")}
               </p>
+              {!!warning?.names?.length && <p className="truncate" title={warning.names.join(", ")}>{warning.names.join(" · ")}</p>}
               <p>
                 {minimize
-                  ? "You can minimize the window to keep the app running instead."
-                  : "You can keep the app running in the tray instead."}
+                  ? tr("You can minimize the window to keep the app running instead.")
+                  : tr("You can keep the app running in the tray instead.")}
               </p>
             </div>
           </DialogDescription>
         </DialogHeader>
-        {error && <p role="alert">{error}</p>}
+        {error && <p role="alert">{localMessage(error)}</p>}
         <div className="grid grid-cols-2 gap-2">
           <Button variant="outline" disabled={acting} onClick={() => void action("hide")}>
-            {minimize ? "Minimize" : "Keep in tray"}
+            {minimize ? tr("Minimize") : tr("Keep in tray")}
           </Button>
           <Button
             variant="destructive"
             disabled={acting}
             onClick={() => void action("close-confirmed")}
           >
-            Quit Oh My GUI
+            {tr("Quit Oh My GUI")}
           </Button>
         </div>
       </DialogContent>

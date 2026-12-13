@@ -4,6 +4,8 @@ mod backend_path;
 mod folder_picker;
 #[cfg(windows)]
 mod installer_shutdown;
+#[cfg(windows)]
+mod removal;
 mod native_icon;
 mod notifications;
 #[cfg(windows)]
@@ -450,8 +452,14 @@ fn setup_window(app: &mut tauri::App, installer: bool) -> Result<(), Box<dyn std
     app.manage(InstallerCloseAllowed(AtomicBool::new(false)));
     app.manage(WindowMode(Mutex::new(None)));
     app.manage(updates::Updates::default());
-    let (backend, url) = start_backend(app.handle(), installer)?;
-    app.manage(backend);
+    let uninstall = installer && std::env::args().nth(1).as_deref() == Some("--uninstaller");
+    let url = if uninstall {
+        None
+    } else {
+        let (backend, url) = start_backend(app.handle(), installer)?;
+        app.manage(backend);
+        Some(url)
+    };
     #[cfg(not(target_os = "linux"))]
     let custom_chrome = cfg!(any(windows, target_os = "macos"));
     #[cfg(target_os = "linux")]
@@ -461,7 +469,11 @@ fn setup_window(app: &mut tauri::App, installer: bool) -> Result<(), Box<dyn std
         gtk::gdk::Display::default()
             .is_some_and(|display| display.type_().name() == "GdkX11Display")
     };
-    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse()?));
+    let location = match &url {
+        Some(origin) => WebviewUrl::External(origin.parse()?),
+        None => WebviewUrl::App("index.html".into()),
+    };
+    let builder = WebviewWindowBuilder::new(app, "main", location);
     #[cfg(windows)]
     let builder = if installer {
         builder
@@ -473,7 +485,9 @@ fn setup_window(app: &mut tauri::App, installer: bool) -> Result<(), Box<dyn std
             .initialization_script("window.__OMG_ACRYLIC__=true;")
     };
     let window = builder
-        .title(if installer { "Oh My GUI Setup" } else { "Oh My GUI" })
+        .title(if uninstall {
+            "Uninstall Oh My GUI"
+        } else if installer { "Oh My GUI Setup" } else { "Oh My GUI" })
         .decorations(!custom_chrome)
         .shadow(installer || !cfg!(windows))
         .visible(false)
@@ -482,7 +496,10 @@ fn setup_window(app: &mut tauri::App, installer: bool) -> Result<(), Box<dyn std
         .resizable(!installer)
         .center()
         .disable_drag_drop_handler()
-        .initialization_script(if installer {
+        .initialization_script(notifications::language_script(app.handle()))
+        .initialization_script(if uninstall {
+            "window.__OMP_DESKTOP__=true;window.__OMP_CUSTOM_CHROME__=true;window.__OMP_INSTALLER__=true;window.__OMG_UNINSTALL__=true;"
+        } else if installer {
             "window.__OMP_DESKTOP__=true;window.__OMP_CUSTOM_CHROME__=true;window.__OMP_INSTALLER__=true;"
         } else if cfg!(target_os = "linux") {
             if custom_chrome {
@@ -496,6 +513,9 @@ fn setup_window(app: &mut tauri::App, installer: bool) -> Result<(), Box<dyn std
             "window.__OMP_DESKTOP__=true;"
         })
         .on_navigation(move |url| {
+            if uninstall {
+                return url.host_str() == Some("tauri.localhost") && matches!(url.scheme(), "http" | "https");
+            }
             if url.scheme() == "http"
                 && url.host_str() == Some("127.0.0.1")
                 && url.port() == Some(port)
@@ -506,14 +526,14 @@ fn setup_window(app: &mut tauri::App, installer: bool) -> Result<(), Box<dyn std
                 false
             }
         })
-        .on_new_window(|url, _| {
-            external(&url);
+        .on_new_window(move |url, _| {
+            if !uninstall { external(&url); }
             NewWindowResponse::Deny
         })
         .build()?;
     window_frame::apply(&window);
     if !installer {
-        tray::prepare(app.handle(), &url)?;
+        tray::prepare(app.handle(), url.as_deref().ok_or("Missing tray origin")?)?;
         let tray_result =
             tray::update(app.handle(), &serde_json::json!({"recent":[],"running":[]}));
         #[cfg(target_os = "linux")]
@@ -525,8 +545,13 @@ fn setup_window(app: &mut tauri::App, installer: bool) -> Result<(), Box<dyn std
         #[cfg(not(target_os = "linux"))]
         tray_result?;
     }
+    let was_maximized = AtomicBool::new(window.is_maximized().unwrap_or(false));
     let state_window = window.clone();
     window.on_window_event(move |event| {
+        #[cfg(windows)]
+        if matches!(event, tauri::WindowEvent::Focused(true)) {
+            let _ = state_window.request_user_attention(None);
+        }
         if matches!(event, tauri::WindowEvent::Destroyed) {
             state_window.app_handle().exit(0);
         }
@@ -551,8 +576,12 @@ fn setup_window(app: &mut tauri::App, installer: bool) -> Result<(), Box<dyn std
             event,
             tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. }
         ) {
-            window_frame::apply(&state_window);
-            sync_window_state(&state_window);
+            window_frame::resized(&state_window);
+            if let Ok(maximized) = state_window.is_maximized() {
+                if was_maximized.swap(maximized, Ordering::Relaxed) != maximized {
+                    sync_window_state(&state_window);
+                }
+            }
         }
     });
     let startup_app = app.handle().clone();
@@ -599,8 +628,14 @@ fn main() {
         eprintln!("Oh My GUI needs a graphical Linux session: {error}");
         std::process::exit(1);
     }
-    let installer = cfg!(windows) && std::env::args().any(|argument| argument == "--installer");
-    let builder = tauri::Builder::default();
+    let installer = cfg!(windows) && matches!(std::env::args().nth(1).as_deref(), Some("--installer" | "--uninstaller"));
+    let builder = tauri::Builder::default().invoke_handler(tauri::generate_handler![notifications::set_interface_language]);
+    #[cfg(windows)]
+    let builder = if installer && std::env::args().nth(1).as_deref() == Some("--uninstaller") {
+        builder.invoke_handler(tauri::generate_handler![removal::removal_action, notifications::set_interface_language])
+    } else {
+        builder
+    };
     #[cfg(not(target_os = "macos"))]
     let builder = builder.plugin(tauri_plugin_notification::init());
     let result = builder

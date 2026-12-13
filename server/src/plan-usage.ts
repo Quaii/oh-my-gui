@@ -11,7 +11,7 @@ type AccountReader = {
 };
 
 /**
- * Pi authenticates providers with API keys and does not report subscription
+ * This inventory tracks connected providers and does not report subscription
  * quota windows. The inventory still lists configured providers so the menu
  * can show them honestly as "no limits reported".
  */

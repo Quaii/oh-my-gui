@@ -1,16 +1,35 @@
+import {localMessage} from "./language";
 export async function api<T = any>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
-    ...init,
-    headers: { "content-type": "application/json", ...(init?.headers || {}) },
-  });
-  const text = await res.text();
+  let res: Response;
+  let text: string;
+  try {
+    res = await fetch(path, {
+      ...init,
+      headers: { "content-type": "application/json", ...(init?.headers || {}) },
+    });
+    text = await res.text();
+  } catch (error) {
+    if (init?.signal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
+    const read = !init?.method || init.method === "GET";
+    throw new Error(localMessage(read
+      ? "Can’t reach the local Pi service. Check that Oh My GUI is running and try again."
+      : "Lost contact with the local Pi service. Check whether the change went through before trying again."));
+  }
   let body: any = null;
   try {
     body = text ? JSON.parse(text) : null;
   } catch {
-    body = { error: text };
+    if (!res.ok && text.length <= 512 && !text.trimStart().startsWith("<")) throw new Error(text);
+    // Don't put an HTML error page in a notification.
+    throw new Error("The local service returned an unexpected response (HTTP " + res.status + "). Reopen Oh My GUI if this continues.");
   }
-  if (!res.ok) throw new Error(body?.error || `${res.status} ${res.statusText}`);
+  if (!res.ok) {
+    const message = typeof body?.error === "string" ? body.error.trim() : "";
+    if (message) throw new Error(localMessage(message));
+    if (res.status === 401 || res.status === 403) throw new Error("Access denied. Reopen Oh My GUI to reconnect to the local service.");
+    if (res.status === 409) throw new Error("This changed elsewhere. Review the latest version before saving again.");
+    throw new Error("The local service couldn’t finish the request (HTTP " + res.status + ").");
+  }
   return body as T;
 }
 
@@ -18,6 +37,19 @@ export const get = <T = any>(p: string) => api<T>(p);
 export const post = <T = any>(p: string, body: unknown) => api<T>(p, { method: "POST", body: JSON.stringify(body) });
 export const put = <T = any>(p: string, body: unknown) => api<T>(p, { method: "PUT", body: JSON.stringify(body) });
 export const del = <T = any>(p: string) => api<T>(p, { method: "DELETE" });
+
+/** A lost HTTP response may mean Pi already accepted the message. Never replay it blindly. */
+export async function submitMessage(key: string, cmd: Record<string, unknown>, requestId = crypto.randomUUID() as string) {
+  try {
+    return await post("/api/cmd", { key, cmd: { ...cmd, requestId } });
+  } catch {
+    const query = new URLSearchParams({ key, id: requestId });
+    const receipt = await get("/api/delivery?" + query).catch(() => null);
+    if (receipt?.status === "accepted" && receipt.sessionId === cmd.expectedSession) return { ok: true };
+    return { ok: false, error: receipt?.status === "rejected" ? "Message rejected. Review before retrying." :
+      "Delivery uncertain. Check the original conversation before resuming." };
+  }
+}
 
 /** Subscribe to the SSE stream. Returns an unsubscribe function. */
 export function subscribeEvents(

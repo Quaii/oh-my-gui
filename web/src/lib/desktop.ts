@@ -1,4 +1,4 @@
-declare global { interface Window { __OMP_DESKTOP__?:boolean; __OMP_CUSTOM_CHROME__?:boolean; __OMP_INSTALLER__?:boolean; __OMP_TRAY__?:boolean; __OMP_MINIMIZE_INSTEAD_OF_TRAY__?:boolean } }
+declare global { interface Window { __OMP_DESKTOP__?:boolean; __OMP_CUSTOM_CHROME__?:boolean; __OMP_INSTALLER__?:boolean; __OMG_UNINSTALL__?:boolean; __OMP_TRAY__?:boolean; __OMP_MINIMIZE_INSTEAD_OF_TRAY__?:boolean } }
 export function isDesktopHost(){return typeof window!=='undefined'&&window.__OMP_DESKTOP__===true;}
 
 /** Reveal native chrome only after the selected setup/workspace view has committed. */
@@ -21,7 +21,7 @@ let pending:ReturnType<typeof setTimeout>|undefined;
 let applied='';
 /** The authenticated local backend forwards the accent to the owning native window. */
 export function syncDesktopAccent(color:string){
-  if(!isDesktopHost()||!/^#[0-9a-f]{6}$/i.test(color))return;
+  if(!isDesktopHost()||window.__OMG_UNINSTALL__||!/^#[0-9a-f]{6}$/i.test(color))return;
   if(pending)clearTimeout(pending);
   pending=setTimeout(()=>{
     const style = document.documentElement.style;

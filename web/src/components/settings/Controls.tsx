@@ -1,3 +1,5 @@
+import { localMessage, tr } from "@/lib/language";
+import { settingLiterals } from "../../../../shared/setting-literals";
 import { useEffect, useState } from "react";
 import type { Setting } from "../../lib/settings";
 import { descriptionOf, labelOf } from "../../lib/settings";
@@ -27,7 +29,7 @@ export function Toggle({
       checked={value}
       onCheckedChange={onChange}
       disabled={disabled}
-      aria-label={label ?? (value ? "enabled" : "disabled")}
+      aria-label={label ?? (value ? tr("enabled") : tr("disabled"))}
     />
   );
 }
@@ -51,8 +53,8 @@ export function Segmented({
       className="flex-wrap justify-end"
     >
       {options.map((o) => (
-        <ToggleGroupItem key={o.value} value={o.value} className="px-2 text-[11.5px]">
-          {o.label}
+        <ToggleGroupItem key={o.value} value={o.value} className="px-2 text-xs">
+          {tr(o.label)}
         </ToggleGroupItem>
       ))}
     </ToggleGroup>
@@ -60,6 +62,10 @@ export function Segmented({
 }
 
 function enumOptions(s: Setting) {
+  const choices = settingLiterals.get(s.key);
+  if (choices) return choices.map(choice => ({
+    value: String(choice), label: choice === false ? "Off" : choice === true ? "On" : String(choice),
+  }));
   if (s.ui?.options?.length) return s.ui.options;
   const values = s.ui?.values ?? [];
   return values.map((v) => ({ value: v, label: v }));
@@ -86,7 +92,7 @@ export function SettingRow({
   }, [setting]);
 
   const commitText = () => {
-    const raw = text.trim();
+    const raw = setting.key === "markdown.codeBlockIndent" ? text : text.trim();
     try {
       if (setting.type === "number" || setting.ui?.numberOk && !setting.ui.values?.includes(raw)) {
         if (raw === "") return setErr(null);
@@ -106,8 +112,12 @@ export function SettingRow({
     }
   };
 
-  const label = labelOf(setting);
-  const desc = descriptionOf(setting);
+  const saveOption = (value: string) => {
+    const choices = settingLiterals.get(setting.key);
+    onSave(choices?.find(choice => String(choice) === value) ?? value);
+  };
+  const label = tr(labelOf(setting));
+  const desc = tr(descriptionOf(setting)??"");
   const complex =
     setting.type === "array" || setting.type === "record" || setting.type === "object";
 
@@ -115,21 +125,21 @@ export function SettingRow({
     <div className="setting-row">
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
-          <Label className="setting-label text-foreground" title={setting.key}>{label}</Label>
+          <Label className="setting-label text-foreground" title={setting.key}>{localMessage(label)}</Label>
           {setting.explicit && (
-            <span className="size-1.5 rounded-full bg-primary" title="set explicitly in settings.json" />
+            <span className="size-1.5 rounded-full bg-primary" title={tr("set explicitly in settings.json")} />
           )}
         </div>
-        {desc && <p className="setting-description">{desc}</p>}
-        {setting.ui?.rpcDefault && <p className="setting-description">When unset, Pi uses its built-in default. Launch and session overrides take priority.</p>}
+        {desc && <p className="setting-description">{localMessage(desc)}</p>}
+        {setting.ui?.rpcDefault && <p className="setting-description">{tr("When unset, Pi uses its built-in default. Launch and session overrides take priority.")}</p>}
       </div>
 
       <div className="setting-control flex min-w-0 flex-wrap items-center gap-2">
         {setting.type === "boolean" ? (
-          <Toggle value={!!setting.value} onChange={onSave} label={label} />
+          <Toggle value={!!setting.value} onChange={onSave} label={localMessage(label)} />
         ) : setting.ui?.numberOk ? (
           <>
-            <Input aria-label={label} list={`choices-${setting.key}`} value={text}
+            <Input aria-label={localMessage(label)} list={`choices-${setting.key}`} value={text}
               onChange={event => setText(event.target.value)} onBlur={commitText}
               onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }}
               className="h-9 w-40 text-[13px]" />
@@ -139,16 +149,16 @@ export function SettingRow({
           </>
         ) : enumOptions(setting).length > 0 ? (
           enumOptions(setting).length <= 3 ? (
-            <Segmented value={String(setting.value ?? "")} options={enumOptions(setting)} onChange={onSave} />
+            <Segmented value={String(setting.value ?? "")} options={enumOptions(setting)} onChange={saveOption} />
           ) : (
-            <Select value={String(setting.value ?? "")} onValueChange={onSave}>
+            <Select value={String(setting.value ?? "")} onValueChange={saveOption}>
               <SelectTrigger size="sm" className="min-w-[130px] text-[12px]">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 {enumOptions(setting).map((o) => (
                   <SelectItem key={o.value} value={o.value} className="text-[12px]">
-                    {o.label}
+                    {tr(o.label)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -157,7 +167,7 @@ export function SettingRow({
         ) : complex ? (
           <Popover open={open} onOpenChange={setOpen}>
             <PopoverTrigger asChild>
-              <Button variant="outline" size="sm" className="gap-1 text-[11.5px] font-normal">
+              <Button variant="outline" size="sm" className="gap-1 text-xs font-normal">
                 {summaryOf(setting.value)}
                 <ChevronDown className="size-3 opacity-60" />
               </Button>
@@ -168,20 +178,20 @@ export function SettingRow({
                 onChange={(e) => setText(e.target.value)}
                 rows={Math.min(12, Math.max(3, text.split("\n").length + 1))}
                 spellCheck={false}
-                className="resize-y font-mono text-[11.5px] leading-relaxed"
+                className="resize-y font-mono text-xs leading-relaxed"
               />
               <div className="mt-1.5 flex items-center gap-2">
-                <Button size="sm" onClick={commitText} className="h-7 text-[11px]">
-                  apply
+                <Button size="sm" onClick={commitText} className="h-7 text-xs">
+                  {tr("apply")}
                 </Button>
-                {err && <span className="truncate text-[10.5px] text-destructive">{err}</span>}
+                {err && <span className="truncate text-xs text-destructive">{localMessage(err)}</span>}
               </div>
             </PopoverContent>
           </Popover>
         ) : setting.type === "number" ? (
           <Input
             type="number"
-            aria-label={label}
+            aria-label={localMessage(label)}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onBlur={commitText}
@@ -190,7 +200,7 @@ export function SettingRow({
           />
         ) : (
           <Input
-            aria-label={label}
+            aria-label={localMessage(label)}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onBlur={commitText}
@@ -198,13 +208,13 @@ export function SettingRow({
             className="h-9 w-56 max-w-full text-[13px]"
           />
         )}
-        {!complex && err && <span role="alert" className="text-xs text-destructive">{err}</span>}
+        {!complex && err && <span role="alert" className="text-xs text-destructive">{localMessage(err)}</span>}
         {setting.explicit && (
           <Button
             variant="ghost"
             size="icon"
             onClick={onReset}
-            title="reset to default"
+            title={tr("reset to default")}
             aria-label={`Reset ${label} to default`}
             className="setting-reset size-6 text-muted-foreground hover:text-foreground"
           >
@@ -234,21 +244,15 @@ export function Group({ title, hint, children }: { title: string; hint?: string;
   return (
     <section className="settings-group">
       <header className="flex items-baseline gap-2">
-        <h3 className="settings-heading-title">{title}</h3>
-        {hint && <span className="font-mono text-[10px] text-muted-foreground/70">{hint}</span>}
+        <h3 className="settings-heading-title">{localMessage(title)}</h3>
+        {hint && <span className="font-mono text-xs text-muted-foreground">{localMessage(hint)}</span>}
       </header>
       <div className="settings-group-body settings-card settings-card-list">{children}</div>
     </section>
   );
 }
 
-export function Empty({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="settings-card border-dashed text-center text-[12px] text-muted-foreground">
-      {children}
-    </div>
-  );
-}
+export { Empty } from "../ui/feedback";
 
 export function Btn({
   children,
@@ -269,7 +273,7 @@ export function Btn({
       size="sm"
       onClick={onClick}
       disabled={disabled}
-      title={title}
+      title={localMessage(title)}
       className="h-8 gap-1.5 text-[12px] font-normal"
     >
       {children}

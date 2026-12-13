@@ -1,3 +1,4 @@
+import { tr } from "@/lib/language";
 import type { ChatState } from "../lib/store";
 import { Button } from "./ui/button";
 import { isDeviceMountNotice, pausedAdvisor } from "../lib/conversation-actions";
@@ -6,9 +7,9 @@ import { Info } from "lucide-react";
 export function AuthLinkActions({ link }: { link: ChatState['authLinks'][number] }) {
   return <div className="flex flex-wrap items-center gap-2">
     <Button variant="outline" size="sm" asChild>
-      <a href={link.url} target="_blank" rel="noopener noreferrer">Open sign-in page</a>
+      <a href={link.url} target="_blank" rel="noopener noreferrer">{tr("Open sign-in page")}</a>
     </Button>
-    <Button variant="ghost" size="sm" onClick={() => void navigator.clipboard.writeText(link.url)}>Copy link</Button>
+    <Button variant="ghost" size="sm" onClick={() => void navigator.clipboard.writeText(link.url)}>{tr("Copy link")}</Button>
   </div>;
 }
 
@@ -37,7 +38,7 @@ export function RuntimeOutput({
           className="workspace-floating-surface rounded-xl border p-4"
         >
           <p className="mb-2 text-sm">
-            {link.instructions || "Continue sign-in in your browser."}
+            {link.instructions || tr("Continue sign-in in your browser.")}
           </p>
           <AuthLinkActions link={link} />
         </div>
@@ -45,7 +46,7 @@ export function RuntimeOutput({
       {[...advisors].map(advisor => (
         <p className="runtime-advisor-notice workspace-floating-surface" key={advisor}>
           <Info aria-hidden="true" className="size-4 shrink-0" />
-          <span>{advisor === "default" ? "Advisor paused" : `Advisor “${advisor}” paused`} until its quota resets.</span>
+          <span>{advisor === "default" ? tr("Advisor paused") : `Advisor “${advisor}” paused`} {tr("until its quota resets.")}</span>
         </p>
       ))}
       {visibleOutputs.map((output) => (
@@ -57,7 +58,7 @@ export function RuntimeOutput({
           <summary
             className={`cursor-pointer text-xs font-medium ${output.kind === "error" ? "text-destructive" : "text-muted-foreground"}`}
           >
-            Runtime output
+            {tr("Runtime output")}
           </summary>
           <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-xs leading-relaxed">
             {output.text.length > 65536
@@ -67,7 +68,7 @@ export function RuntimeOutput({
           <div className="mt-2 flex justify-end gap-2">
             {output.text.length > 65536 && (
               <span className="mr-auto text-xs text-muted-foreground">
-                Showing the last 64 KB. Copy retains the complete output.
+                {tr("Showing the last 64 KB. Copy retains the complete output.")}
               </span>
             )}
             <Button
@@ -75,7 +76,7 @@ export function RuntimeOutput({
               size="xs"
               onClick={() => void navigator.clipboard.writeText(output.text)}
             >
-              Copy output
+              {tr("Copy output")}
             </Button>
           </div>
         </details>

@@ -65,7 +65,7 @@ Marketplace lists exact package versions, their repositories and possible side e
 
 ### Desktop
 
-Check [GitHub Releases](https://github.com/Quaii/oh-my-gui/releases) for packaged builds or build your own from the [desktop guide](DESKTOP.md). Windows setup needs an internet connection to install Pi and its tools on first use or when the pinned dependencies change. It reuses that installation between launches.
+Check [GitHub Releases](https://github.com/Quaii/oh-my-gui/releases) for packaged builds or build your own from the [desktop guide](DESKTOP.md). Windows setup checks npm for the latest compatible Pi on every install or reinstall. The first install requires internet access. To update later, go to Settings → Installation → Check Pi updates, install the update, then quit and reopen Oh My GUI. Your system CLI is unchanged.
 
 ### Browser or source development
 

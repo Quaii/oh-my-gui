@@ -1,5 +1,6 @@
 "use client";
 import {isDesktopHost} from "../../lib/desktop";
+import {prefersReducedMotion, timing} from "../../lib/motion";
 
 import {
   addTransitionType,
@@ -22,7 +23,7 @@ export const navigateWithTransition = (
   navigate: () => void,
   { direction = "forward" }: { direction?: "forward" | "back" } = {}
 ) => {
-  if(isDesktopHost()){navigate();return;}
+  if(isDesktopHost() || prefersReducedMotion()){navigate();return;}
   startTransition(() => {
     if (direction === "back") {
       addTransitionType(PAGE_BACK_TYPE);
@@ -46,6 +47,30 @@ const writeCenter = (element: HTMLElement, phase: "enter" | "exit") => {
     `--tk-${phase}-cy`,
     `${window.innerHeight / 2 - rect.top}px`
   );
+};
+
+// Keep the shell and shader intact. Only fade the incoming content.
+const DesktopPage = ({ page, duration, ...props }: ComponentProps<"div"> & { page: string; duration?: number }) => {
+  const ref = useRef<HTMLDivElement>(null);
+  const previous = useRef(page);
+  useLayoutEffect(() => {
+    const changed = previous.current !== page;
+    previous.current = page;
+    const frame = ref.current;
+    if (!changed || !frame || prefersReducedMotion()) return;
+    const content = frame.classList.contains("workspace-route")
+      ? frame.querySelector<HTMLElement>(".settings-page-content, .transcript-scroll")
+      : frame;
+    if (!content?.animate || content.closest('[aria-busy="true"]') ||
+        content.parentElement?.previousElementSibling?.classList.contains("t-skel-skeleton") ||
+        content.querySelector(".t-skel[aria-busy=true], .settings-panel-loading")) return;
+    const entrance = content.animate([{ opacity: 0.55 }, { opacity: 1 }], {
+      duration: duration ?? timing.control * 1000,
+      easing: `cubic-bezier(${timing.enterEase.join(",")})`,
+    });
+    return () => entrance.cancel();
+  }, [page, duration]);
+  return <div ref={ref} data-slot="page-transition" {...props} />;
 };
 
 const PageTransitionFrame = (props: ComponentProps<"div">) => {
@@ -92,6 +117,7 @@ export const PageTransition = ({
   const base = `tk-page tk-page-${transition}`;
 
   useLayoutEffect(() => {
+    if (isDesktopHost()) return;
     const { style } = document.documentElement;
     if (duration === undefined) {
       style.removeProperty("--tk-page-duration");
@@ -105,7 +131,7 @@ export const PageTransition = ({
     }
   }, [duration, easing]);
 
-  if(isDesktopHost())return <PageTransitionFrame {...props}>{children}</PageTransitionFrame>;
+  if (isDesktopHost()) return <DesktopPage page={id} duration={duration} {...props}>{children}</DesktopPage>;
   return (
     <ViewTransition
       key={id}

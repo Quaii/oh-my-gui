@@ -6,7 +6,7 @@ use tauri::{
 
 fn native_update(app: &tauri::AppHandle, data: &serde_json::Value) -> tauri::Result<()> {
     let menu = Menu::new(app)?;
-    for (id, label) in [("show", "Open Oh My GUI"), ("settings", "Settings")] {
+    for (id, label) in [("show", "Open Oh My GUI"), ("new", "New chat"), ("settings", "Settings")] {
         menu.append(&MenuItem::with_id(app, id, label, true, None::<&str>)?)?;
     }
     for (key, heading) in [("running", "Running sessions"), ("recent", "Recent chats")] {
@@ -20,10 +20,13 @@ fn native_update(app: &tauri::AppHandle, data: &serde_json::Value) -> tauri::Res
         if let Some(rows) = data[key].as_array() {
             for row in rows.iter().take(20) {
                 let id = format!("chat:{}", row);
-                let label = row["name"]
+                let mut label = row["name"]
                     .as_str()
                     .unwrap_or("Untitled session")
                     .replace('&', "&&");
+                if row["waiting"] == true {
+                    label.insert_str(0, "Needs input · ");
+                }
                 menu.append(&MenuItem::with_id(app, id, label, true, None::<&str>)?)?;
             }
             if rows.is_empty() {
@@ -54,6 +57,7 @@ fn native_update(app: &tauri::AppHandle, data: &serde_json::Value) -> tauri::Res
                     let _=window.show();let _=window.unminimize();let _=window.set_focus();
                     let id=event.id.as_ref();
                     if id=="quit" {let _=window.close();}
+                    else if id=="new" {let _=window.eval("window.dispatchEvent(new CustomEvent('omp:tray-action',{detail:{action:'new'}}));");}
                     else if id=="settings" {let _=window.eval("window.dispatchEvent(new CustomEvent('omp:tray-action',{detail:{action:'settings'}}));");}
                     else if let Some(json)=id.strip_prefix("chat:") {
                         if let Ok(session)=serde_json::from_str::<serde_json::Value>(json) {
@@ -73,11 +77,12 @@ use std::sync::{
 };
 use tauri::{PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
 
-const POPUP_WIDTH: f64 = 272.0;
-const POPUP_HEIGHT: f64 = 288.0;
+const POPUP_WIDTH: f64 = 280.0;
+const POPUP_HEIGHT: f64 = 304.0;
 
 #[derive(Default)]
 struct PopupState {
+    origin: Mutex<Option<tauri::Url>>,
     ready: AtomicBool,
     anchor: Mutex<Option<PhysicalPosition<f64>>>,
     blurred_at: Mutex<Option<std::time::Instant>>,
@@ -87,8 +92,34 @@ pub fn prepare(app: &tauri::AppHandle, url: &str) -> tauri::Result<()> {
     if cfg!(target_os = "linux") {
         return Ok(());
     }
-    app.manage(PopupState::default());
-    let origin: tauri::Url = url.parse().expect("validated backend URL");
+    app.manage(PopupState {
+        origin: Mutex::new(Some(url.parse().expect("validated backend URL"))),
+        ..Default::default()
+    });
+    Ok(())
+}
+
+// Only pay for a second webview when the user requests the tray menu.
+// Taking the origin also coalesces clicks while WebView2 starts.
+fn open_first_popup(app: &tauri::AppHandle, position: PhysicalPosition<f64>) {
+    let state = app.state::<PopupState>();
+    *state.anchor.lock().unwrap() = Some(position);
+    let Some(origin) = state.origin.lock().unwrap().take() else { return };
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Err(error) = build_popup(&app, origin.clone()) {
+            eprintln!("Could not open tray menu: {error}");
+            *app.state::<PopupState>().origin.lock().unwrap() = Some(origin);
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }
+    });
+}
+
+fn build_popup(app: &tauri::AppHandle, origin: tauri::Url) -> tauri::Result<()> {
     let window = WebviewWindowBuilder::new(app, "tray", WebviewUrl::External(origin.clone()))
         .title("Oh My GUI tray")
         .decorations(false)
@@ -99,6 +130,7 @@ pub fn prepare(app: &tauri::AppHandle, url: &str) -> tauri::Result<()> {
         .skip_taskbar(true)
         .resizable(false)
         .inner_size(POPUP_WIDTH, POPUP_HEIGHT)
+        .initialization_script(crate::notifications::language_script(app))
         .initialization_script("window.__OMP_DESKTOP__=true;window.__OMP_TRAY__=true;")
         .on_navigation(move |url| url.origin() == origin.origin())
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
@@ -182,7 +214,18 @@ pub fn update(app: &tauri::AppHandle, data: &serde_json::Value) -> tauri::Result
     if cfg!(target_os = "linux") {
         return native_update(app, data);
     }
-    if app.tray_by_id("omp").is_none() {
+    if let Some(tray) = app.tray_by_id("omp") {
+        let rows = data["running"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let waiting = rows.iter().filter(|row| row["waiting"] == true).count();
+        let label = if waiting > 0 {
+            format!("Oh My GUI · Waiting for input ({waiting})")
+        } else if !rows.is_empty() {
+            format!("Oh My GUI · Active chats ({})", rows.len())
+        } else {
+            "Oh My GUI".to_owned()
+        };
+        tray.set_tooltip(Some(label))?;
+    } else {
         let pixels = crate::native_icon::pixels("#bfcbd4").expect("valid accent");
         TrayIconBuilder::with_id("omp")
             .icon(tauri::image::Image::new_owned(pixels, 64, 64))
@@ -217,6 +260,8 @@ pub fn update(app: &tauri::AppHandle, data: &serde_json::Value) -> tauri::Result
                             *app.state::<PopupState>().anchor.lock().unwrap() = Some(position);
                             show_popup(app);
                         }
+                    } else {
+                        open_first_popup(app, position);
                     }
                 }
             })
@@ -245,9 +290,9 @@ pub fn action(app: &tauri::AppHandle, value: serde_json::Value) {
         let _ = window.set_focus();
         if action == "quit" {
             let _ = window.close();
-        } else if action == "settings" || action == "chat" {
-            let detail = if action == "settings" {
-                serde_json::json!({"action":"settings"})
+        } else if matches!(action, "settings" | "new" | "chat") {
+            let detail = if action != "chat" {
+                serde_json::json!({"action":action})
             } else {
                 serde_json::json!({"action":"chat","session":value["session"]})
             };
@@ -270,7 +315,7 @@ mod tests {
                 POPUP_HEIGHT,
                 (0.0, 0.0, 1920.0, 1040.0),
             ),
-            (1648, 752)
+            (1920 - POPUP_WIDTH as i32, 1040 - POPUP_HEIGHT as i32)
         );
         assert_eq!(
             popup_position(

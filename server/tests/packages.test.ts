@@ -29,7 +29,8 @@ test("gallery search keeps only pi-package keyword hits and maps downloads defen
         total: 3,
         objects: [
           { package: { name: "pi-good", version: "1.2.3", description: "A tool", keywords: ["pi-package", "tools"], links: { repository: "https://github.com/x/pi-good" }, date: "2026-11-01T00:00:00Z" } },
-          { package: { name: "@scope/pi-scoped", version: "0.1.0", description: "Scoped", keywords: ["pi-package"] } },
+          { package: { name: "@scope/pi-scoped", version: "0.1.0", description: "Scoped tools", keywords: ["pi-package"] } },
+          { package: { name: "pi-unrelated", version: "1.0.0", keywords: ["pi-package"] } },
           { package: { name: "not-pi", version: "1.0.0", description: "Impostor", keywords: ["pi"] } },
           { package: { name: "bad name!", version: "1.0.0", keywords: ["pi-package"] } },
           { package: null },
@@ -46,15 +47,20 @@ test("gallery search keeps only pi-package keyword hits and maps downloads defen
   }) as typeof fetch;
   try {
     const result = await searchPackages("tools", 0, 30);
-    assert.equal(result.total, 3);
+    assert.equal(result.total, 2);
     assert.deepEqual(result.packages.map(pkg => pkg.id), ["pi-good", "@scope/pi-scoped"]);
-    assert.equal(result.packages[0].downloadsLastWeek, 760);
-    assert.equal(result.packages[1].downloadsLastWeek, 42);
+    assert.equal(result.packages[0].downloadsLastMonth, 760);
+    assert.equal(result.packages[1].downloadsLastMonth, 42);
     assert.equal(result.packages[0].npmUrl, "https://www.npmjs.com/package/pi-good");
     assert.ok(calls[0].includes("keywords%3Api-package"));
     // Scoped packages must not ride the bulk endpoint.
     const bulk = calls.find(url => url.includes("api.npmjs.org") && !url.includes("%40scope"))!;
     assert.ok(!bulk.includes("%40"));
+    const missing = await searchPackages("  TOOLS missingword  ");
+    assert.deepEqual(missing.packages, []);
+    assert.equal(missing.total, 0);
+    const scoped = await searchPackages("  TOOLS   scoped  ");
+    assert.deepEqual(scoped.packages.map(pkg => pkg.id), ["@scope/pi-scoped"]);
   } finally {
     globalThis.fetch = original;
   }
@@ -72,7 +78,7 @@ test("gallery search survives a failed downloads API", async () => {
   try {
     const result = await searchPackages("", 0, 30);
     assert.equal(result.packages.length, 1);
-    assert.equal(result.packages[0].downloadsLastWeek, null);
+    assert.equal(result.packages[0].downloadsLastMonth, null);
   } finally {
     globalThis.fetch = original;
   }

@@ -1,3 +1,5 @@
+import {tr} from "@/lib/language";
+import { Notice } from "../ui/feedback";
 import { McpSkeleton } from "../ui/loading-shapes";
 import { useEffect, useState } from "react";
 import { SkeletonReveal } from "../ui/skeleton-reveal";
@@ -66,12 +68,12 @@ export function McpDiscoveryPanel({
   }
 
   return <div className="settings-card-stack">
-    <SettingsHeading title="Discovered in other apps"
-      description="Codex, Claude Code, and ZCode. Imports start disabled for review."
-      action={<Button size="sm" variant="outline" onClick={() => { setResult(undefined); setRevision(value => value + 1); }} disabled={busy || (!data && !error)}>Refresh</Button>}
+    <SettingsHeading title={tr("Discovered in other apps")}
+      description={tr("Codex, Claude Code, and ZCode. Imports start disabled for review.")}
+      action={<Button size="sm" variant="outline" onClick={() => { setResult(undefined); setRevision(value => value + 1); }} disabled={busy || (!data && !error)}>{tr("Refresh")}</Button>}
     />
-    <SkeletonReveal loading={!data && !error} label="Looking for MCP servers" skeleton={<McpSkeleton discovery/>}>
-      {data && !rows.length && <Empty>No new servers found in the supported apps.</Empty>}
+    <SkeletonReveal loading={!data && !error} label={tr("Looking for MCP servers")} skeleton={<McpSkeleton discovery/>}>
+      {data && !rows.length && <p className="text-sm text-muted-foreground">{tr("No new servers to import.")}</p>}
       {!!rows.length && <div className="settings-group-body settings-card settings-card-list">
         {rows.map(({ server, variants, key }) => {
           const reason = unavailable(server);
@@ -84,7 +86,7 @@ export function McpDiscoveryPanel({
                 {variants.length === 1 ? server.source : variants.length + " configurations"} · {server.transport.toUpperCase()}
               </span>
               {(reason || server.needsSetup) && <span className="block text-xs text-muted-foreground">
-                {reason || "Needs credentials or additional setup"}
+                {reason || tr("Needs credentials or additional setup")}
               </span>}
             </label>
             {variants.length > 1 && <Select value={server.id} disabled={busy} onValueChange={id => {
@@ -109,19 +111,19 @@ export function McpDiscoveryPanel({
       </div>}
     </SkeletonReveal>
     {!!data?.unreadable.length && <details className="text-xs text-muted-foreground">
-      <summary className="cursor-pointer">Could not read {data.unreadable.length} configuration {data.unreadable.length === 1 ? "file" : "files"}</summary>
+      <summary className="cursor-pointer">{tr("Could not read")} {data.unreadable.length} {tr("configuration")} {data.unreadable.length === 1 ? tr("file") : tr("files")}</summary>
       <ul className="mt-2 space-y-1 break-all">{data.unreadable.map(file => <li key={file}>{file}</li>)}</ul>
     </details>}
-    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    <Notice error={error} retry={!data ? () => setRevision(n => n + 1) : undefined}/>
     {result && <p role="status" className="text-sm text-muted-foreground">
-      {result.imported.length ? `Imported ${result.imported.length} as disabled.` : "No new servers imported."}
+      {result.imported.length ? `Imported ${result.imported.length} as disabled.` : tr("No new servers imported.")}
       {!!result.skipped.length && ` Skipped existing names: ${result.skipped.join(", ")}.`}
     </p>}
     {!!rows.length && <div className="flex flex-wrap items-center gap-3">
       <Button size="sm" onClick={() => void importSelected()} disabled={busy || dirty || !choices.length}>
-        {choices.length ? `Import ${choices.length} into ${scope === "user" ? "User" : "Project"}` : "Import selected"}
+        {choices.length ? `Import ${choices.length} into ${scope === "user" ? "User" : "Project"}` : tr("Import selected")}
       </Button>
-      {dirty && <span className="text-xs text-muted-foreground">Save your changes before importing.</span>}
+      {dirty && <span className="text-xs text-muted-foreground">{tr("Save your changes before importing.")}</span>}
     </div>}
   </div>;
 }

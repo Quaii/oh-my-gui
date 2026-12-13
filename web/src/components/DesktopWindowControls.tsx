@@ -1,3 +1,4 @@
+import { tr, localMessage } from "@/lib/language";
 import { useEffect, useState, type MouseEvent } from "react";
 import { Minus, Square, Copy, X } from "lucide-react";
 
@@ -45,10 +46,10 @@ export function DesktopWindowControls() {
   function command(action: WindowAction) {
     void windowCommand(action).then(() => setError("")).catch(() => setError("Window control unavailable"));
   }
-  return <div className="desktop-window-controls" role="group" aria-label="Window controls">
-    {error && <span role="status" className="desktop-window-error">{error}</span>}
-    <button type="button" onClick={() => command("minimize")} aria-label="Minimize window" title="Minimize"><Minus /></button>
-    <button type="button" onClick={() => command("toggle-maximize")} aria-label={maximized ? "Restore window" : "Maximize window"} title={maximized ? "Restore" : "Maximize"}>{maximized ? <Copy className="origin-center -scale-x-100" /> : <Square />}</button>
-    <button type="button" className="desktop-window-close" onClick={() => command("close")} aria-label="Close window" title="Close"><X /></button>
+  return <div className="desktop-window-controls" role="group" aria-label={tr("Window controls")}>
+    {error && <span role="status" className="desktop-window-error">{localMessage(error)}</span>}
+    <button type="button" onClick={() => command("minimize")} aria-label={tr("Minimize window")} title={tr("Minimize")}><Minus /></button>
+    <button type="button" onClick={() => command("toggle-maximize")} aria-label={maximized ? tr("Restore window") : tr("Maximize window")} title={maximized ? tr("Restore") : tr("Maximize")}>{maximized ? <Copy className="origin-center -scale-x-100" /> : <Square />}</button>
+    <button type="button" className="desktop-window-close" onClick={() => command("close")} aria-label={tr("Close window")} title={tr("Close")}><X /></button>
   </div>;
 }

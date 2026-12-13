@@ -89,7 +89,8 @@ export function groupSessions(sessions: any[], includeArchived = false): Group[]
   ];
   const now = dayStart(new Date());
 
-  for (const s of sessions) {
+  const time = (item:any) => Date.parse(item.updatedAt ?? item.timestamp ?? "") || 0;
+  for (const s of [...sessions].sort((a,b)=>time(b)-time(a))) {
     const m = getSessionMeta(s.path);
     if (m.archived && !includeArchived) continue;
     if (m.pinned && !m.archived) {
@@ -97,7 +98,7 @@ export function groupSessions(sessions: any[], includeArchived = false): Group[]
       continue;
     }
     const t = Date.parse(s.updatedAt ?? s.timestamp ?? "") || 0;
-    const diff = Math.floor((now - dayStart(new Date(t))) / DAY);
+    const diff = Math.round((now - dayStart(new Date(t))) / DAY);
     if (diff <= 0) buckets[0].items.push(s);
     else if (diff === 1) buckets[1].items.push(s);
     else if (diff < 7) buckets[2].items.push(s);

@@ -5,7 +5,7 @@ import { appRelease, desktopUpdates } from './desktop-updates.ts';
 import { projectFolders, pickDesktopFolder, receiveDesktopFolder, folderChooserOpen } from './folder-picker.ts';
 import {desktopAccess} from "./desktop.ts";
 import { AgentNotificationEvents, desktopNotificationStatus, receiveDesktopNotification, sendAgentNotification } from "./desktop-notifications.ts";
-import { desktopSetupStatus, completeDesktopSetup, desktopSetupInstallStatus, startDesktopSetupInstall } from './desktop-setup.ts';
+import { setupModels, desktopSetupStatus, completeDesktopSetup, desktopSetupInstallStatus, startDesktopSetupInstall } from './desktop-setup.ts';
 import { json, readBody, serveStatic, desktopWindowRequest } from "./desktop-http.ts";
 import os from "node:os";
 import {listEditorFiles,readEditorFile,saveEditorFile,reportedFileRoots} from "./editor.ts";
@@ -17,8 +17,9 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { PI_BINARY, piArgs, piDisplay } from "./pi.ts";
 import { SdkBridge } from "./sdk-bridge.ts";
-import { listProviders, setProviderKey, removeProviderKey, type ProviderStatus } from "./providers.ts";
-import { VERSION as PI_SDK_VERSION, ProjectTrustStore, hasTrustRequiringProjectResources } from "@earendil-works/pi-coding-agent";
+import { beginLogin, continueLogin } from "./provider-login.ts";
+import { clearExtensionProviders, createModelRuntime, listProviders, setProviderKey, removeProviderKey, type ProviderStatus } from "./providers.ts";
+import { VERSION as PI_SDK_VERSION, SettingsManager, ProjectTrustStore, hasTrustRequiringProjectResources } from "@earendil-works/pi-coding-agent";
 import { listSessions, deleteSession, AGENT_DIR, SESSIONS_DIR, customSessionDir } from "./sessions.ts";
 import { readConfig, writeConfig } from "./config.ts";
 import { readSettings, setSetting, resetSetting } from "./settings.ts";
@@ -34,10 +35,11 @@ import { discoverProviderModels, readModelConfig, removeProvider, saveProvider }
 import { usagePricing } from "./usage-pricing.ts";
 import { providerFavicon } from "./provider-favicon.ts";
 import { isProviderWebsiteHost, providerWebsiteHost } from "../../shared/provider-website.ts";
-import { runtimeInfo, runtimeUsage, rpcCatalog } from "./runtime.ts";
+import { updatePi } from "./desktop-pi.ts";
+import { checkPiRelease, runtimeInfo, runtimeUsage, rpcCatalog } from "./runtime.ts";
 import { includeConnectedPlanAccounts, listConnectedPlanAccounts, planUsage } from "./plan-usage.ts";
 import { classifyRequest } from "./classifier.ts";
-import { contextFiles, contextFile, projectActivity } from "./workspace-features.ts";
+import { createRole, contextFiles, contextFile, projectActivity } from "./workspace-features.ts";
 import { canManageProjectPackages, listPackages, packageAction, searchPackages, packageConfig } from "./packages.ts";
 import { createProject } from "./projects.ts";
 import {overviewWork} from "./overview.ts";
@@ -65,6 +67,14 @@ interface Slot {
   initializing?: Promise<void>;
   startupError?: Error;
   detachedAt?: number;
+  deleting?: boolean;
+  mutating?: number;
+  changingBranch?: boolean;
+  authenticating?: number;
+  packagesPending?: boolean;
+  reloadingPackages?: boolean;
+  admitting?: boolean;
+  deliveries?: Map<string, { status: "pending" | "accepted" | "rejected"; sessionId: string; error?: string }>;
   commands?: number;
   exports?: Map<string, string>;
   host?: HostRpcAdapter;
@@ -73,11 +83,14 @@ interface Slot {
 }
 const slots = new Map<string, Slot>();
 let trayRecent: ReturnType<typeof listSessions> | undefined;
+let visibleDesktopChat: string | null | undefined;
 let trayRecentAt=0, lastTrayState="";
 let trayTimer: ReturnType<typeof setInterval> | undefined;
 async function refreshNativeTray(){
   if(!trayRecent || Date.now()-trayRecentAt>15000){trayRecent=listSessions();trayRecentAt=Date.now();}
-  const data=desktopTrayData(await trayRecent,slots);
+  const sessions = await trayRecent.catch(error => { trayRecent = undefined; throw error; });
+  const data = desktopTrayData(sessions, new Map([...slots].map(([key, slot]) =>
+    [key, { cwd: slot.cwd, state: activityState(slot) }])));
   const serialized=JSON.stringify(data);
   if(serialized!==lastTrayState){lastTrayState=serialized;process.stdout.write('OMP_DESKTOP_TRAY '+serialized+'\n');}
   return data;
@@ -88,46 +101,116 @@ function log(...args: any[]) {
   console.log("[omp-fe]", ...args);
 }
 
-function writeEvent(res: http.ServerResponse, line: string) {
+// A snapshot can exceed the normal slow-reader limit on its own. Only count
+// additional writes against that limit until this socket drains.
+const snapshotBytes = new WeakMap<http.ServerResponse, number>();
+function writeEvent(res: http.ServerResponse, line: string, snapshot = false) {
   if (res.destroyed || res.writableEnded) return;
   // A single snapshot may be larger than the socket watermark. Bound queued
   // writes behind it. EventSource reconnects with a fresh snapshot and dialogs.
-  if (res.writableNeedDrain && res.writableLength > 4 * 1024 * 1024) {
+  if (res.writableNeedDrain && res.writableLength - (snapshotBytes.get(res) ?? 0) > 4 * 1024 * 1024) {
     res.destroy();
     return;
   }
-  try { res.write(line); } catch { res.destroy(); }
+  try {
+    if (!res.write(line) && snapshot && !snapshotBytes.has(res)) {
+      snapshotBytes.set(res, res.writableLength);
+      res.once("drain", () => snapshotBytes.delete(res));
+    }
+  } catch { res.destroy(); }
 }
 
 function broadcast(slot: Slot, rec: any) {
   if (!slot.subscribers.size) return;
   const line = `data: ${JSON.stringify(rec)}\n\n`;
-  for (const res of slot.subscribers) writeEvent(res, line);
+  for (const res of slot.subscribers) writeEvent(res, line, rec.type === "snapshot");
 }
 
 function busy(slot: Slot) {
   const session = slot.bridge.session;
-  return !!(slot.initializing || slot.routingAbort || slot.login || slot.replay.dialogs.size ||
+  return !!(slot.authenticating || slot.reloadingPackages || slot.mutating || slot.deleting || slot.initializing || slot.routingAbort || slot.login || slot.replay.dialogs.size ||
     slot.bridge.busy || (session && (!session.isIdle || session.isRetrying || session.isBashRunning ||
     session.pendingMessageCount > 0)));
 }
 
-// Only saved, detached chats can age out. Never evict a pending question,
-// in-memory chat, background job, unsaved draft owner or running operation.
+function refreshCatalog(slot: Slot, provider?: string) {
+  const session = slot.bridge.session;
+  if (!session) return;
+  const refresh = async (allowNetwork: boolean) => {
+    if (slot.bridge.session !== session) return;
+    await session.modelRuntime.refresh({ allowNetwork, providers: provider ? [provider] : undefined,
+      signal: AbortSignal.timeout(15_000) });
+    if (slot.bridge.session === session) broadcast(slot, { type: "models_changed" });
+  };
+  void refresh(false).then(() => slot.bridge.offline ? undefined : refresh(true)).catch(() => {
+    if (slot.bridge.session === session) broadcast(slot, { type: "models_changed" });
+  });
+}
+
+// Let Pi re-read package settings and register extension providers in each affected session.
+// Never tear down tools in the middle of a turn, an approval or a background job.
+function queuePackageReload(key: string, slot: Slot) {
+  if (slot.packagesPending) return;
+  slot.packagesPending = true;
+  async function reload() {
+    if (slots.get(key) !== slot || slot.startupError || slot.deleting) return;
+    if (busy(slot) || slot.changingBranch || slot.commands || slot.state?.backgroundJobs) {
+      setTimeout(reload, 1000).unref();
+      return;
+    }
+    const session = slot.bridge.session;
+    slot.packagesPending = false;
+    if (!session) return;
+    slot.reloadingPackages = true;
+    try {
+      clearExtensionProviders(session.modelRuntime);
+      await session.reload();
+      refreshCatalog(slot);
+    } catch {
+      broadcast(slot, { type: "packages_reload_failed" });
+    } finally {
+      slot.reloadingPackages = false;
+    }
+  }
+  void reload();
+}
+
+function activityState(slot: Slot) {
+  const session = slot.bridge.session;
+  return { ...slot.state, waitingForInput: slot.replay.dialogs.size > 0, sessionFile: session?.sessionFile ?? slot.state?.sessionFile,
+    sessionName: session?.sessionName ?? slot.state?.sessionName, isSettled: !busy(slot),
+    isStreaming: !!session?.isStreaming, backgroundJobs: slot.state?.backgroundJobs ?? 0 };
+}
+
+function hasActiveWork() {
+  return startingBridges.size > 0 || [...slots.values()].some(busy) ||
+    nativeJobs().some(job => job.status === "running");
+}
+
+function untouched(slot: Slot) {
+  const session = slot.bridge.session;
+  return !!session && !session.messages.length &&
+    !session.sessionManager.getEntries().some(entry =>
+      !["model_change", "thinking_level_change"].includes(entry.type));
+}
+
 const retained = new Map<string, number>();
 async function releaseInactive() {
   const now = Date.now();
   for (const [key, until] of retained) if (until <= now) retained.delete(key);
   for (const [key, slot] of slots) {
     const session = slot.bridge.session;
-    if (!session?.sessionFile || !session.sessionManager.isPersisted() || !slot.detachedAt ||
-        now - Math.max(slot.detachedAt, slot.bridge.lastActivity) < 10 * 60_000) continue;
-    const file = session.sessionFile;
-    if (retained.has(key) || busy(slot) || slot.subscribers.size || slot.commands) continue;
-    const stat = await fs.stat(file).catch(() => null);
-    if (!stat?.size || slots.get(key) !== slot || slot.subscribers.size || slot.commands ||
-        retained.has(key) || busy(slot) || slot.bridge.session?.sessionFile !== file ||
-        !slot.detachedAt || now - Math.max(slot.detachedAt, slot.bridge.lastActivity) < 10 * 60_000) continue;
+    if (!slot.detachedAt || retained.has(key) || busy(slot) || slot.subscribers.size || slot.commands) continue;
+    const age = now - Math.max(slot.detachedAt, slot.bridge.lastActivity);
+    if (age < 60_000) continue;
+    if (!slot.startupError && !untouched(slot)) {
+      if (age < 10 * 60_000 || !session?.sessionFile || !session.sessionManager.isPersisted()) continue;
+      const file = session.sessionFile;
+      const stat = await fs.stat(file).catch(() => null);
+      if (!stat?.size || slots.get(key) !== slot || slot.subscribers.size || slot.commands ||
+          retained.has(key) || busy(slot) || slot.bridge.session?.sessionFile !== file ||
+          !slot.detachedAt || now - Math.max(slot.detachedAt, slot.bridge.lastActivity) < 10 * 60_000) continue;
+    }
     slots.delete(key);
     await slot.bridge.stop();
   }
@@ -191,16 +274,19 @@ async function ensureBridge(key: string, cwd: string, sessionPath?: string, args
 
 async function startBridge(key: string, cwd: string, sessionPath?: string, args?: string[]): Promise<Slot> {
   const existing = slots.get(key);
+  if (existing?.deleting) throw Error("Chat is being removed.");
   if (existing?.bridge.alive && !existing.startupError) return existing;
   if (existing?.startupError) await existing.bridge.stop();
   if (sessionPath) {
     const owner = [...slots.values()].find(candidate =>
       candidate.bridge.alive && !candidate.startupError && candidate.cwd === cwd &&
       candidate.bridge.session?.sessionFile === sessionPath);
+    if (owner?.deleting) throw Error("Chat is being removed.");
     if (owner) return owner;
   }
   if (sessionPath && args?.includes('--no-session')) throw Error('Saved chats require session persistence. Remove --no-session from Launch flags before opening a saved chat.');
 
+  const flags = [...validateGuiLaunchArgs(args ?? [])];
   const bridge = new SdkBridge(key, cwd);
   const slot: Slot = { bridge, cwd, subscribers: new Set(), state: null, startedAt: Date.now(), replay: new UiReplay() };
   if (process.env.OMP_DESKTOP_TOKEN && !process.env.OMP_INSTALLER_PAYLOAD) {
@@ -232,7 +318,7 @@ async function startBridge(key: string, cwd: string, sessionPath?: string, args?
     if (rec.type === "tool_execution_end" && !rec.isError && ["edit", "write"].includes(rec.toolName)) void maybeAutoRoute(slot, "afterEdit");
     if (rec.type === "auto_retry_start") void maybeAutoRoute(slot, "retryOn");
     const notification = slot.notificationEvents?.accept(rec);
-    if (notification) sendAgentNotification(notification, slot.subscribers.size === 0);
+    if (notification) sendAgentNotification(notification, slot.subscribers.size === 0 || (visibleDesktopChat !== undefined && visibleDesktopChat !== key));
     broadcast(slot, slot.replay.accept(rec));
   });
   bridge.on("ui_request", (rec: any) => {
@@ -244,7 +330,7 @@ async function startBridge(key: string, cwd: string, sessionPath?: string, args?
     }
     if (!slot.login && !slot.replay.dialogs.has(rec.id)) {
       const notification = slot.notificationEvents?.accept(rec);
-      if (notification) sendAgentNotification(notification, slot.subscribers.size === 0);
+      if (notification) sendAgentNotification(notification, slot.subscribers.size === 0 || (visibleDesktopChat !== undefined && visibleDesktopChat !== key));
     }
     broadcast(slot, slot.replay.accept(rec));
   });
@@ -258,7 +344,6 @@ async function startBridge(key: string, cwd: string, sessionPath?: string, args?
     if (process.env.OMP_FE_DEBUG) process.stderr.write(s);
   });
 
-  const flags = [...validateGuiLaunchArgs(args ?? [])];
   bridge.start({ cwd, args: flags });
   // Return before initialization completes so the client can answer extension
   // startup questions (e.g. project trust) that gate the first get_state.
@@ -306,14 +391,17 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       } else json(res, 405, { error: 'Method not allowed' });
       return true;
     }
-    if (p === '/api/desktop/setup' || p === '/api/desktop/setup/install') {
+    if (p === '/api/desktop/setup' || p === '/api/desktop/setup/install' || p === '/api/desktop/setup/models') {
       if (!process.env.OMP_DESKTOP_TOKEN || !process.env.OMP_DESKTOP_DATA) {
         json(res, 404, { error: 'Desktop setup is unavailable.' }); return true;
       }
-      if (p.endsWith('/install') && req.method === 'POST') json(res, 202, startDesktopSetupInstall());
+      if (p.endsWith('/models')) {
+        if (req.method === 'GET') json(res, 200, await setupModels());
+        else json(res, 405, { error: 'Method not allowed' });
+      } else if (p.endsWith('/install') && req.method === 'POST') json(res, 202, startDesktopSetupInstall());
       else if (p.endsWith('/install') && req.method === 'GET') json(res, 200, desktopSetupInstallStatus());
       else if (p.endsWith('/install')) json(res, 405, { error: 'Method not allowed' });
-      else if (req.method === 'GET') json(res, 200, await desktopSetupStatus());
+      else if (req.method === 'GET') json(res, 200, await desktopSetupStatus(url.searchParams.get("quick") === "1"));
       else if (req.method === 'POST') { await completeDesktopSetup(); json(res, 200, { completed: true }); }
       else json(res, 405, { error: 'Method not allowed' });
       return true;
@@ -388,7 +476,16 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       const cwd = String(body.cwd || "");
       const project = body.scope === "project" ? projectForSession({ cwd }, (await readControl()).projects) : undefined;
       if (body.scope === "project" && !project) throw new Error("Open a registered project to manage project packages.");
-      json(res, 200, await packageAction(body, project?.path || cwd || process.cwd()));
+      const result = await packageAction(body, project?.path || cwd || process.cwd());
+      let scheduled = 0;
+      if (result.restartRequired) {
+        for (const [key, slot] of slots) {
+          if (project && path.resolve(slot.cwd) !== path.resolve(project.path)) continue;
+          queuePackageReload(key, slot);
+          scheduled++;
+        }
+      }
+      json(res, 200, { ...result, scheduled });
       return true;
     }
     if (p === "/api/packages/previews" && req.method === "GET") {
@@ -413,6 +510,11 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     }
     if (p === "/api/context") {
       json(res, 200, { files: await contextFiles(url.searchParams.get("cwd") || process.cwd()) });
+      return true;
+    }
+    if (p === "/api/context/role" && req.method==="POST") {
+      const body=await readBody(req,65536);
+      json(res,200,await createRole(String(body.cwd||process.cwd()), String(body.scope),String(body.name||""),String(body.persona||"")));
       return true;
     }
     if (p === "/api/context/file") {
@@ -462,6 +564,15 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       const selected = slots.get(url.searchParams.get("key") || "");
       if (!selected) throw new Error("Open a session to load the model catalog");
       json(res, 200, await selected.bridge.send({ type: "get_available_models" }));
+      return true;
+    }
+    if (p === "/api/runtime/pi-release" && req.method === "GET") {
+      res.setHeader("Cache-Control", "no-store");
+      try {
+        json(res, 200, await checkPiRelease());
+      } catch {
+        json(res, 502, { error: "Couldn’t verify the latest Pi release on npm. Check your connection and try again." });
+      }
       return true;
     }
     if (p === "/api/runtime") {
@@ -533,16 +644,15 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
 
     if(p==="/api/overview") {
       const sessions=await listSessions();
-      const live = [...slots.values()].map(slot => ({ state: slot.state }));
+      const live = [...slots.values()].map(slot => ({ state: activityState(slot) }));
       json(res,200,{work:await overviewWork(sessions,live)});return true;
     }
 
     if (p === "/api/sessions/running" && req.method === "GET") {
       const paths = new Set<string>();
       for (const slot of slots.values()) {
-        if (slot.bridge.alive && (slot.state?.isSettled === false || slot.state?.isStreaming || slot.state?.backgroundJobs > 0) && typeof slot.state.sessionFile === "string") {
-          paths.add(slot.state.sessionFile);
-        }
+        const file = slot.bridge.session?.sessionFile;
+        if (slot.bridge.alive && busy(slot) && file) paths.add(file);
       }
       json(res, 200, { paths: [...paths] });
       return true;
@@ -558,11 +668,16 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       const file = url.searchParams.get("path");
       if (!file) return json(res, 400, { error: "path required" }), true;
       const active = [...slots.values()].filter(slot => slot.bridge.session?.sessionFile === file);
-      if (active.some(slot => slot.routingAbort || slot.state?.backgroundJobs > 0 || !slot.bridge.session?.isIdle)) {
+      if (active.some(slot => busy(slot) || slot.commands)) {
         return json(res, 409, { error: "Finish the running work before deleting this chat." }), true;
       }
-      await deleteSession(file);
-      await Promise.all(active.map(slot => slot.bridge.stop()));
+      for (const slot of active) slot.deleting = true;
+      try {
+        await deleteSession(file);
+        await Promise.all(active.map(slot => slot.bridge.stop()));
+      } finally {
+        for (const slot of active) slot.deleting = false;
+      }
       json(res, 200, { ok: true });
       return true;
     }
@@ -611,11 +726,17 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     if (p === "/api/bridge" && req.method === "DELETE") {
       const key = url.searchParams.get("key") || "";
       const slot = slots.get(key);
+      const empty = !!slot && untouched(slot);
       if (slot) {
+        if (busy(slot) || slot.commands) return json(res, 409, { error: "Finish pending requests, decisions and background jobs before restarting." }), true;
+        if (!slot.startupError && slot.bridge.session && !slot.bridge.session.sessionManager.isPersisted() && !untouched(slot)) {
+          return json(res, 409, { error: "This conversation is temporary. Save it before restarting." }), true;
+        }
+        slot.deleting = true;
         await slot.bridge.stop();
-        slots.delete(key);
+        if (slots.get(key) === slot) slots.delete(key);
       }
-      json(res, 200, { ok: true });
+      json(res, 200, { ok: true, empty });
       return true;
     }
 
@@ -645,9 +766,10 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       try {
         await slot.initializing;
         if (slot.startupError) throw slot.startupError;
-        const snapshot = await readChatSnapshot(slot.bridge);
+        if (res.destroyed) return true;
+        const snapshot = slot.bridge.snapshot();
         slot.state = snapshot.state;
-        if (!res.destroyed) res.write(`data: ${JSON.stringify({ type: "snapshot", ...snapshot, ready: slot.bridge.ready })}\n\n`);
+        writeEvent(res, `data: ${JSON.stringify({ type: "snapshot", ...snapshot, ready: slot.bridge.ready })}\n\n`, true);
       } catch (err: any) {
         if (!res.destroyed) res.write(`data: ${JSON.stringify({ type: "snapshot_error", message: String(err?.message ?? err) })}\n\n`);
       }
@@ -662,20 +784,56 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-disposition': 'attachment; filename="omp-session.html"', 'content-length': data.length, 'cache-control': 'no-store' });
       res.end(data); return true;
     }
+    if (p === "/api/delivery" && req.method === "GET") {
+      const slot = slots.get(url.searchParams.get("key") ?? "");
+      const delivery = slot?.deliveries?.get(url.searchParams.get("id") ?? "");
+      json(res, 200, delivery ?? { status: "unknown" });
+      return true;
+    }
     if (p === "/api/cmd" && req.method === "POST") {
       const body = await readBody(req);
       const slot = slots.get(String(body.key));
       if (!slot) return json(res, 404, { error: "no such bridge" }), true;
+      const type = body.cmd?.type;
+      const mutation = !String(type).startsWith("get_");
+      const delivery = ["prompt", "steer", "follow_up"].includes(type);
+      const change = ["new_session", "switch_session", "fork", "clone", "navigate_tree", "compact"].includes(type);
+      const requestId = delivery && typeof body.cmd.requestId === "string" ? body.cmd.requestId : "";
+      if (slot.deleting) return json(res, 409, { error: "Session is closing." }), true;
+      if (requestId) {
+        const ledger = slot.deliveries ??= new Map();
+        const previous = ledger.get(requestId);
+        if (previous && previous.status !== "rejected") {
+          const ok = previous.status === "accepted" && previous.sessionId === body.cmd.expectedSession;
+          return json(res, 200, { ok, error: ok ? undefined : "Message already submitted. Check the original chat." }), true;
+        }
+        if (ledger.size >= 256) {
+          for (const [id, entry] of ledger) if (entry.status !== "pending") { ledger.delete(id); break; }
+        }
+        ledger.set(requestId, { status: "pending", sessionId: body.cmd.expectedSession });
+      }
+      const receipt = requestId ? slot.deliveries?.get(requestId) : undefined;
+      if ((change && busy(slot)) || (mutation && type !== "abort" && (slot.changingBranch || slot.reloadingPackages)) ||
+          (delivery && slot.admitting)) {
+        const error = "Another operation is in progress. Wait for it to finish.";
+        if (receipt) Object.assign(receipt, { status: "rejected", error });
+        return json(res, 200, { ok: false, error }), true;
+      }
+      if (mutation) slot.mutating = (slot.mutating ?? 0) + 1;
+      if (change) slot.changingBranch = true;
+      if (delivery) slot.admitting = true;
       slot.commands = (slot.commands ?? 0) + 1;
       try {
         await slot.initializing;
         if (slot.startupError) throw slot.startupError;
         if (body.cmd?.type === 'login') {
-          throw Error('Provider sign-in with the Pi runtime uses API keys in Settings → Providers.');
+          throw Error('Use Settings → Providers to sign in.');
         }
         if (body.cmd?.expectedSession && slot.bridge.session?.sessionId !== body.cmd.expectedSession) {
           throw new Error("The active conversation changed. Reopen session actions.");
         }
+        if (type === "steer" && !slot.bridge.session?.isStreaming) throw Error("The turn finished. Resume the queued message instead.");
+        if (type === "prompt" && !body.cmd.streamingBehavior && !slot.bridge.session?.isIdle) throw Error("Pi is busy. Queue this message instead.");
         if (body.cmd?.type === "abort") slot.routingAbort?.abort(new Error("Request cancelled"));
         if (body.cmd?.type === "prompt" && !String(body.cmd.message || "").startsWith("/")) {
           if (slot.routingAbort) throw new Error("A routing decision is already in progress");
@@ -693,22 +851,29 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
           }
         }
         const data = await slot.bridge.send(body.cmd, body.timeoutMs ?? 120_000);
+        if (receipt) receipt.status = "accepted";
         if (body.cmd?.type === 'export_html' && data.path) {
           const id = crypto.randomUUID();
           (slot.exports ??= new Map()).set(id, data.path);
           data.downloadUrl = `/api/session-export?key=${encodeURIComponent(String(body.key))}&id=${id}`;
         }
         if (['new_session', 'switch_session', 'fork', 'clone', 'navigate_tree', 'compact'].includes(body.cmd?.type) && !data.cancelled && !data.aborted) {
-          const snapshot = await readChatSnapshot(slot.bridge);
+          const snapshot = slot.bridge.snapshot();
           slot.state = snapshot.state;
           broadcast(slot, { type: 'snapshot', ...snapshot });
-          if (typeof (data.editorText ?? data.text) === 'string') broadcast(slot, slot.replay.accept({ type: 'extension_ui_request', method: 'set_editor_text', text: data.editorText ?? data.text }));
+          if (!body.cmd.keepDraft && typeof (data.editorText ?? data.text) === 'string') broadcast(slot, slot.replay.accept({ type: 'extension_ui_request', method: 'set_editor_text', text: data.editorText ?? data.text }));
         }
         if (body.cmd?.type === "get_state") slot.state = data;
         json(res, 200, { ok: true, data });
       } catch (err: any) {
         json(res, 200, { ok: false, error: String(err?.message ?? err), code: err.code });
-      } finally { slot.commands--; }
+      } finally {
+        if (receipt?.status === "pending") receipt.status = "rejected";
+        if (change) slot.changingBranch = false;
+        if (delivery) slot.admitting = false;
+        if (mutation) slot.mutating = (slot.mutating ?? 1) - 1;
+        slot.commands--;
+      }
       return true;
     }
 
@@ -829,6 +994,30 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
 
     /* ---------------- built-in tools + plugins ---------------- */
 
+    if (p === "/api/providers/login" && req.method === "POST") {
+      res.setHeader("Cache-Control", "no-store");
+      const body = await readBody(req, 16_384);
+      if (body.action !== "start") {
+        json(res, 200, continueLogin(body));
+        return true;
+      }
+      const selected = slots.get(body.key);
+      if (selected?.reloadingPackages) throw Error("Pi is loading extensions. Try again in a moment.");
+      const session = selected?.bridge.session;
+      const runtime = session?.modelRuntime ?? await createModelRuntime();
+      const provider = String(body.provider || "");
+      const state = beginLogin(runtime, provider, body.method,
+        () => (session?.settingsManager ?? SettingsManager.create(process.cwd(), AGENT_DIR, { projectTrusted: false })).getOrCreateDeviceId(),
+        changed => {
+          if (selected) selected.authenticating = Math.max(0, (selected.authenticating ?? 1) - 1);
+          if (changed) for (const slot of slots.values()) {
+            if (slot.bridge.session?.modelRuntime.getProvider(provider)) refreshCatalog(slot, provider);
+          }
+        });
+      if (selected) selected.authenticating = (selected.authenticating ?? 0) + 1;
+      json(res, 200, state);
+      return true;
+    }
     if (p === "/api/providers") {
       if (req.method === "GET") {
         const selected = slots.get(url.searchParams.get("key") || "");
@@ -913,6 +1102,9 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
   }
 }
 
+const managedPi = process.platform === "win32" && !!process.env.OMP_DESKTOP_TOKEN &&
+  process.env.OMP_MANAGED_PI === "1" && !process.env.OMP_INSTALLER_PAYLOAD;
+let piUpdate: { running: boolean; detail?: string; ready?: string; error?: string } = { running: false };
 let activeMutations = 0;
 let server: http.Server;
 const onRequest: http.RequestListener = (req, res) => {
@@ -927,12 +1119,40 @@ const onRequest: http.RequestListener = (req, res) => {
   }
   if(!desktopAccess(req,res,url,process.env.OMP_DESKTOP_TOKEN))return;
   if (desktopUpdates.installing && req.method !== 'GET') { json(res,409,{error:'The app is restarting to install an update.'}); return; }
-  if (url.pathname === '/api/app-release' && req.method === 'GET') { json(res,200,appRelease()); return; }
+  if (url.pathname === "/api/desktop/pi-update") {
+    if (req.method === "GET") { json(res, 200, { managed: managedPi, ...piUpdate }); return; }
+    if (!managedPi || req.method !== "POST") { json(res, 405, { error: "Pi updates require the Windows desktop app." }); return; }
+    void readBody(req, 1024).then(body => {
+      if (body?.action !== "update" || typeof body.version !== "string" || !/^\d+\.\d+\.\d+$/.test(body.version)) {
+        json(res, 400, { error: "Check for Pi updates before installing." }); return;
+      }
+      if (desktopUpdates.installing) { json(res, 409, { error: "Wait for the app update to finish." }); return; }
+      if (!piUpdate.running && !piUpdate.ready) {
+        piUpdate = { running: true, detail: "Preparing Pi update…" };
+        void updatePi(detail => { piUpdate.detail = detail; }, { expected: body.version }).then(result => {
+          piUpdate = { running: false, ready: result.version };
+        }, error => {
+          piUpdate = { running: false, error: error instanceof Error && !("code" in error)
+            ? error.message : "Pi couldn’t be updated. Check disk space and try again." };
+        });
+      }
+      json(res, 202, { managed: true, ...piUpdate });
+    }).catch(() => json(res, 400, { error: "Invalid Pi update request." }));
+    return;
+  }
+  if (url.pathname === '/api/app-release' && req.method === 'GET') { json(res,200,{ ...appRelease(), piVersion: PI_SDK_VERSION }); return; }
   if (url.pathname === '/api/project-folders' && req.method === 'GET') {
     void projectFolders(url.searchParams.get('path') || undefined).then(data=>json(res,200,data)).catch(error=>json(res,400,{error:error.message}));return;
   }
   if (process.env.OMP_DESKTOP_TOKEN && !process.env.OMP_INSTALLER_PAYLOAD && url.pathname === '/api/desktop/folder' && req.method === 'POST') {
     void readBody(req,8192).then(body=>pickDesktopFolder(typeof body.directory === 'string' ? body.directory : undefined)).then(data=>json(res,200,data)).catch(error=>json(res,400,{error:error.message}));return;
+  }
+  if (process.env.OMP_DESKTOP_TOKEN && url.pathname === '/api/desktop/visible-chat' && req.method === 'POST') {
+    void readBody(req, 8192).then(body => {
+      visibleDesktopChat = typeof body.key === 'string' ? body.key : null;
+      json(res, 200, { ok: true });
+    }).catch(() => json(res, 400, { error: "Invalid chat." }));
+    return;
   }
   if (process.env.OMP_DESKTOP_TOKEN && !process.env.OMP_INSTALLER_PAYLOAD && url.pathname === '/api/desktop/notifications') {
     void (async () => {
@@ -947,7 +1167,7 @@ const onRequest: http.RequestListener = (req, res) => {
   if (process.env.OMP_DESKTOP_TOKEN && !process.env.OMP_INSTALLER_PAYLOAD && url.pathname === '/api/desktop/tray-action' && req.method === 'POST') {
     void (async()=>{
       const body = await readBody(req,8192);
-      if (!['show','settings','quit','dismiss','ready','chat'].includes(body.action)) throw Error('Invalid tray action.');
+      if (!['show','new','settings','quit','dismiss','ready','chat'].includes(body.action)) throw Error('Invalid tray action.');
       let session;
       if(body.action === 'chat') {
         const data = await refreshNativeTray();
@@ -962,7 +1182,7 @@ const onRequest: http.RequestListener = (req, res) => {
       if (req.method === 'GET') return json(res,200,await desktopUpdates.status());
       if (req.method !== 'POST') return json(res,405,{error:'Method not allowed.'});
       const body = await readBody(req,1024);
-      const running = () => folderChooserOpen() || activeMutations > 0 || startingBridges.size > 0 ||
+      const running = () => piUpdate.running || folderChooserOpen() || activeMutations > 0 || startingBridges.size > 0 ||
         [...slots.values()].some(busy) ||
         nativeJobs().some(job => job.status === 'running');
       json(res,200,await desktopUpdates.action(String(body.action),running,body.automatic === true));
@@ -972,10 +1192,9 @@ const onRequest: http.RequestListener = (req, res) => {
   const mutation = req.method !== 'GET' && url.pathname.startsWith('/api/') && !url.pathname.startsWith('/api/desktop/');
   if (mutation) activeMutations++;
   if(process.env.OMP_DESKTOP_TOKEN && url.pathname==='/api/desktop/tray' && req.method==='GET') {
-    if(!trayTimer){trayTimer=setInterval(()=>{void refreshNativeTray().catch(()=>{});},5000);trayTimer.unref();}
     void refreshNativeTray().then(data=>json(res,200,data)).catch(()=>json(res,500,{error:'Could not refresh tray sessions'}));return;
   }
-  if (desktopWindowRequest(req, res, url)) return;
+  if (desktopWindowRequest(req, res, url, hasActiveWork)) return;
   handleApi(req, res, url).then((handled) => {
     if (!handled) serveStatic(res, url.pathname);
   }).catch((err) => json(res, 500, { error: String(err) })).finally(() => { if (mutation) activeMutations--; });
@@ -987,7 +1206,7 @@ export function startServer(existing?: http.Server) {
   const sweep = setInterval(() => void releaseInactive().catch(error => log(error.message)), 60_000);
   sweep.unref();
   server.once("close", () => clearInterval(sweep));
-  if (existing) return;
+  if (existing) return onRequest;
   server.listen(PORT, HOST, () => {
     log(`listening http://${HOST}:${PORT}`);
     if(process.env.OMP_DESKTOP_TOKEN)process.stdout.write("OMP_DESKTOP_READY "+JSON.stringify({port:(server.address() as import("node:net").AddressInfo).port})+"\n");
@@ -1012,6 +1231,14 @@ process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
 
 if(process.env.OMP_DESKTOP_TOKEN){
+  // Keep the native status current even before the popup has been opened.
+  // An idle, unopened tray on Windows/macOS needs no session history scan.
+  const refresh = () => void refreshNativeTray().catch(() => {});
+  trayTimer = setInterval(() => {
+    if (process.platform === "linux" || slots.size || lastTrayState) refresh();
+  }, 5000);
+  trayTimer.unref();
+  if (process.platform === "linux") refresh();
   const input = createInterface({ input: process.stdin });
   input.on('line', line => {
     if(line === 'shutdown') void shutdown();

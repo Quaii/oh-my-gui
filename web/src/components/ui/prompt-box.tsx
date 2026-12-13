@@ -1,3 +1,4 @@
+import { tr, localMessage } from "@/lib/language";
 'use client'
 
 import {
@@ -16,6 +17,7 @@ import {
 import React, { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 
 import { cn } from '@/lib/utils'
+import { timing } from '@/lib/motion'
 
 export type PromptEffort = {
     id: string
@@ -39,28 +41,21 @@ const HOLD_DELAY = 180
 const LEVEL_MS = 650
 const LINE = 24
 const MAX_HEIGHT = 192
-const PLACEHOLDER_MS = 3200
-// past this many words the text fades as one block instead of flying word by word
-const MAX_WORDS = 80
-
-const SWAP: Transition = { type: 'spring', duration: 0.45, bounce: 0.15 }
-const GROW: Transition = { type: 'spring', duration: 0.4, bounce: 0.1 }
-const SETTLE: Transition = { type: 'spring', duration: 0.7, bounce: 0 }
+const PLACEHOLDER_MS = 6200
+const SWAP: Transition = { type: 'tween', duration: timing.control, ease: timing.enterEase }
+const SETTLE: Transition = { type: 'tween', duration: timing.panel, ease: timing.enterEase }
 const INSTANT: Transition = { duration: 0 }
-const LIFT = [0.32, 0.72, 0, 1] as const
-// the words rise toward the thread above the box, where the sent message lands
-const RISE = 32
 
 const swapVariants: Variants = {
-    enter: { y: 6, opacity: 0, filter: 'blur(4px)' },
-    center: { y: 0, opacity: 1, filter: 'blur(0px)' },
-    exit: { y: -6, opacity: 0, filter: 'blur(4px)' },
+    enter: { opacity: 0 },
+    center: { opacity: 1 },
+    exit: { opacity: 0 },
 }
 
 const iconVariants: Variants = {
-    enter: { scale: 0.4, opacity: 0, filter: 'blur(4px)' },
-    center: { scale: 1, opacity: 1, filter: 'blur(0px)' },
-    exit: { scale: 0.4, opacity: 0, filter: 'blur(4px)' },
+    enter: { scale: 0.88, opacity: 0 },
+    center: { scale: 1, opacity: 1 },
+    exit: { scale: 0.88, opacity: 0 },
 }
 
 const toRgb = (color: string | undefined): RGB => {
@@ -133,7 +128,6 @@ function PromptBox({
     const fieldRef = useRef<HTMLDivElement>(null)
     const textareaRef = useRef<HTMLTextAreaElement>(null)
     const [inputScroll, setInputScroll] = useState(0)
-    const ghostRef = useRef<HTMLDivElement>(null)
     const iconRef = useRef<HTMLSpanElement>(null)
     const press = useRef<'key' | 'pointer' | null>(null)
     const holdTimer = useRef<number | undefined>(undefined)
@@ -186,17 +180,21 @@ function PromptBox({
         setLevel(next)
     })
 
-    // the height stays put while words rise out, so the box doesn't shrink under them
+    // Keep the caret in view while typing. Only ease the reset after sending.
     useLayoutEffect(() => {
         const el = textareaRef.current
         const field = fieldRef.current
-        if (!el || !field || ghost) {
+        if (!el || !field) {
             return
         }
         el.style.height = '0px'
         const next = Math.min(Math.max(el.scrollHeight, LINE), MAX_HEIGHT)
         el.style.height = `${next}px`
-        animate(field, { height: next }, reduced ? INSTANT : GROW)
+        if (ghost && !value && !reduced) {
+            const collapse = animate(field, { height: next }, SWAP)
+            return () => collapse.stop()
+        }
+        field.style.height = `${next}px`
     }, [value, ghost, fieldWidth, reduced])
 
     useEffect(() => {
@@ -209,7 +207,7 @@ function PromptBox({
         return () => observer.disconnect()
     }, [])
 
-    const rotating = placeholders.length > 1 && !value
+    const rotating = !reduced && !disabled && placeholders.length > 1 && !value
     useEffect(() => {
         if (!rotating) {
             return
@@ -227,54 +225,17 @@ function PromptBox({
         [],
     )
 
+    // A new keystroke interrupts the send animation immediately.
     useLayoutEffect(() => {
-        const layer = ghostRef.current
-        if (!ghost || !layer) {
-            return
-        }
-        let cancelled = false
-        const view = layer.getBoundingClientRect()
-        const words = Array.from(layer.querySelectorAll<HTMLElement>('[data-word]')).filter((word) => {
-            const box = word.getBoundingClientRect()
-            const seen = box.bottom > view.top + RISE && box.top < view.bottom
-            if (!seen) {
-                word.style.visibility = 'hidden'
-            }
-            return seen
-        })
-        // the whole flight stays under half a second however long the prompt is
-        const step = Math.min(0.03, 0.3 / Math.max(words.length, 1))
-        const flights = words.length
-            ? words.map((word, i) =>
-                  animate(
-                      word,
-                      { y: -RISE, opacity: 0, filter: 'blur(4px)' },
-                      { duration: 0.4, delay: i * step, ease: LIFT },
-                  ),
-              )
-            : [animate(layer.firstElementChild ?? layer, { y: -8, opacity: 0, filter: 'blur(4px)' }, { duration: 0.35, ease: LIFT })]
-
-        Promise.all(flights).then(() => {
-            if (cancelled) {
-                return
-            }
-            setGhost(null)
-            if (iconRef.current) {
-                animate(iconRef.current, { scale: [1, 1.25, 1] }, { duration: 0.35, ease: 'easeOut' })
-            }
-        })
-        return () => {
-            cancelled = true
-            flights.forEach((flight) => flight.stop())
-        }
-    }, [ghost])
+        if (ghost && (reduced || value)) setGhost(null)
+    }, [ghost, value, reduced])
 
     const submit = (effort: PromptEffort) => {
         const prompt = value.trim()
         if ((!prompt && !hasContent) || disabled || streaming) {
             return
         }
-        if (!reduced) {
+        if (!reduced && prompt) {
             ghostCount.current += 1
             const el = textareaRef.current
             setGhost({
@@ -356,8 +317,6 @@ function PromptBox({
 
     useImperativeHandle(inputRef, () => textareaRef.current as HTMLTextAreaElement, [])
 
-    const tokens = ghost?.text.split(/(\s+)/) ?? []
-    const flyWords = tokens.filter((token) => token.trim()).length <= MAX_WORDS
     const effort = efforts[Math.min(level, top)]
     const ready = canSend || streaming
 
@@ -369,7 +328,7 @@ function PromptBox({
             data-disabled={disabled || undefined}
             className={cn(
                 'relative flex w-[560px] max-w-full flex-col rounded-3xl border border-black/[0.08] bg-white font-[family-name:var(--font-open-runde,ui-rounded),ui-rounded,system-ui,sans-serif] text-black shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:border-white/10 dark:bg-[#0f0f0f] dark:text-white',
-                disabled && 'opacity-60',
+                disabled && 'cursor-wait',
                 className,
             )}
             {...props}
@@ -384,10 +343,10 @@ function PromptBox({
                                 initial={{ opacity: 0 }}
                                 animate={{ opacity: 1 }}
                                 exit={{ opacity: 0, transition: INSTANT }}
-                                transition={reduced ? INSTANT : { duration: 0.2, delay: ghost ? 0.25 : 0 }}
+                                transition={reduced ? INSTANT : { ...SWAP, delay: ghost ? timing.exit : 0 }}
                                 className="pointer-events-none absolute inset-x-0 top-0 grid text-[15px] leading-6 text-[#868593]"
                             >
-                                <AnimatePresence initial={false} mode="popLayout">
+                                <AnimatePresence initial={false} mode="wait">
                                     <motion.span
                                         key={placeholderIndex % placeholders.length}
                                         variants={swapVariants}
@@ -428,7 +387,7 @@ function PromptBox({
                         }}
                         style={{ ...inputProps?.style, height: LINE }}
                         className={cn(
-                            'relative block w-full resize-none break-words bg-transparent text-[15px] leading-6 outline-none [scrollbar-width:thin] disabled:cursor-not-allowed',
+                            'relative block w-full resize-none break-words bg-transparent text-[15px] leading-6 outline-none  disabled:cursor-not-allowed',
                             inputProps?.className,
                         )}
                     />
@@ -436,35 +395,23 @@ function PromptBox({
                 </motion.div>
 
                 {ghost && (
-                    // clipped to what the textarea showed, plus headroom above for the rise
-                    <div
+                    <motion.div
                         key={ghost.id}
-                        ref={ghostRef}
                         aria-hidden
-                        className="pointer-events-none absolute inset-x-4 z-10 overflow-hidden"
-                        style={{
-                            top: 16 - (flyWords ? RISE : 0),
-                            height: ghost.height + (flyWords ? RISE : 0),
-                            paddingTop: flyWords ? RISE : 0,
-                        }}
+                        initial={{ opacity: 1, y: 0 }}
+                        animate={{ opacity: 0, y: -6 }}
+                        transition={reduced ? INSTANT : SWAP}
+                        onAnimationComplete={() => setGhost(current => current?.id === ghost.id ? null : current)}
+                        className="pointer-events-none absolute inset-x-4 top-4 z-10 overflow-hidden"
+                        style={{ height: ghost.height }}
                     >
                         <div
                             className="whitespace-pre-wrap break-words text-[15px] leading-6"
                             style={{ marginTop: -ghost.scroll, width: ghost.width || undefined }}
                         >
-                            {flyWords
-                                ? tokens.map((token, i) =>
-                                      token.trim() ? (
-                                          <span key={i} data-word className="inline-block">
-                                              {token}
-                                          </span>
-                                      ) : (
-                                          token
-                                      ),
-                                  )
-                                : ghost.text}
+                            {ghost.text}
                         </div>
-                    </div>
+                    </motion.div>
                 )}
             </div>
 
@@ -493,7 +440,7 @@ function PromptBox({
                             >
                                 <span
                                     aria-hidden
-                                    className="flex h-3 items-end gap-[2px] transition-colors duration-300"
+                                    className="flex h-3 items-end gap-[2px] transition-colors"
                                     style={{ color: effort.color ?? rgba(NEUTRAL, 1) }}
                                 >
                                     {efforts.map((item, i) => (
@@ -535,7 +482,7 @@ function PromptBox({
                                     transition={reduced ? INSTANT : SWAP}
                                     className="text-[#868593]/70"
                                 >
-                                    {hint}
+                                    {localMessage(hint)}
                                 </motion.span>
                             )
                         )}
@@ -555,11 +502,11 @@ function PromptBox({
                                     mask: 'radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px))',
                                     WebkitMask: 'radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px))',
                                 }}
-                                initial={{ opacity: 0, scale: 0.85 }}
+                                initial={reduced ? false : { opacity: 0, scale: 0.9 }}
                                 animate={reduced ? { opacity: 1, scale: 1 } : { opacity: 1, scale: 1, rotate: 360 }}
-                                exit={{ opacity: 0, scale: 0.85 }}
-                                transition={{
-                                    opacity: { duration: 0.3 },
+                                exit={{ opacity: 0, scale: reduced ? 1 : 0.9 }}
+                                transition={reduced ? INSTANT : {
+                                    opacity: { duration: timing.control },
                                     scale: SWAP,
                                     rotate: { duration: 1.1, ease: 'linear', repeat: Infinity },
                                 }}
@@ -571,7 +518,7 @@ function PromptBox({
                         type="button"
                         data-slot="prompt-box-button"
                         disabled={!ready}
-                        aria-label={streaming ? 'Stop' : 'Send, hold to think harder'}
+                        aria-label={streaming ? tr("Stop") : tr("Send, hold to think harder")}
                         style={{ scale: squeeze }}
                         // keeps focus in the textarea, so a press doesn't blur it and drop the charge
                         onMouseDown={(event) => event.preventDefault()}
@@ -652,7 +599,7 @@ function PromptBox({
                         <motion.span
                             ref={iconRef}
                             // stays dark until the fill reaches it, or it vanishes on the white dark-mode button
-                            className={cn('relative grid size-[18px] place-items-center transition-colors duration-200', charging && level > 0 && 'text-white')}
+                            className={cn('relative grid size-[18px] place-items-center transition-colors', charging && level > 0 && 'text-white')}
                         >
                             {/* both icons share one cell; popLayout mismeasures svgs and drops the square low */}
                             <AnimatePresence initial={false}>

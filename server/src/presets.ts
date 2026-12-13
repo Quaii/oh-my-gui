@@ -4,15 +4,16 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
 import type { ExtensionFactory, SettingsManager } from "@earendil-works/pi-coding-agent";
-import type { Feature } from "../../shared/presets.ts";
+import { bundledPackages, type Feature } from "../../shared/presets.ts";
 import type { ToolPolicy } from "../../shared/permissions.ts";
 import type { FileHistory } from "./file-history.ts";
+import { routineToolCall } from "./auto-mode.ts";
 import { installContextReduction } from "./context-window.ts";
 
 const resolve = (name: string) => fileURLToPath(import.meta.resolve(name));
-const questions = resolve("@juicesharp/rpiv-ask-user-question");
-const tasks = resolve("@juicesharp/rpiv-todo/index.ts");
-const web = resolve("pi-web-access/dist/index.js");
+const questions = resolve(bundledPackages.questions);
+const tasks = resolve(bundledPackages.tasks + "/index.ts");
+const web = resolve(bundledPackages.search + "/dist/index.js");
 
 // A separately configured Pi package stays under the user's control.
 export function packagePaths(enabled: Feature[], settings: SettingsManager, flags: {
@@ -22,11 +23,11 @@ export function packagePaths(enabled: Feature[], settings: SettingsManager, flag
   const configured = (name: string) => sources.some(source => source === "npm:" + name || source.startsWith("npm:" + name + "@"));
   const additionalExtensionPaths: string[] = [];
   if (flags.noTools) return { additionalExtensionPaths };
-  if (enabled.includes("search") && !configured("pi-web-access")) additionalExtensionPaths.push(web);
-  if (enabled.includes("tasks") && !configured("@juicesharp/rpiv-todo")) additionalExtensionPaths.push(tasks);
+  if (enabled.includes("search") && !configured(bundledPackages.search)) additionalExtensionPaths.push(web);
+  if (enabled.includes("tasks") && !configured(bundledPackages.tasks)) additionalExtensionPaths.push(tasks);
   // The question extension can reactivate itself when a UI appears.
   const ask = "ask_user_question";
-  if (enabled.includes("questions") && !configured("@juicesharp/rpiv-ask-user-question") &&
+  if (enabled.includes("questions") && !configured(bundledPackages.questions) &&
       (!flags.tools || flags.tools.includes(ask)) && !flags.excludeTools?.includes(ask) &&
       !settings.getDefaultTools()?.includes("-" + ask)) additionalExtensionPaths.push(questions);
   return { additionalExtensionPaths };
@@ -35,7 +36,7 @@ export function packagePaths(enabled: Feature[], settings: SettingsManager, flag
 const inspections = new Set(["read", "ls", "find", "grep"]);
 
 export function workspaceTools(enabled: Feature[], policy: ToolPolicy, history: FileHistory,
-  context: { removed: number; reduced: number }): ExtensionFactory {
+  context: { removed: number; reduced: number }, settings: SettingsManager): ExtensionFactory {
   return pi => {
     if (enabled.includes("reduction")) installContextReduction(pi, context);
     const watch = enabled.includes("history") || enabled.includes("diagnostics");
@@ -80,16 +81,20 @@ export function workspaceTools(enabled: Feature[], policy: ToolPolicy, history: 
       const name = event.toolName;
       const source = pi.getAllTools().find(tool => tool.name === name)?.sourceInfo.path;
       const local = source === "<inline:workspace>";
-      if ((inspections.has(name) && source === "builtin:" + name) ||
+      if (name === "ask_user_question" && source === questions) return;
+      if ((policy.mode !== "request" || policy.planning) && ((inspections.has(name) && source === "builtin:" + name) ||
           (name === "tool_search" && source === "builtin:tool-search") ||
-          ((name === "web_guidance" || name === "recall_output") && local) || (name === "ask_user_question" && source === questions)) return;
+          ((name === "web_guidance" || name === "recall_output") && local))) return;
       if (policy.planning || policy.mode === "readOnly") {
         return { block: true, terminate: true, reason: policy.planning ? "Plan mode is read-only." : "This session is read-only." };
       }
       // The bundled delegate asks separately with its target model and request count.
-      if ((name === "delegate_task" && local) || (name === "todo" && source === tasks)) return;
+      if ((name === "delegate_task" && local) || (name === "todo" && source === tasks && policy.mode !== "request")) return;
       const search = enabled.includes("search") && (source === web || /[\\/]pi-web-access[\\/]/.test(source ?? ""));
-      if (search || policy.mode === "ask") {
+      // Continue through the checkpoint hook even when a routine edit needs no prompt.
+      const routine = policy.mode === "ask" && source === "builtin:" + name &&
+        await routineToolCall(settings, ctx.cwd, name, event.input);
+      if (search || policy.mode === "request" || (policy.mode === "ask" && !routine)) {
         const title = search ? "Allow web access? External services and summary models may charge fees." : "Allow Pi to use " + event.toolName + "?";
         const input = ctx.cwd + "\n\n" + JSON.stringify(event.input, null, 2);
         const approved = ctx.hasUI && await ctx.ui.confirm(title, input, { signal: ctx.signal }).catch(() => false);
@@ -111,7 +116,7 @@ export function workspaceTools(enabled: Feature[], policy: ToolPolicy, history: 
         }),
         async execute(_id, { action, query }, signal) {
           if (!query.trim() || query.trimStart().startsWith("-")) throw new Error("Provide a topic or guide ID.");
-          const cli = resolve("modern-web-guidance/skills/modern-web-guidance/modern-web.mjs");
+          const cli = resolve(bundledPackages.guidance + "/skills/modern-web-guidance/modern-web.mjs");
           const { stdout } = await promisify(execFile)(process.execPath, [cli, action, query, "--telemetry=false"], {
             cwd: path.dirname(cli), windowsHide: true, signal, timeout: 15_000, maxBuffer: 1024 * 1024,
           });

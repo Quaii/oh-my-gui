@@ -1,5 +1,7 @@
+import { localMessage, tr } from "@/lib/language";
+import { draftImagesFor, rememberImages } from "../lib/use-composer-queue";
 import { PermissionControl } from "./PermissionControl";
-import { SessionControls } from "./SessionControls";
+
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@/components/ui/dropdown-menu";
 import { ContextUsage } from "./ContextUsage";
 import { Attachment, AttachmentContent, AttachmentTitle, AttachmentDescription, AttachmentMedia, AttachmentActions, AttachmentAction } from "@/components/ui/attachment";
@@ -22,11 +24,11 @@ function SessionTasks({ tasks }: { tasks: SessionTask[] }) {
   return (
     <details className="composer-queue px-3 py-1 text-xs text-muted-foreground">
       <summary className="cursor-pointer truncate py-1 hover:text-foreground">
-        Tasks · {completed} of {tasks.length} complete{active && " · " + active.subject}
+        {tr("Tasks ·")} {completed} {tr("of")} {tasks.length} {tr("complete")}{active && " · " + active.subject}
       </summary>
       <ul className="max-h-[min(20dvh,10rem)] space-y-1 overflow-y-auto py-1">
         {tasks.map(task => <li key={task.id} className="flex items-start gap-2">
-          <span className="w-16 shrink-0">{task.status === "completed" ? "Done" : task.status === "in_progress" ? "Working" : "Pending"}</span>
+          <span className="w-16 shrink-0">{task.status === "completed" ? tr("Done") : task.status === "in_progress" ? tr("Working") : tr("Pending")}</span>
           <span className="min-w-0 text-foreground [overflow-wrap:anywhere]">{task.subject}</span>
         </li>)}
       </ul>
@@ -53,7 +55,7 @@ export interface ComposerProps {
   onSeedConsumed?: () => void;
 }
 
-const PLACEHOLDERS = ["Give Pi a task, or ask a question…", "Describe the next feature you want to build…", "Ask Pi to explore this codebase…"];
+
 
 const MAX_IMAGES = 6;
 const MAX_BYTES = 8 * 1024 * 1024;
@@ -68,7 +70,7 @@ export function Composer(props: ComposerProps) {
   const [submitting,setSubmitting]=useState(false);
   const [permissionsPending,setPermissionsPending]=useState(false);
   const [draftText, setDraftText] = useState("");
-  const [draftImages, setDraftImages] = useState<DraftImage[]>([]);
+  const [draftImages, setDraftImages] = useState<DraftImage[]>(() => draftImagesFor(draftKey(chat.state?.sessionId ? "session:" + chat.state.sessionId : chat.key) ?? ""));
   const editId = queue.editing?.id;
   const text = queue.editing?.text ?? draftText;
   const images = queue.editing?.images ?? draftImages;
@@ -94,17 +96,24 @@ export function Composer(props: ComposerProps) {
   const st = chat.state;
   const running = !!st?.isStreaming || chat.running;
   const model = st?.model;
-  const key = draftKey(chat.key);
+  const key = draftKey(chat.state?.sessionId ? "session:" + chat.state.sessionId : chat.key);
+  const legacyKey = draftKey(chat.key);
+  useEffect(() => { if (key) rememberImages(key, draftImages); }, [draftImages, key]);
 
   /* ---- per-thread draft persistence (spec §2.3 / §6.2) ---- */
   useEffect(() => {
     if (!key) return;
     try {
-      setDraftText(localStorage.getItem(key) ?? "");
+      const saved = localStorage.getItem(key) ?? (legacyKey && localStorage.getItem(legacyKey)) ?? "";
+      latestDraft.current = saved;
+      setDraftText(saved);
+      if (legacyKey && key !== legacyKey && saved && !localStorage.getItem(key)) {
+        localStorage.setItem(key, saved);
+        localStorage.removeItem(legacyKey);
+      }
     } catch {
       setDraftText("");
     }
-    setDraftImages([]);
     setExtensionBackup(null);
     setPalette({ open: false, index: 0 });
     return () => {
@@ -171,7 +180,7 @@ export function Composer(props: ComposerProps) {
     (value?: string) => {
       const prompt = (value ?? text).trim();
       if (!prompt && images.length === 0) return;
-      if (submitting || permissionsPending) return;
+      if (submitting || permissionsPending || !chat.loaded || !st?.sessionId) return;
       if (editId) {
         queue.finishEdit(true);
         return;
@@ -179,15 +188,14 @@ export function Composer(props: ComposerProps) {
       if (running || queue.items.length) {
         if (!queue.add(prompt, images)) return;
       } else {
-        const sentImages = images;
         setSubmitting(true);
-        void onSend(prompt, sentImages).then(ok => {
-          if (!ok) {
-            setDraftText(current => current || prompt);
-            setDraftImages(current => current.length ? current : sentImages);
-          } else setExtensionBackup(null);
+        // The parent keeps failed submissions with their original chat even if this editor unmounts.
+        void onSend(prompt, images).then(ok => {
+          if (ok) setExtensionBackup(null);
         }).finally(() => setSubmitting(false));
       }
+      latestDraft.current = "";
+      if (key) rememberImages(key, []);
       setDraftText("");
       setDraftImages([]);
       setPalette({ open: false, index: 0 });
@@ -197,7 +205,7 @@ export function Composer(props: ComposerProps) {
         } catch {}
       }
     },
-    [text, images, onSend, key, running, submitting, permissionsPending, editId, queue]
+    [text, images, onSend, key, running, submitting, permissionsPending, editId, queue, chat.loaded, st?.sessionId]
   );
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -276,7 +284,7 @@ export function Composer(props: ComposerProps) {
     <div className="w-full">
       {palette.open && (
         <div className="mb-2 overflow-hidden rounded-xl border border-border bg-popover elevate">
-          <div className="label-cap px-3 pt-2 pb-1">commands</div>
+          <div className="label-cap px-3 pt-2 pb-1">{tr("commands")}</div>
           <div className="max-h-64 overflow-auto pb-1">
             {slashMatches.map((c, i) => (
               <button
@@ -294,7 +302,7 @@ export function Composer(props: ComposerProps) {
                 <span className="font-mono text-[12.5px] text-accent-300">/{c.name}</span>
                 <span className="truncate text-[12.5px] text-fog-400">{c.description}</span>
                 {c.input?.hint && (
-                  <span className="ml-auto shrink-0 font-mono text-[11px] text-muted-foreground">{c.input.hint}</span>
+                  <span className="ml-auto shrink-0 font-mono text-xs text-muted-foreground">{c.input.hint}</span>
                 )}
               </button>
             ))}
@@ -302,39 +310,39 @@ export function Composer(props: ComposerProps) {
         </div>
       )}
 
-      {extensionBackup !== null && !editId && <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">Pi updated the draft.<button className="underline" onClick={() => { setDraftText(extensionBackup); setExtensionBackup(null); }}>Undo</button><button className="ml-auto" aria-label="Dismiss draft update" onClick={() => setExtensionBackup(null)}><X className="size-3" /></button></div>}
+      {extensionBackup !== null && !editId && <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">{tr("Pi updated the draft.")}<button className="underline" onClick={() => { setDraftText(extensionBackup); setExtensionBackup(null); }}>{tr("Undo")}</button><button className="ml-auto" aria-label={tr("Dismiss draft update")} onClick={() => setExtensionBackup(null)}><X className="size-3" /></button></div>}
       {notice && (
-        <div className="mb-2 rounded-md border-0 bg-primary/10 px-2.5 py-1 text-[11.5px] text-primary">
-          {notice}
+        <div className="mb-2 rounded-md border-0 bg-primary/10 px-2.5 py-1 text-xs text-primary">
+          {localMessage(notice)}
         </div>
       )}
 
-      {images.length>0&&<div className="mb-3 flex flex-wrap gap-2">{images.map((img,i)=><Attachment key={i} size="sm"><AttachmentMedia variant="image"><img src={`data:${img.mimeType};base64,${img.data}`} alt={img.name || "Attachment"} className="size-full object-cover"/></AttachmentMedia><AttachmentContent><AttachmentTitle>{img.name || "Image"}</AttachmentTitle><AttachmentDescription>{Math.round((img.size || 0)/1024)} KB · ready</AttachmentDescription></AttachmentContent><AttachmentActions><AttachmentAction aria-label={`Remove ${img.name || "attachment"}`} onClick={()=>setImages(p=>p.filter((_,j)=>j!==i))}><X className="size-3"/></AttachmentAction></AttachmentActions></Attachment>)}</div>}
+      {images.length>0&&<div className="mb-3 flex flex-wrap gap-2">{images.map((img,i)=><Attachment key={i} size="sm"><AttachmentMedia variant="image"><img src={`data:${img.mimeType};base64,${img.data}`} alt={img.name || tr("Attachment")} className="size-full object-cover"/></AttachmentMedia><AttachmentContent><AttachmentTitle>{img.name || tr("Image")}</AttachmentTitle><AttachmentDescription>{Math.round((img.size || 0)/1024)} {tr("KB · ready")}</AttachmentDescription></AttachmentContent><AttachmentActions><AttachmentAction aria-label={`Remove ${img.name || "attachment"}`} onClick={()=>setImages(p=>p.filter((_,j)=>j!==i))}><X className="size-3"/></AttachmentAction></AttachmentActions></Attachment>)}</div>}
 
       {st && st.tasks?.length > 0 && <SessionTasks key={st.sessionId} tasks={st.tasks} />}
-      {chat.statuses.plan && <div role="status" className="px-3 py-1 text-xs text-muted-foreground">{chat.statuses.plan} · Send /plan to exit</div>}
+      {chat.statuses.plan && <div role="status" className="px-3 py-1 text-xs text-muted-foreground">{chat.statuses.plan} {tr("· Send /plan to exit")}</div>}
       {!!chat.state?.pendingMessageCount && <div className="composer-queue-status" role="status">
-        {chat.state.pendingMessageCount} pending in Pi
+        {chat.state.pendingMessageCount} {tr("pending in Pi")}
       </div>}
       <QueuedMessages queue={queue} running={running} />
       {editId && <div className="queued-edit-actions">
-        <span>Editing queued message</span>
-        <Button variant="ghost" size="xs" onClick={() => queue.finishEdit(false)}>Cancel</Button>
-        <Button variant="secondary" size="xs" disabled={!text.trim() && images.length === 0} onClick={() => submit()}>Save</Button>
+        <span>{tr("Editing queued message")}</span>
+        <Button variant="ghost" size="xs" onClick={() => queue.finishEdit(false)}>{tr("Cancel")}</Button>
+        <Button variant="secondary" size="xs" disabled={!text.trim() && images.length === 0} onClick={() => submit()}>{tr("Save")}</Button>
       </div>}
       <PromptBox
           trailingActions={<>
             <ContextUsage usage={props.stats?.contextUsage ?? st?.contextUsage} stats={props.stats}/>
             {running && !editId && (text.trim() || images.length > 0) && <Tooltip>
               <TooltipTrigger asChild>
-                <Button variant="ghost" size="icon-sm" aria-label="Queue message" disabled={permissionsPending || submitting} onClick={() => submit()}>
+                <Button variant="ghost" size="icon-sm" aria-label={tr("Queue message")} disabled={permissionsPending || submitting} onClick={() => submit()}>
                   <ListPlus className="size-4" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>Queue message</TooltipContent>
+              <TooltipContent>{tr("Queue message")}</TooltipContent>
             </Tooltip>}
           </>}
-        disabled={permissionsPending}
+        disabled={permissionsPending || !chat.loaded || !st?.sessionId}
         value={text}
         onValueChange={setText}
         onSubmit={(prompt, effort) => {
@@ -345,7 +353,7 @@ export function Composer(props: ComposerProps) {
         status={running || submitting ? "streaming" : "idle"}
         onStop={onAbort}
         efforts={thinkingLevels.length<2 ? [] : thinkingLevels.slice(Math.max(0, thinkingLevels.indexOf(st?.thinkingLevel ?? "Default"))).map((l) => ({ id: l, label: l }))}
-        placeholder={editId ? "Edit queued message…" : running ? "Queue a follow-up…" : PLACEHOLDERS}
+        placeholder={editId ? tr("Edit queued message…") : running ? tr("Queue a follow-up…") : tr("Give Pi a task, or ask a question…")}
         hint={null}
         inputRef={taRef as any}
         inputProps={{
@@ -356,11 +364,11 @@ export function Composer(props: ComposerProps) {
           <>
             <Tooltip>
               <TooltipTrigger asChild>
-                <button onClick={() => fileRef.current?.click()} className={chip} aria-label="Attach images">
+                <button onClick={() => fileRef.current?.click()} className={chip} aria-label={tr("Attach images")}>
                   <Paperclip className="size-3" />
                 </button>
               </TooltipTrigger>
-              <TooltipContent side="top">Attach images</TooltipContent>
+              <TooltipContent side="top">{tr("Attach images")}</TooltipContent>
             </Tooltip>
             <input
               ref={fileRef}
@@ -373,13 +381,10 @@ export function Composer(props: ComposerProps) {
 
             <ChatModelPicker className={chip} model={model} models={models} hidden={props.hiddenModels}
               onVisibilityChange={props.onModelVisibilityChange} onSelect={props.onModelChange} />
-            {thinkingLevels.length>1 && <DropdownMenu open={thinkOpen} onOpenChange={setThinkOpen}><DropdownMenuTrigger asChild><button className={chip} aria-label={`Thinking level: ${st?.thinkingLevel ?? "Default"}`}><Brain className="size-3.5"/><span>{st?.thinkingLevel ?? "Default"}</span><ChevronDown className="size-3"/></button></DropdownMenuTrigger><DropdownMenuContent side="top" align="start" className="w-52 rounded-2xl p-2"><DropdownMenuLabel className="px-3 pb-2 pt-1 text-xs font-medium text-muted-foreground">Thinking level</DropdownMenuLabel><DropdownMenuRadioGroup value={st?.thinkingLevel || ""} onValueChange={props.onThinkingChange}>{thinkingLevels.map(level=><DropdownMenuRadioItem key={level} value={level} className="min-h-9 rounded-lg text-[13px] capitalize">{level}</DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu>}
+            {thinkingLevels.length>1 && <DropdownMenu open={thinkOpen} onOpenChange={setThinkOpen}><DropdownMenuTrigger asChild><button className={chip} aria-label={`Thinking level: ${st?.thinkingLevel ?? "Default"}`}><Brain className="size-3.5"/><span>{st?.thinkingLevel ?? tr("Default")}</span><ChevronDown className="size-3"/></button></DropdownMenuTrigger><DropdownMenuContent side="top" align="start" className="w-52 rounded-2xl p-2"><DropdownMenuLabel className="px-3 pb-2 pt-1 text-xs font-medium text-muted-foreground">{tr("Thinking level")}</DropdownMenuLabel><DropdownMenuRadioGroup value={st?.thinkingLevel || ""} onValueChange={props.onThinkingChange}>{thinkingLevels.map(level=><DropdownMenuRadioItem key={level} value={level} className="min-h-9 rounded-lg text-[13px] capitalize">{level}</DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu>}
 
             <PermissionControl key={chat.key} chatKey={chat.key} sessionId={st?.sessionId} policy={st?.toolPolicy}
               running={running} projectTrusted={st?.projectTrusted} override={st?.trustOverride} onPendingChange={setPermissionsPending}/>
-            {chat.key && st?.sessionId && <SessionControls key={st.sessionId} chatKey={chat.key} sessionId={st.sessionId} features={st.sessionFeatures ?? []}
-              count={st.backgroundJobs ?? 0} locked={running || st.toolPolicy?.planning || st.toolPolicy?.mode === "readOnly"} />}
-
           </>
         }
       />

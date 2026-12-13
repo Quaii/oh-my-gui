@@ -1,3 +1,4 @@
+import {tr} from "@/lib/language";
 import {SettingsFilter} from "./SettingsHeading";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -8,7 +9,9 @@ import { Empty, Toggle } from "./Controls";
 import { Notice } from "./ManagementShared";
 import { SettingsHeading } from "./SettingsHeading";
 
-export function ChatModelVisibility({ models, hidden, onChange }: {
+export function ChatModelVisibility({ models, hidden, onChange, providers, connect }: {
+  providers: import("../../../../shared/provider-login").ProviderStatus[];
+  connect: () => void;
   models: ChatPickerModel[];
   hidden: string[];
   onChange: (hidden: string[]) => void;
@@ -30,23 +33,35 @@ export function ChatModelVisibility({ models, hidden, onChange }: {
 
   return (
     <section className="settings-card-stack">
-      <SettingsHeading title="Chat models" description="Show or hide models in the chat picker." />
+      <SettingsHeading title={tr("Chat models")} description={tr("Show or hide models in the chat picker.")} />
       <div className="settings-toolbar">
-        <SettingsFilter value={filter} onChange={event => setFilter(event.target.value)} placeholder="Filter models" aria-label="Filter chat models" />
-        <Button variant="ghost" size="sm" disabled={!hidden.length} onClick={() => save([])}>Show all models</Button>
-        {models.length > 0 && <span className="settings-status">{visibleChatModels(models, hidden).length} of {models.length} shown</span>}
+        <SettingsFilter value={filter} onChange={event => setFilter(event.target.value)} placeholder={tr("Filter models")} aria-label={tr("Filter chat models")} />
+        <Button variant="ghost" size="sm" disabled={!hidden.length} onClick={() => save([])}>{tr("Show all models")}</Button>
+        {models.length > 0 && <span className="settings-status">{visibleChatModels(models, hidden).length} {tr("of")} {models.length} {tr("shown")}</span>}
       </div>
       <Notice error={error}/>
+      {providers.filter(p => p.extension && !p.authenticated && (p.oauth || p.apiKey)
+        && !models.some(model => model.provider === p.id)
+        && (p.name + " " + p.id).toLowerCase().includes(query)).map(p =>
+        <div key={p.id} className="settings-card flex items-center gap-3">
+          <ProviderIcon provider={p.id}/>
+          <div className="min-w-0 flex-1">
+            <div className="setting-label">{p.name}</div>
+            <p className="text-xs text-muted-foreground">{tr("Connect to use")} {p.modelCount || tr("this extension’s")} {p.modelCount === 1 ? tr("model") : tr("models")}.</p>
+          </div>
+          <Button size="sm" variant="outline" onClick={connect}>{tr("Open Providers")}</Button>
+        </div>)}
       {filtered.length === 0 ? (
-        <Empty>{models.length ? "No models match your filter." : "No models available."}</Empty>
+        models.length ? <Empty search title={tr("No matching models")} action={{label:"Clear search", onClick: () => setFilter("")}}>{tr("Try a provider name or model ID.")}</Empty> :
+        <Empty title={tr("No models available")} action={{label:"Open Providers", onClick:connect}}>{tr("Sign in or add an API key to choose a chat model.")}</Empty>
       ) : (
         <div className="settings-card settings-card-list">
-          <div className="max-h-96 overflow-y-auto divide-y divide-border">
+          <div className="model-visibility-grid">
             {filtered.map(model => {
               const key = chatModelKey(model);
               const name = model.name || model.id;
               return (
-                <div key={key} className="flex items-center gap-3 py-2.5 pr-2">
+                <div key={key} className="flex min-w-0 items-center gap-3 rounded-xl p-3 hover:bg-secondary">
                   <ProviderIcon provider={model.provider}/>
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-medium">{name}</div>

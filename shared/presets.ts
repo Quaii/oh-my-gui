@@ -1,6 +1,6 @@
 export const features = {
   planning: { title: "Plan mode", detail: "Use /plan for read-only exploration." },
-  approvals: { title: "Tool approvals", detail: "Start chats in Ask first." },
+  approvals: { title: "Tool approvals", detail: "Start in Auto mode. Routine edits and basic checks in trusted projects can run without prompting." },
   checkpoints: { title: "Pause long runs", detail: "Confirm every 12 rounds of tool use." },
   questions: { title: "Clarifying questions", detail: "Choose an option or type an answer." },
   tasks: { title: "Task tracking", detail: "Show progress above the composer." },
@@ -15,6 +15,14 @@ export const features = {
 };
 
 export type Feature = keyof typeof features;
+// These packages ship with the runtime, even when their features are disabled.
+export const bundledPackages = {
+  questions: "@juicesharp/rpiv-ask-user-question",
+  tasks: "@juicesharp/rpiv-todo",
+  search: "pi-web-access",
+  guidance: "modern-web-guidance",
+} as const satisfies Partial<Record<Feature, string>>;
+
 export const featureKeys = Object.keys(features) as Feature[];
 const recommended: Feature[] = ["planning", "approvals", "checkpoints", "questions", "tasks", "history", "diagnostics", "background", "search", "delegation"];
 export const presets: Record<string, Feature[]> = {

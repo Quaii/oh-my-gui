@@ -1,3 +1,4 @@
+import { tr } from "@/lib/language";
 // Source: user-supplied shadcn.io artifact manual installation.
 "use client";
 
@@ -152,7 +153,7 @@ export const ArtifactClose = (props: React.ComponentProps<typeof Button>) => {
 
   return (
     <Button
-      aria-label={typeof children === "string" ? undefined : "Close"}
+      aria-label={typeof children === "string" ? undefined : tr("Close")}
       className={cn("text-muted-foreground hover:text-foreground", className)}
       data-slot="artifact-close"
       size={size}

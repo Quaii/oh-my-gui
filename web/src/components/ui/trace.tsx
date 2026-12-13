@@ -142,7 +142,7 @@ function TraceCollapsibleContent({
 }: React.ComponentProps<typeof CollapsibleContent>) {
   return (
     <CollapsibleContent
-      className="duration-200 h-auto min-w-0 overflow-hidden transition-[height]"
+      className="h-auto min-w-0 overflow-hidden"
       data-slot="trace-collapsible-content"
       {...props}
     >
