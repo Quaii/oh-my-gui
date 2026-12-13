@@ -9,9 +9,9 @@
 
 - [TypeScript](https://github.com/microsoft/TypeScript) 5.9.3 (Apache-2.0) is bundled for local compiler diagnostics. The desktop runtime includes its license and third-party notices.
 
-- Project website: the mark comes from the app's existing brand artwork. The README and site use
-  actual app captures with fictional projects, tasks, and chats. The appearance study assembles
-  cropped captures of seven theme and background pairings from the same workspace.
+- The website uses the app’s brand artwork. The README and website show the current web interface
+  with [fictional Atlas and Workbench projects](scripts/overview-capture/gallery.mjs).
+  The theme gallery comes from the same Appearance controls used in the app.
 
 - OMP configuration enum choices: native definitions from [oh-my-pi v18.20.0](https://github.com/can1357/oh-my-pi/tree/v18.20.0/packages/coding-agent/src), including provider tiers, voices and task effort. `server/data/settings-enums.json` records the pinned version; the metadata generator merges them only for that version.
 
@@ -49,7 +49,9 @@
 - The macOS disk image artwork renders the Oh My GUI website's gradient and dot pattern. dmgbuild (MIT) configures the Finder layout in the Mac preview workflow. https://github.com/dmgbuild/dmgbuild
 
 - Pi SDK (`@earendil-works/pi-coding-agent`, MIT): https://github.com/earendil-works/pi . The server embeds the SDK in-process (`server/src/sdk-bridge.ts`). Its command handlers, extension UI context and dialog machinery are adapted from Pi's RPC mode (`packages/coding-agent/src/modes/rpc/rpc-mode.ts`), and runtime construction follows Pi's `main.js` RPC path; the upstream license ships with the npm package. The former subprocess bridge (`server/src/pi.ts`) remains for CLI operations and auxiliary model calls.
-- README overview layout inspired by [pi-app](https://github.com/justhil/pi-app) (MIT). The “At a glance” artwork is an original HTML composition using Oh My GUI workspace previews and app palette colors; no pi-app screenshots, text, or branding are included. `npm run overview:capture` renders it with the system Edge browser through playwright-core and converts it with ImageMagick. It reads no user sessions and makes no model requests. The older `site/assets/overview.webp` remains a historical repository-statistics image and is no longer used in the README.
+- The [pi-app](https://github.com/justhil/pi-app) README inspired the “At a glance” layout.
+  The original [Oh My GUI composition](scripts/overview-capture/renders/at-a-glance.html) uses
+  screenshots captured with Playwright and Microsoft Edge, then encoded as WebP with ImageMagick.
 
 ## Desktop fonts
 

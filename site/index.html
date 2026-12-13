@@ -13,13 +13,15 @@
   <meta property="og:type" content="website">
   <meta property="og:title" content="Oh My GUI 0.2 · Your desktop workspace for Pi">
   <meta property="og:description" content="Oh My GUI 0.2 brings provider sign-in, guided setup, Pi tools, and eight themes to your local coding workspace.">
-  <meta property="og:image" content="https://ohmygui.com/assets/project-chat.webp">
-  <meta property="og:image:alt" content="A project conversation in Oh My GUI">
+  <meta property="og:image" content="https://ohmygui.com/assets/project-chat.webp?v=0.2.0">
+  <meta property="og:image:width" content="2880">
+  <meta property="og:image:height" content="1800">
+  <meta property="og:image:alt" content="Pi reviewing CSV cases in an Oh My GUI 0.2 project chat">
   <meta name="twitter:card" content="summary_large_image">
   <title>Oh My GUI 0.2 · Your desktop workspace for Pi</title>
   <link rel="icon" href="assets/brand.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css">
-  <script src="showcase.js" defer></script>
+  <link rel="stylesheet" href="style.css?v=0.2.0">
+  <script src="showcase.js?v=0.2.0" defer></script>
 </head>
 <body>
   <header class="nav">
@@ -63,8 +65,8 @@
             <figure id="project-chat" class="hero-stage">
               <div class="image-link">
                 <picture>
-                  <source media="(max-width: 540px)" srcset="assets/project-chat-narrow.webp" width="432" height="600">
-                  <img src="assets/project-chat.webp" alt="Oh My GUI showing a CSV import conversation next to its project sidebar" width="1440" height="900" fetchpriority="high">
+                  <source media="(max-width: 540px)" srcset="assets/project-chat-narrow.webp?v=0.2.0" width="1080" height="1500">
+                  <img src="assets/project-chat.webp?v=0.2.0" alt="Pi reviewing CSV test cases in an Atlas project chat" width="2880" height="1800" fetchpriority="high">
                 </picture>
               </div>
             </figure>
@@ -79,7 +81,7 @@
         <p>New in 0.2: an easier start, more ways to connect, and controls that stay close to your work.</p>
       </div>
       <div class="tool-presets release-features">
-        <article><h3>Start with a little guidance</h3><p>Choose your Pi tools, theme, and notifications during first-launch setup. Return to these choices in Settings whenever you need.</p></article>
+        <article><h3>Start with a little guidance</h3><p>Choose your language, Pi tools, theme and notifications during first-launch setup. Return to these choices in Settings whenever you need.</p></article>
         <article><h3>Connect your accounts</h3><p>Sign in where providers support it, or use an API key. Add compatible custom providers with model discovery, and use providers supplied by Pi extensions.</p></article>
         <article><h3>Keep work in reach</h3><p>Move between project chats, inspect live activity, and review files beside the conversation. Get notified when a turn finishes or an agent asks a question.</p></article>
       </div>
@@ -113,7 +115,7 @@
       <div class="wrap">
         <div class="section-head">
           <h2 id="workspace-title">Inside the workspace</h2>
-          <p>Everything starts with your project folder.</p>
+          <p>Follow a CSV review from the project folder to the editor. <a href="assets/at-a-glance.webp?v=0.2.0">View the full-size overview</a></p>
         </div>
       </div>
       <div class="tour" aria-label="Workspace tour">
@@ -121,8 +123,8 @@
           <figure id="home">
             <div class="image-link">
               <picture>
-                <source media="(max-width: 540px)" srcset="assets/workspace-overview-narrow.webp" width="432" height="600">
-                <img src="assets/workspace-overview.webp" alt="Home showing running and recent conversations" width="1440" height="900" loading="lazy" draggable="false">
+                <source media="(max-width: 540px)" srcset="assets/workspace-overview-narrow.webp?v=0.2.0" width="1080" height="1500">
+                <img src="assets/workspace-overview.webp?v=0.2.0" alt="Home listing running, unfinished and recent chats" width="2880" height="1800" loading="lazy" draggable="false">
               </picture>
             </div>
             <figcaption><strong>Resume your work</strong><span>Find running chats and recent conversations on Home.</span></figcaption>
@@ -130,20 +132,29 @@
           <figure id="tour-chat">
             <div class="image-link">
               <picture>
-                <source media="(max-width: 540px)" srcset="assets/project-activity-narrow.webp" width="432" height="600">
-                <img src="assets/project-activity.webp" alt="Agent activity expanded in the Atlas chat, showing the files read before the reply" width="1440" height="900" loading="lazy" draggable="false">
+                <source media="(max-width: 540px)" srcset="assets/project-activity-narrow.webp?v=0.2.0" width="1080" height="1500">
+                <img src="assets/project-activity.webp?v=0.2.0" alt="An expanded tool call showing how import.ts handles blank CSV rows" width="2880" height="1800" loading="lazy" draggable="false">
               </picture>
             </div>
-            <figcaption><strong>Follow the agent</strong><span>Open activity, see what ran, and steer the conversation.</span></figcaption>
+            <figcaption><strong>Follow the agent</strong><span>Expand a tool call to see the code Pi read.</span></figcaption>
           </figure>
           <figure id="tour-files">
             <div class="image-link">
               <picture>
-                <source media="(max-width: 540px)" srcset="assets/project-files-narrow.webp" width="432" height="600">
-                <img src="assets/project-files.webp" alt="The Atlas project file editor with import.ts open" width="1440" height="900" loading="lazy" draggable="false">
+                <source media="(max-width: 540px)" srcset="assets/project-files-narrow.webp?v=0.2.0" width="1080" height="1500">
+                <img src="assets/project-files.webp?v=0.2.0" alt="The Atlas file explorer with import.ts open in the editor" width="2880" height="1800" loading="lazy" draggable="false">
               </picture>
             </div>
-            <figcaption><strong>Review the project</strong><span>Open source files beside the conversation.</span></figcaption>
+            <figcaption><strong>Review the project</strong><span>Review and edit a file from the conversation.</span></figcaption>
+          </figure>
+          <figure id="tour-presets">
+            <div class="image-link">
+              <picture>
+                <source media="(max-width: 540px)" srcset="assets/presets-narrow.webp?v=0.2.0" width="1080" height="1500">
+                <img src="assets/presets.webp?v=0.2.0" alt="The Recommended Pi preset with individual switches for tools and approvals" width="2880" height="1800" loading="lazy" draggable="false">
+              </picture>
+            </div>
+            <figcaption><strong>Choose your tools</strong><span>Start with a Pi preset and adjust individual tools for new chats.</span></figcaption>
           </figure>
         </div>
         <div class="tour-controls" hidden>
@@ -167,7 +178,10 @@
           <h2 id="themes-title">A theme for your work.</h2>
         </div>
         <figure class="theme-palette-study">
-          <img src="assets/themes-0.2.svg" width="1200" height="448" loading="lazy" alt="Palette previews for Graphite, Carbon, Ash, Ink, Paper, Linen, Frost, and Sage">
+          <picture>
+            <source media="(max-width: 540px)" srcset="assets/themes-narrow.webp?v=0.2.0" width="952" height="1682">
+            <img src="assets/themes.webp?v=0.2.0" width="2034" height="900" loading="lazy" alt="The theme picker with Graphite, Carbon, Ash, Ink, Paper, Linen, Frost and Sage">
+          </picture>
           <figcaption>Four dark themes. Four light themes. Adjust them in the Appearance preview below.</figcaption>
         </figure>
       </div>
@@ -181,7 +195,10 @@
         </div>
         <div id="appearance-preview" class="appearance-preview">
           <iframe class="appearance-frame" title="Interactive Oh My GUI Appearance settings" loading="lazy" hidden></iframe>
-          <p class="appearance-fallback">The interactive preview is available in the built site.</p>
+          <picture class="appearance-fallback">
+            <source media="(max-width: 540px)" srcset="assets/appearance-narrow.webp?v=0.2.0" width="1080" height="2320">
+            <img src="assets/appearance.webp?v=0.2.0" width="2880" height="2124" loading="lazy" alt="Appearance settings with the Ink theme selected and background options below">
+          </picture>
         </div>
       </div>
     </section>
@@ -200,7 +217,7 @@
           </article>
           <article>
             <h3>Build from source</h3>
-            <p><a href="https://github.com/Quaii/oh-my-gui/tree/main">Clone the repository</a>. Install Node.js 24+, then run these commands from the repo to install <a href="https://github.com/badlogic/pi-mono">Pi</a> and start the app.</p>
+            <p><a href="https://github.com/Quaii/oh-my-gui/tree/main">Clone the repository</a>. Install Node.js 24+, then run these commands from the repo to install <a href="https://github.com/earendil-works/pi">Pi</a> and start the app.</p>
             <pre><code>git clone https://github.com/Quaii/oh-my-gui.git
 cd oh-my-gui
 npm ci

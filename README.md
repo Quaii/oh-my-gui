@@ -6,19 +6,15 @@
 
 <p align="center"><a href="https://ohmygui.com/">Website</a> · <a href="https://github.com/Quaii/oh-my-gui/releases">Releases</a> · <a href="#at-a-glance">At a glance</a> · <a href="#get-started">Get started</a></p>
 
-Oh My GUI is an independent desktop app for [Pi](https://github.com/badlogic/pi-mono), the coding agent, with project chats, live agent activity, and your files in one window. It runs the official Pi SDK in-process and uses the providers, models, and tools you already have configured. The same interface runs in your browser.
+Oh My GUI is an independent desktop app for [Pi](https://github.com/earendil-works/pi), the coding agent, with project chats, live agent activity, and your files in one window. It runs the official Pi SDK in-process and uses the providers, models, and tools you already have configured. The same interface runs in your browser.
 
-## Version 0.2
-
-Version 0.2 brings the Pi SDK into a more personal desktop workspace: guided setup, provider account sign-in, configurable tools, and eight workspace themes. Development now happens on [`main`](https://github.com/Quaii/oh-my-gui/tree/main).
-
-The 0.2 source is available on `main`. A packaged 0.2 release is not published yet; [Releases](https://github.com/Quaii/oh-my-gui/releases) lists the installers currently available and their supported platforms.
+**Version 0.2** is available [from source on `main`](https://github.com/Quaii/oh-my-gui/tree/main). It adds guided setup, provider sign-in, Pi presets and eight workspace themes. See [Releases](https://github.com/Quaii/oh-my-gui/releases) for published installers and supported platforms.
 
 ## At a glance
 
-[![Oh My GUI 0.2: live agent activity, file editing, project chats, configurable Pi tools, eight themes, provider sign-in, and local Pi configuration](site/assets/at-a-glance.webp)](site/assets/at-a-glance.webp)
+[![Oh My GUI 0.2 with project chats, Home, expanded tool calls, the split file editor, provider accounts, permission modes, Pi presets and eight themes](site/assets/at-a-glance.webp)](https://raw.githubusercontent.com/Quaii/oh-my-gui/main/site/assets/at-a-glance.webp)
 
-Explore the [workspace tour and interactive Appearance preview](https://ohmygui.com/), or read the [0.2 changes](shared/app-release.json). The overview combines our workspace previews with the current app palettes; regenerate it with `npm run overview:capture`.
+[Open the full-size overview](https://raw.githubusercontent.com/Quaii/oh-my-gui/main/site/assets/at-a-glance.webp) · [Explore the workspace](https://ohmygui.com/#workspace) · [Try the themes](https://ohmygui.com/#appearance) · [Read the 0.2 changes](shared/app-release.json)
 
 ## What you can do
 
@@ -27,7 +23,7 @@ Explore the [workspace tour and interactive Appearance preview](https://ohmygui.
 - **Work beside your files.** Inspect changes and edit files next to the chat. The editor checks for external changes before saving.
 - **Connect your models.** Sign in to providers that support account login, or use an API key. Add compatible custom providers and discover their model catalogs.
 - **Configure Pi.** Assign models to roles and work with skills, MCP servers, prompts, and extensions. Providers registered by Pi extensions appear alongside built-in providers.
-- **Settle into your workspace.** First-launch onboarding guides you through Pi tools, appearance, and notifications. Use the tray to return to the app and enable notifications for completed turns and agent questions.
+- **Settle into your workspace.** First-launch onboarding guides you through language, Pi tools, appearance and notification settings. Use the tray to return to the app and enable notifications for completed turns and agent questions.
 - **Track usage.** Review token counts and estimated API costs aggregated from your Pi session history.
 
 ## Pi presets and packages
@@ -90,6 +86,8 @@ npm run docs:check
 The live chat and routing checks in [scripts](scripts) use a configured model and make disposable test requests. See [GUI coverage](CAPABILITIES.md) for the isolated audit commands.
 
 ## Project website
+
+Run `npm run overview:capture` with Microsoft Edge and ImageMagick installed to refresh the README and the desktop and mobile images in `site/assets/`. The script builds the current web app, opens a fictional Atlas workspace locally and captures the interface without connecting to Pi or reading personal chats.
 
 Run `npm run site:build` and `npm run site:preview` to see the [project website](site/index.html) and its interactive Appearance demo at [localhost:57102](http://localhost:57102). The demo renders the web app’s Settings page with navigation locked to Appearance. It runs without a Pi runtime or credentials.
 
