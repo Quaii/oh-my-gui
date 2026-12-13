@@ -4,7 +4,7 @@
 
 <p align="center"><strong>Pi, in one workspace. From chat to code.</strong></p>
 
-<p align="center"><a href="https://ohmygui.com/">Website</a> · <a href="https://github.com/Quaii/oh-my-gui/releases">Releases</a> · <a href="#showcase">Showcase</a> · <a href="#get-started">Get started</a></p>
+<p align="center"><a href="https://ohmygui.com/">Website</a> · <a href="https://github.com/Quaii/oh-my-gui/releases">Releases</a> · <a href="#at-a-glance">At a glance</a> · <a href="#get-started">Get started</a></p>
 
 Oh My GUI is an independent desktop app for [Pi](https://github.com/badlogic/pi-mono), the coding agent, with project chats, live agent activity, and your files in one window. It runs the official Pi SDK in-process and uses the providers, models, and tools you already have configured. The same interface runs in your browser.
 
@@ -14,36 +14,11 @@ Version 0.2 brings the Pi SDK into a more personal desktop workspace: guided set
 
 The 0.2 source is available on `main`. A packaged 0.2 release is not published yet; [Releases](https://github.com/Quaii/oh-my-gui/releases) lists the installers currently available and their supported platforms.
 
-## Showcase
+## At a glance
 
-[![A project conversation in Oh My GUI with the Atlas project sidebar and a CSV import review](site/assets/project-chat.webp)](site/assets/project-chat.webp)
+[![Oh My GUI 0.2: live agent activity, file editing, project chats, configurable Pi tools, eight themes, provider sign-in, and local Pi configuration](site/assets/at-a-glance.webp)](site/assets/at-a-glance.webp)
 
-### Inside the workspace
-
-Start from a project folder.
-
-| Resume your work | Follow the agent | Review the project |
-| --- | --- | --- |
-| [![Home overview with projects and recent chats](site/assets/workspace-overview.webp)](site/assets/workspace-overview.webp) | [![Expanded agent activity showing files read in an Atlas chat](site/assets/project-activity.webp)](site/assets/project-activity.webp) | [![Atlas file editor open beside a conversation](site/assets/project-files.webp)](site/assets/project-files.webp) |
-| Find running chats and recent conversations on Home. | Open activity, see what ran, and steer the conversation. | Open source files beside the conversation. |
-
-### A theme for your work
-
-[![Eight 0.2 palette previews: Graphite, Carbon, Ash, Ink, Paper, Linen, Frost, and Sage](site/assets/themes-0.2.svg)](site/assets/themes-0.2.svg)
-
-Four dark themes and four light themes. Customize the background, shader controls, sidebar, typography, and workspace and editor icons in Appearance.
-
-### Repository at a glance
-
-[![Overview card with repository statistics, the in-process Pi runtime, recent session activity and the feature surface](site/assets/overview.webp)](site/assets/overview.webp)
-
-Regenerate it from real repository and session data with `npm run overview:capture`.
-
-### The way you want it
-
-Make a theme your own with a custom background, accent colors, fonts, icons, scaling, corner radius, and glass effects. The [interactive Appearance demo](#project-website) uses the app’s actual settings page.
-
-[![Appearance settings showing theme presets and background previews](site/assets/appearance.webp)](site/assets/appearance.webp)
+Explore the [workspace tour and interactive Appearance preview](https://ohmygui.com/), or read the [0.2 changes](shared/app-release.json). The overview combines our workspace previews with the current app palettes; regenerate it with `npm run overview:capture`.
 
 ## What you can do
 
