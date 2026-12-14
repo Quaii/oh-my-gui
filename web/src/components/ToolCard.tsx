@@ -1,4 +1,5 @@
 import { tr } from "@/lib/language";
+import { DelegatedWork } from "./DelegatedWork";
 import {searchSiteLabel,webSources}from"../lib/web-sources";
 import {CommitResult,TestResult,StackTrace,LocalWebPreview} from "./ToolPatterns";
 import {PackageInfo} from "./ui/package-info";
@@ -55,13 +56,20 @@ export function argsSummary(name: string, args: any): string {
   if (!args || typeof args !== "object") return "";
   switch (name) {
     case "bash":
+    case "run_terminal_command":
     case "powershell":
       return shorten(String(args.command ?? ""), 160);
+    case "read_files":
+      return Array.isArray(args.paths) ? shorten(args.paths.map((item: any) => typeof item === "string" ? item : item?.path).join(", ")) : "";
     case "read":
+    case "list_directory":
+    case "str_replace":
+    case "write_file":
     case "write":
     case "edit":
     case "ast_edit":
       return shorten(String(args.path ?? args.file_path ?? args.file ?? ""), 120);
+    case "code_search":
     case "grep":
       return shorten(`/${args.pattern ?? ""}/${args.path ? " in " + args.path : ""}`, 120);
     case "glob":
@@ -100,7 +108,7 @@ function DiffView({ oldText, newText }: { oldText: string; newText: string }) {
   );
 }
 
-function activityToolTitle(run: ToolRunView, running: boolean) {
+export function activityToolTitle(run: ToolRunView, running: boolean) {
   const kind = activityToolKind(run.name);
   if (run.isError) return kind === "command" ? tr("Command failed") : `${run.name.replaceAll("_", " ")} ${tr("failed")}`;
   const completed = run.endedAt !== undefined || !!run.result;
@@ -116,15 +124,22 @@ function activityToolTitle(run: ToolRunView, running: boolean) {
   return run.name.replaceAll("_", " ");
 }
 
+export function isToolRunning(run: ToolRunView) {
+  return run.endedAt === undefined && !run.result && !run.isError;
+}
+
 export function ToolCard({run, compact, pending}:{run:ToolRunView;compact?:boolean;pending?:boolean}){
-  const running=(pending ?? true)&&run.endedAt===undefined&&!run.result&&!run.isError;
+  const running=(pending ?? true)&&isToolRunning(run);
   const text=useMemo(()=>resultText(run.result??run.partial),[run.result,run.partial]);
   const args=run.args || {};
-  const isShell=run.name==="bash"||run.name==="powershell";
-  const isEdit=run.name==="edit"||run.name==="ast_edit";
+  const isShell=run.name==="bash"||run.name==="powershell"||run.name==="run_terminal_command";
+  const isEdit=run.name==="edit"||run.name==="ast_edit"||run.name==="str_replace";
   const isSearch=/(^|_)web_search$/.test(run.name);
   const sources=useMemo(()=>isSearch?webSources(run.result??run.partial):[],[isSearch,run.result,run.partial]);
   const packages=!running&&!run.isError?packageChanges(String(args.path??args.file_path??""),args):[];
+  if (run.name === "delegate_task" || (run.name === "subagent" && !run.result?.content?.some?.((item: any) => item?.type === "image"))) {
+    return <DelegatedWork run={run} running={running} compact={compact} text={text}/>;
+  }
   if (compact) {
     const images = (run.result?.content || []).filter((block: any) => block.type === "image" && block.data);
     const output = isShell && !running && !run.isError && testSummary(text);

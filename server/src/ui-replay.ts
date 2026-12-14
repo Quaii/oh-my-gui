@@ -1,6 +1,16 @@
+/** Pi's blockedKind overrides the usual modal defaults. */
+export function dialogKind(dialog: Record<string, unknown>) {
+  const kind = dialog.blockedKind ?? (dialog.method === "confirm" ? "permission" : "question");
+  return kind === "permission" ? "permission" : "question";
+}
+
 /** Keep pending native questions and bounded transient output across SSE attachment. */
 export class UiReplay {
   readonly dialogs = new Map<string, Record<string, any>>();
+  get waitingKind() {
+    const dialog = this.dialogs.values().next().value;
+    return dialog && dialogKind(dialog);
+  }
   private events: { record: Record<string, any>; bytes: number }[] = [];
   private bytes = 0;
   private sequence = 0;

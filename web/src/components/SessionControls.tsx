@@ -1,15 +1,14 @@
 import { tr } from "@/lib/language";
 import { Empty, Notice } from "@/components/ui/feedback";
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, ChevronDown, Files, Layers, SlidersHorizontal, Square, Terminal } from "lucide-react";
+import { ArrowUp, ChevronDown, Files, Layers, CheckCircle2, CircleAlert, LoaderCircle, CircleStop, Square, Terminal } from "lucide-react";
 import { Button } from "./ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "./ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { Textarea } from "./ui/textarea";
 import { post } from "../lib/api";
-import type { JobKind, SessionControls as Controls } from "../../../shared/session-tools";
+import type { TurnPreview, JobKind, SessionControls as Controls } from "../../../shared/session-tools";
 import type { Feature } from "../../../shared/presets";
 
 const sections = [
@@ -21,16 +20,33 @@ const names = { bash: "Bash", powershell: "PowerShell", model: "Model" };
 const dollars = (amount: number) => "$" + amount.toFixed(4);
 const note = "text-xs text-muted-foreground";
 
-export function SessionControls({ chatKey, sessionId, count, locked, features }: {
-  chatKey: string; sessionId: string; count: number; locked: boolean; features: Feature[];
+export function hasSessionControls(features: Feature[]) {
+  return sections.some(section => section.features.some(name => features.includes(name)));
+}
+
+export function SessionControls({ chatKey, sessionId, count, locked, features, close }: {
+  chatKey: string; sessionId: string; count: number; locked: boolean; features: Feature[]; close: () => void;
 }) {
   const visible = sections.filter(section => section.features.some(name => features.includes(name)));
-  const [open, setOpen] = useState(false);
-  const [page, setPage] = useState<string>(visible[0]?.name);
+  const [page, setPage] = useState<string>(count ? "Jobs" : visible[0]?.name);
   const [data, setData] = useState<Controls>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [restore, setRestore] = useState("");
+  const [turn, setTurn] = useState<TurnPreview>();
+  async function reviewTurn(id: string) {
+    sequence.current++;
+    setBusy(true);
+    setError("");
+    setRestore("");
+    setTurn(undefined);
+    try {
+      const result = await post("/api/cmd", { key: chatKey, cmd: { type: "session_controls", sessionId, action: "reviewTurn", turn: id } });
+      if (!result.ok) throw Error(result.error);
+      setTurn(result.data);
+    } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
   const [preview, setPreview] = useState<{current: string; restored: string | null}>();
   async function reviewRestore(id: string) {
     const token = ++sequence.current;
@@ -47,6 +63,7 @@ export function SessionControls({ chatKey, sessionId, count, locked, features }:
   }
   const [message, setMessage] = useState("");
   const [kind, setKind] = useState<JobKind>();
+  const [lines, setLines] = useState<Record<string,string>>({});
   const [inputs, setInputs] = useState<Partial<Record<JobKind, string>>>({});
   const sequence = useRef(0);
 
@@ -61,10 +78,13 @@ export function SessionControls({ chatKey, sessionId, count, locked, features }:
       if (!result.ok) throw new Error(result.error);
       setData(result.data);
       setError("");
-      if (action === "restore") {
+      if (action === "restore" || action === "undoTurn") {
+        setTurn(undefined);
         setRestore("");
         setMessage("Restored on disk. Editor drafts kept.");
+        setPreview(undefined);
       }
+      if (action === "shellInput") setLines(old => ({ ...old, [String(extra.id)]: "" }));
       if (action === "start") setInputs(old => ({ ...old, [String(extra.kind)]: "" }));
     } catch (e) {
       if (sequence.current === n) setError((e as Error).message);
@@ -72,15 +92,14 @@ export function SessionControls({ chatKey, sessionId, count, locked, features }:
   }
 
   useEffect(() => {
-    if (!open) return;
     void request("status");
     return () => { sequence.current++; };
-  }, [open, chatKey, sessionId]);
+  }, [chatKey, sessionId]);
   useEffect(() => {
-    if (!open || !data || busy || error) return;
-    const timeout = setTimeout(() => void request("status"), page === "Jobs" ? 1200 : 4000);
+    if (!data || busy || error || (!count && !data.jobs.some(job => !job.ended))) return;
+    const timeout = setTimeout(() => void request("status"), page === "Jobs" ? data.jobs.some(job => job.interactive && !job.ended) ? 450 : 1200 : 4000);
     return () => clearTimeout(timeout);
-  }, [open, page, data, busy, error]);
+  }, [page, data, busy, error, count]);
 
   if (!visible.length) return null;
   const selected = kind && data?.kinds.includes(kind) ? kind : data?.kinds[0];
@@ -92,30 +111,17 @@ export function SessionControls({ chatKey, sessionId, count, locked, features }:
     if (canStart) void request("start", { kind: selected, input: inputs[selected], model: data?.model });
   };
 
-  return <Dialog open={open} onOpenChange={next => {
-    setOpen(next);
-    if (next) {
-      setBusy(false); setError(""); setMessage(""); setRestore(""); setData(undefined);
-      if (count) setPage("Jobs");
-    }
-  }}>
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <DialogTrigger asChild>
-          <button className="composer-chip" aria-label={tr("Session controls")} type="button">
-            <SlidersHorizontal className="size-3.5" />{count > 0 && <span className="text-primary">{count}</span>}
-          </button>
-        </DialogTrigger>
-      </TooltipTrigger>
-      <TooltipContent>{tr("Session controls")}</TooltipContent>
-    </Tooltip>
-    <DialogContent className="session-controls max-h-[80dvh] grid-cols-[minmax(0,1fr)] gap-5 overflow-y-auto sm:max-w-[480px]">
-      <DialogHeader>
-        <DialogTitle className="text-xl font-medium">{tr("Session controls")}</DialogTitle>
-        <DialogDescription className="sr-only">{data?.directory ?? tr("Tools for this chat")}</DialogDescription>
-      </DialogHeader>
+  function attach(title: string, text: string) {
+    const event = new CustomEvent("omp:composer-context", { cancelable: true,
+      detail: { label: title, text, chatKey },
+    });
+    if (window.dispatchEvent(event)) setError(tr("Could not attach the output. Check your draft and try again."));
+    else close();
+  }
+
+  return <div className="session-controls min-w-0">
       <Tabs value={page} className="min-w-0 gap-4" onValueChange={name => {
-        setPage(name); setRestore(""); setMessage("");
+        setPage(name); setTurn(undefined); setRestore(""); setMessage("");
       }}>
         <TabsList aria-label={tr("Session tools")} className="flex w-full rounded-xl bg-secondary/65 p-1">
           {visible.map(({ name, icon: Icon }) => (
@@ -138,7 +144,29 @@ export function SessionControls({ chatKey, sessionId, count, locked, features }:
               {data.changes.map((change, index) => {
                 const latest = data.changes.findIndex(c => c.file === change.file) === index;
                 const confirming = restore === change.id;
+                const first = change.turn && data.changes.findIndex(c => c.turn === change.turn) === index;
                 return <div key={change.id} className="space-y-2 py-2">
+                  {first && <div className="rounded-xl bg-muted p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium">{tr("Turn")} · {new Date(change.created).toLocaleString()}</span>
+                      <Button variant="outline" size="xs" disabled={busy || locked || !!running}
+                        onClick={() => turn?.turn === change.turn ? setTurn(undefined) : void reviewTurn(change.turn!)}>
+                        {tr(turn?.turn === change.turn ? "Cancel" : "Review turn undo")}
+                      </Button>
+                    </div>
+                    {turn && turn.turn === change.turn && <div className="mt-3 space-y-2">
+                      {turn.files.map(file => <div key={file.file}>
+                        <span className="break-all">{tr(file.remove ? "Remove" : "Restore")} · {file.file}</span>
+                        {file.reason && <p className="text-xs text-destructive">{file.reason}</p>}
+                      </div>)}
+                      <p className={note}>{tr("Only listed files will change. Chat history and unsaved editor drafts stay intact.")}</p>
+                      <p className={note}>{tr("Shell and extension changes may be missing from checkpoints.")} {turn.untracked > 0 && " · " + turn.untracked + " " + tr("untracked actions")}</p>
+                      <Button size="sm" disabled={locked || busy || !!running || turn.files.some(file => !!file.reason)}
+                        onClick={() => void request("undoTurn", { turn: turn.turn, ids: turn.files.flatMap(file => file.ids), confirm: true })}>
+                        {tr("Undo listed changes")}
+                      </Button>
+                    </div>}
+                  </div>}
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <div className="truncate" title={change.file}>{change.file}</div>
@@ -178,6 +206,12 @@ export function SessionControls({ chatKey, sessionId, count, locked, features }:
           </section>}
         </TabsContent>}
         {data && <TabsContent value="Jobs" className="min-w-0 space-y-3">
+          {data.kinds.includes("bash") && <div className="flex items-center justify-between gap-3">
+            <p className={note}>{tr("Interactive Bash keeps the working directory between commands. Text input only. Stop the shell when finished.")}</p>
+            <Button size="sm" variant="outline" disabled={busy || running >= 2} onClick={() => void request("openShell")}>
+              <Terminal/>{tr("Open shell")}
+            </Button>
+          </div>}
           {selected ? <div data-slot="prompt-box" className="session-job-input overflow-hidden rounded-3xl border border-transparent">
             <Textarea aria-label={tr("Background task")} value={inputs[selected] ?? ""} maxLength={6000} disabled={busy}
               rows={2} className="min-h-16 max-h-40 resize-none rounded-none bg-transparent px-4 pt-4 shadow-none focus-visible:ring-0"
@@ -207,21 +241,45 @@ export function SessionControls({ chatKey, sessionId, count, locked, features }:
                 <TooltipContent>{runLabel}</TooltipContent>
               </Tooltip>
             </div>
-          </div> : <Empty compact title={tr("No background jobs")}>{tr("Tools running in the background will appear here.")}</Empty>}
+          </div> : <p className={note}>{tr("No job types are available with the current model, permissions and tools.")}</p>}
           {selected && <p className={note}>
-            {running >= 2 ? tr("Two jobs are already running.") : modelJob ? tr("One separate request. Provider fees may apply.") : tr("Shell changes aren’t covered by checkpoints.")}
+            {running >= 2 ? tr("Two jobs are already running.") : modelJob ? tr("Separate model request without chat history or tools. Provider fees may apply.") : tr("Shell changes aren’t covered by checkpoints.")}
           </p>}
-          {data.jobs.map(job => <div key={job.id} className="flex items-start gap-2 border-t pt-3">
-            <details className="group min-w-0 flex-1">
+          {data.jobs.length > 0 && <p className={note} role="status">{tr("Running")} · {running}
+            {"  /  "}{tr("Completed")} · {data.jobs.filter(job => job.status === "completed").length}
+            {"  /  "}{tr("Failed")} · {data.jobs.filter(job => job.status === "failed").length}</p>}
+          {data.jobs.map(job => <div key={job.id} className="flex items-start gap-2 rounded-xl bg-muted p-3">
+            <details className="group min-w-0 flex-1" open={job.interactive && !job.ended || undefined}>
               <summary className="flex cursor-pointer items-center gap-2">
                 <ChevronDown className="size-3.5 shrink-0 text-muted-foreground group-not-open:-rotate-90" />
+                {!job.ended ? <LoaderCircle className="size-4 shrink-0 motion-safe:animate-spin"/> :
+                  job.status === "completed" ? <CheckCircle2 className="size-4 shrink-0 text-emerald-500"/> :
+                  job.status === "failed" ? <CircleAlert className="size-4 shrink-0 text-destructive"/> :
+                  <CircleStop className="size-4 shrink-0 text-muted-foreground"/>}
                 <div className="min-w-0">
                   <div className="truncate text-[13px]" title={job.title}>{job.title}</div>
-                  <p className={note + " truncate"}>{job.model ?? names[job.kind]} · {job.status} · {new Date(job.started).toLocaleTimeString()}
+                  <p className={note + " truncate"}>{job.model ?? names[job.kind]} · {tr(job.status[0].toUpperCase() + job.status.slice(1))} · {new Date(job.started).toLocaleTimeString()}
+                    {" · " + Math.max(0, Math.round(((job.ended ?? Date.now()) - job.started) / 1000)) + "s"}
+                    {job.agent && " · " + tr("Agent")}
+                    {job.exitCode !== undefined && " · " + tr("Exit") + " " + job.exitCode}
                     {job.cost !== undefined && (job.cost > 0 ? " · " + dollars(job.cost) : tr(" · Free or unpriced"))}</p>
                 </div>
               </summary>
-              <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-secondary p-3 text-xs">{job.output || (job.ended ? tr("No output") : tr("Waiting for output…"))}</pre>
+              <p className="mt-2 whitespace-pre-wrap break-words text-xs">{job.title}{job.title.length === 120 && "…"}</p>
+              {job.output.length >= 16000 && <p className={note}>{tr("Showing the last 16,000 characters.")}</p>}
+              <pre ref={node => { if (node && job.interactive && !job.ended) node.scrollTop = node.scrollHeight; }}
+                className="mt-2 max-h-44 select-text overflow-auto whitespace-pre-wrap break-all rounded-lg bg-secondary p-3 text-xs">{job.output || (job.ended ? tr("No output") : tr("Waiting for output…"))}</pre>
+              {job.interactive && !job.ended && <form className="mt-2 flex gap-2" onSubmit={event => {
+                event.preventDefault();
+                if (!busy && lines[job.id]?.trim()) void request("shellInput", {id: job.id, line: lines[job.id]});
+              }}>
+                <input className="min-w-0 flex-1 rounded-lg bg-secondary px-3 font-mono text-xs" aria-label={tr("Shell input")}
+                  value={lines[job.id] || ""} autoComplete="off" spellCheck={false} placeholder={tr("Enter a command…")}
+                  maxLength={6000} disabled={busy || !data.kinds.includes("bash")} onChange={event => setLines({...lines, [job.id]:event.target.value})}/>
+                <Button size="sm" disabled={busy || !lines[job.id]?.trim() || !data.kinds.includes("bash")}>{tr("Send")}</Button>
+              </form>}
+              {job.ended && job.output && <Button className="mt-2" size="sm" variant="outline"
+                onClick={() => attach(names[job.kind] + " · " + job.title.slice(0, 50), job.output)}>{tr("Add output to chat draft")}</Button>}
             </details>
             {!job.ended && <Button size="icon-sm" variant="ghost" aria-label={tr("Stop job")} title={tr("Stop job")} disabled={busy || job.status === "stopping"}
               onClick={() => void request("cancel", { id: job.id })}><Square className="fill-current" /></Button>}
@@ -236,7 +294,6 @@ export function SessionControls({ chatKey, sessionId, count, locked, features }:
         </TabsContent>}
       </Tabs>
       {message && <p className={note} role="status">{message}</p>}
-      <Notice error={error} retry={!data ? () => void request("status") : undefined}/>
-    </DialogContent>
-  </Dialog>;
+      <Notice error={error} retry={() => void request("status")}/>
+  </div>;
 }

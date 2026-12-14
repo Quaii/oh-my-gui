@@ -3,16 +3,17 @@ import {Button} from "./ui/button";
 import {Textarea} from "./ui/textarea";
 import {Attachment,AttachmentGroup,AttachmentMedia,AttachmentContent,AttachmentTitle,AttachmentDescription} from "./ui/attachment";
 import { TerminalCommand } from "@/components/ui/ai-trace";
-import { activityToolKind, coalesceAssistantBlocks, isThinkingTurn, splitAssistantTurn } from "../lib/transcript";
+import { activityRows, activityToolKind, coalesceAssistantBlocks, splitAssistantTurn } from "../lib/transcript";
 import { Reasoning, TraceRow } from "@/components/ui/ai-trace";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Markdown } from "./Markdown";
-import { ToolCard, type ToolRunView } from "./ToolCard";
+import { TurnReport } from "./TurnReport";
+import { activityToolTitle, isToolRunning, ToolCard, ToolIcon, type ToolRunView } from "./ToolCard";
 import { StreamingResponse } from "@/components/ui/streaming-response";
 import { GridReveal } from "@/components/ui/grid-reveal";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { Check, ChevronRight, CircleDollarSign, Copy, Pencil, RefreshCw, Brain, FoldVertical, NotebookText, ListChecks, Undo2 } from "lucide-react";
+import { Check, ChevronRight, CircleDollarSign, Copy, Pencil, SquarePen, RefreshCw, Brain, FoldVertical, NotebookText, ListChecks, Undo2 } from "lucide-react";
 
 // Route GFM tables through the same renderer as soon as the separator
 // arrives, including tables without leading or trailing pipes.
@@ -82,6 +83,7 @@ function ActionBar({ children, inline=false }: { children: React.ReactNode; inli
 export interface MessageActions {
   onCopy?: (text: string) => void;
   onRegenerate?: () => void;
+  onEditInComposer?: (text: string) => void;
   onEdit?: (text: string) => Promise<boolean>;
   onRestore?: () => void;
   restoreDisabled?: boolean;
@@ -138,8 +140,13 @@ export function UserMessage({ message, actions }: { message: any; actions?: Mess
             <Copy className="size-3" />
           </ActionButton>
           <RestoreAction actions={actions} />
+          {actions?.onEditInComposer && (
+            <ActionButton label={tr("Edit in composer")} onClick={() => actions.onEditInComposer?.(text)}>
+              <SquarePen className="size-3" />
+            </ActionButton>
+          )}
           {actions?.onEdit && (
-            <ActionButton label={tr("Edit message")} onClick={() => {setEditWidth(bubble.current?.getBoundingClientRect().width ?? 0);setDraft(text);setEditError("");setEditing(true);}}>
+            <ActionButton label={tr("Edit in place")} onClick={() => {setEditWidth(bubble.current?.getBoundingClientRect().width ?? 0);setDraft(text);setEditError("");setEditing(true);}}>
               <Pencil className="size-3" />
             </ActionButton>
           )}
@@ -157,6 +164,42 @@ export interface AssistantViewProps {
   running?: boolean;
   compact?: boolean;
   actions?: MessageActions;
+}
+
+function activityRun(block: any, tools: AssistantViewProps["tools"], results: AssistantViewProps["results"]): ToolRunView {
+  const { id, name } = block;
+  return tools[id] ?? {
+    id, name, args: parseArgs(block.arguments), result: results[id]?.result,
+    isError: results[id]?.isError, endedAt: results[id] ? 1 : undefined,
+  };
+}
+
+function Failure({ error, retry }: { error: string; retry?: () => void }) {
+  const local = /spawn(?:Sync)? .*ENOENT|command not found|executable not found/i.test(error);
+  const quota = /insufficient[_ ](?:quota|credits)|quota exhausted|billing limit|payment required|\b402\b/i.test(error);
+  const auth = /\b401\b|unauthenticated|invalid[_ ]api[_ ]key|token expired|expired token/i.test(error);
+  const denied = /\b403\b|forbidden/i.test(error);
+  const limited = /\b429\b|rate[_ ]limit|too many requests/i.test(error);
+  const reason = local ? "A local tool could not start. Check the executable and working directory."
+    : quota ? "The provider reported insufficient credits. Check billing or choose another model."
+    : auth ? "The provider rejected your credentials. Reconnect your account or check the API key."
+    : denied ? "The provider denied access. Check the account and model permissions."
+    : limited ? "The provider is rate limiting requests. Wait before retrying or choose another model."
+    : "The request stopped before completion.";
+  return <div role="alert" className="workspace-floating-surface space-y-2 rounded-xl p-3 text-[13px]">
+    <p className="text-destructive">{tr(reason)}</p>
+    <details><summary className="cursor-pointer text-muted-foreground">{tr("Error details")}</summary>
+      <pre className="mt-2 max-h-40 select-text overflow-auto whitespace-pre-wrap break-words text-xs">{error}</pre>
+    </details>
+    <div className="flex flex-wrap gap-2">
+      {(local || auth || denied || quota) && <Button size="xs" variant="outline" onClick={() =>
+        window.dispatchEvent(new CustomEvent("omp:failure-settings",{detail:local ? "runtime" : "providers"}))}>
+        {tr(local ? "Installation" : "Providers")}
+      </Button>}
+      {!local && <Button size="xs" variant="outline" onClick={() => window.dispatchEvent(new Event("omp:pick-model"))}>{tr("Choose a model")}</Button>}
+      {retry && <Button size="xs" variant="outline" onClick={retry}>{tr("Retry message")}</Button>}
+    </div>
+  </div>;
 }
 
 export function AssistantMessage({ message, tools, results, streaming, running, actions, compact }: AssistantViewProps) {
@@ -193,18 +236,8 @@ export function AssistantMessage({ message, tools, results, streaming, running, 
           );
         }
         if (block.type === "toolCall") {
-          const id = block.id;
-          const run: ToolRunView =
-            tools[id] ??
-            ({
-              id,
-              name: block.name,
-              args: parseArgs(block.arguments),
-              result: results[id]?.result,
-              isError: results[id]?.isError,
-              endedAt: results[id] ? 1 : undefined,
-            } as ToolRunView);
-          return <ToolCard key={id ?? i} run={run} compact={compact} pending={compact ? running : undefined} />;
+          return <ToolCard key={block.id ?? i} run={activityRun(block, tools, results)}
+            compact={compact} pending={compact ? running : undefined} />;
         }
         if (block.type === "image") {
           return (
@@ -221,11 +254,7 @@ export function AssistantMessage({ message, tools, results, streaming, running, 
       })}
 
       {message.stopReason === "error" && message.errorMessage && (
-        <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-[13px] text-destructive">
-          {/insufficient_quota|insufficient credits/i.test(message.errorMessage)
-            ? <><p>{tr("The provider reported insufficient credits. Check your balance or switch to another model before retrying.")}</p><details className="mt-1 text-xs"><summary>{tr("Provider details")}</summary>{message.errorMessage}</details></>
-            : message.errorMessage}
-        </div>
+        <Failure error={String(message.errorMessage)} retry={!compact && !running && !actions?.restoreDisabled ? actions?.onRegenerate : undefined}/>
       )}
 
       {!compact && !streaming && plain.trim() && !content.some(b=>b.type==="toolCall") && (
@@ -254,7 +283,7 @@ export function AssistantMessage({ message, tools, results, streaming, running, 
   );
 }
 
-function activitySummary(activity: any[], tools: AssistantViewProps["tools"], results: AssistantViewProps["results"]) {
+export function activitySummary(activity: any[], tools: AssistantViewProps["tools"], results: AssistantViewProps["results"]) {
   const calls = new Map<string, any>();
   let notes = 0;
   for (const message of activity) {
@@ -282,24 +311,111 @@ function activitySummary(activity: any[], tools: AssistantViewProps["tools"], re
   return { details, failures };
 }
 
+type ActivityProps = Pick<AssistantViewProps, "tools" | "results" | "running" | "streaming"> & { activity: any[] };
+
+// Mounted only when the reader opens a group. Long runs can have hundreds of tool results.
+function StepDetails({ activity, tools, results, running, streaming }: ActivityProps) {
+  const [offset, setOffset] = useState(() => Math.max(0, activity.length - 24));
+  return <div className="turn-step-details">
+    {offset > 0 && <Button variant="ghost" size="xs" onClick={() => setOffset(Math.max(0, offset - 24))}>
+      {tr("Show earlier activity")}
+    </Button>}
+    {activity.slice(offset).map((message, index) =>
+      <AssistantMessage key={index + offset} message={message} tools={tools} results={results}
+        compact running={running} streaming={!!streaming && index + offset === activity.length - 1} />)}
+  </div>;
+}
+
+function StepGroup(props: ActivityProps) {
+  const { activity, tools, results, running, streaming } = props;
+  const calls = activity.map(message => message.content[0]).filter(block => block.type === "toolCall");
+  if (!calls.length) {
+    return <Reasoning compact running={!!streaming}
+      text={activity.map(message => message.content[0].thinking).join("\n\n")} />;
+  }
+  const current = running && calls.findLast(block => isToolRunning(activityRun(block, tools, results)));
+  const last = current || calls.at(-1);
+  const title = activityToolTitle(activityRun(last, tools, results), !!current);
+  const counts = calls.length > 1 ? activitySummary(activity, tools, results).details : "";
+  const label = counts && current ? title + " · " + counts : counts || title;
+  return <div data-activity={activityToolKind(last.name)}>
+    <TraceRow compact title={label} running={!!current} icon={<ToolIcon name={last.name} />}>
+      <StepDetails {...props} />
+    </TraceRow>
+  </div>;
+}
+
+export function ActivityList({ activity, tools, results, running, streaming, follow }: ActivityProps & { follow?: { current: boolean } }) {
+  const rows = activityRows(activity, id => !!(tools[id]?.isError || results[id]?.isError));
+  const [initialStart, setStart] = useState(() => Math.max(0, rows.length - 24));
+  const start = Math.min(initialStart, Math.max(0, rows.length - 24));
+  useLayoutEffect(() => {
+    // Page by visible groups, never split a run of tools at a message boundary.
+    if (follow?.current && rows.length - start > 48) setStart(rows.length - 24);
+  }, [follow, rows.length, start]);
+  return (
+    <div className="turn-activity-list">
+      {start > 0 && <Button className="justify-self-start" variant="ghost" size="xs"
+        onClick={() => setStart(Math.max(0, start - 24))}>{tr("Show earlier activity")}</Button>}
+      {rows.slice(start).map(({ key, kind, messages: items, lastIndex }) => {
+        if (kind === "notes") return (
+          <TraceRow key={key} title={items.length > 1 ? items.length + " " + tr("notes") : /incomplete todo|unfinished/i.test(noteText(items[0])) ? tr("Task reminder") : tr("Note")} icon={<NotebookText className="size-3.5" />} compact>
+            <div className="space-y-2">{items.map((note, index) => <Markdown key={index} text={noteText(note)} />)}</div>
+          </TraceRow>
+        );
+        const live = !!streaming && lastIndex === activity.length - 1 && key === rows.at(-1)?.key;
+        if (kind === "steps" && items.length > 1) return (
+          <StepGroup key={key} activity={items} tools={tools} results={results} running={running} streaming={live} />
+        );
+        return <AssistantMessage key={key} message={items[0]} tools={tools} results={results} compact
+          running={running} streaming={live} />;
+      })}
+    </div>
+  );
+}
+
+function LiveActivity(props: ActivityProps) {
+  const view = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  useLayoutEffect(() => {
+    const node = view.current;
+    if (!node) return;
+    const sync = () => { if (follow.current) node.scrollTop = node.scrollHeight; };
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(node.firstElementChild!);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return <div className="turn-live-activity" ref={view}
+    onClickCapture={event => {
+      if ((event.target as Element).closest("button")) follow.current = false;
+    }}
+    onScroll={event => {
+      const node = event.currentTarget;
+      follow.current = node.scrollHeight - node.clientHeight - node.scrollTop < 28;
+    }}>
+    <ActivityList {...props} running follow={follow} />
+  </div>;
+}
+
 export function AssistantTurn({ message, ...props }: AssistantViewProps) {
   const messages = message.turnMessages ?? [message];
   const active = !!(props.running || props.streaming);
-  const thinking = active && isThinkingTurn(messages);
   const { activity, reply } = splitAssistantTurn(messages);
+  const thinking = active && !reply;
   const [choice, setChoice] = useState<{ active: boolean; open: boolean }>();
-  const open = choice?.active === active ? choice.open : active && !thinking;
-  const { details, failures } = activitySummary(activity, props.tools, props.results);
-  const rows: { start: number; messages: any[] }[] = [];
-  activity.forEach((entry, index) => {
-    const previous = rows.at(-1);
-    if (entry.role !== "assistant" && previous && previous.messages[0].role !== "assistant") previous.messages.push(entry);
-    else rows.push({ start: index, messages: [entry] });
-  });
+  const open = choice?.active === active ? choice.open : thinking && activity.length > 0;
+  const summary = activitySummary(activity, props.tools, props.results);
+  const { failures } = summary;
+  const details = open ? "" : summary.details;
 
   return (
     <div className="assistant-turn">
-      {(rows.length > 0 || thinking) && (
+      {thinking && !activity.length && <div role="status" className="turn-activity-trigger">
+        <Brain className="size-3.5 shrink-0" /><span className="shimmer motion-reduce:shimmer-none">{tr("Thinking")}</span>
+      </div>}
+      {activity.length > 0 && (
         <Collapsible open={open} onOpenChange={expanded => setChoice({ active, open: expanded })} className="turn-activity">
           <CollapsibleTrigger className="turn-activity-trigger">
             {thinking ? <Brain className="size-3.5 shrink-0" /> : <ListChecks className="size-3.5 shrink-0" />}
@@ -310,17 +426,9 @@ export function AssistantTurn({ message, ...props }: AssistantViewProps) {
             <ChevronRight className="turn-activity-chevron size-3.5 shrink-0" />
           </CollapsibleTrigger>
           <CollapsibleContent className="turn-activity-content">
-            <div className="turn-activity-list">
-              {rows.length === 0 && <p className="text-xs text-muted-foreground">{tr("Waiting for activity from Pi.")}</p>}
-              {rows.map(({ start, messages: items }) => items[0].role === "assistant" ? (
-                <AssistantMessage key={start} message={items[0]} tools={props.tools} results={props.results} compact
-                  running={active} streaming={!!props.streaming && !reply && start === activity.length - 1} />
-              ) : (
-                <TraceRow key={start} title={items.length > 1 ? `${items.length} notes` : /incomplete todo|unfinished/i.test(noteText(items[0])) ? tr("Task reminder") : tr("Note")} icon={<NotebookText className="size-3.5" />} compact>
-                  <div className="space-y-2">{items.map((note, index) => <Markdown key={index} text={noteText(note)} />)}</div>
-                </TraceRow>
-              ))}
-            </div>
+            {active ? <LiveActivity activity={activity} tools={props.tools} results={props.results}
+              streaming={!!props.streaming && !reply} /> :
+              <ActivityList activity={activity} tools={props.tools} results={props.results} />}
           </CollapsibleContent>
         </Collapsible>
       )}
@@ -339,26 +447,22 @@ export function parseArgs(args: any): any {
   }
 }
 
+export function summaryText(message: any): string {
+  return blockText(message.content).trim() || (typeof message.summary === "string" ? message.summary.trim() : "");
+}
+
+export function SummaryContent({ text }: { text: string }) {
+  return <Markdown className="chat-text min-w-0 px-2 py-1 text-[13px] [overflow-wrap:anywhere]" text={text} />;
+}
+
 export function SummaryCard({ kind, text }: { kind: string; text: string }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="transcript-summary workspace-floating-surface rounded-xl border px-4 py-3">
-      <button
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        className="flex w-full items-center gap-2 text-left text-[12.5px] text-fog-300"
-      >
-        <FoldVertical className="size-3 text-muted-foreground" />
-        <span className="font-medium">{tr(kind)}</span>
-        <span className="text-muted-foreground">{open ? tr("hide") : tr("show")}</span>
-      </button>
-      {open && (
-        <div className="mt-2 text-[13px] text-fog-300">
-          <Markdown text={text} />
-        </div>
-      )}
-    </div>
-  );
+  const icon = <FoldVertical className="size-4 shrink-0" />;
+  if (!text) return <div className="flex items-center gap-2 px-3 py-1.5 text-xs text-muted-foreground">
+    {icon}{tr(kind === "Compaction summary" ? "Context compacted" : "Branch summarized")}
+  </div>;
+  return <TurnReport className="transcript-summary" label={tr(kind)} icon={icon}>
+    <SummaryContent text={text} />
+  </TurnReport>;
 }
 
 export function ShellCard({message}:{message:any}){return <TerminalCommand command={message.command || "Shell command"} output={message.output ?? message.stdout ?? ""} running={false} exitCode={message.exitCode} isError={!!message.exitCode}/>;}
@@ -417,9 +521,9 @@ export function MessageRow({
     case "pythonExecution":
       return <ShellCard message={message} />;
     case "compactionSummary":
-      return <SummaryCard kind="Compaction summary" text={blockText(message.content) || message.summary || ""} />;
+      return <SummaryCard kind="Compaction summary" text={summaryText(message)} />;
     case "branchSummary":
-      return <SummaryCard kind="Branch summary" text={blockText(message.content) || message.summary || ""} />;
+      return <SummaryCard kind="Branch summary" text={summaryText(message)} />;
     case "custom":
     case "hookMessage":
     case "developer":

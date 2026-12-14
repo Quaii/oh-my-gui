@@ -19,6 +19,8 @@ import React, { useEffect, useImperativeHandle, useLayoutEffect, useRef, useStat
 import { cn } from '@/lib/utils'
 import { timing } from '@/lib/motion'
 
+export const promptSurface = "rounded-3xl border border-black/[0.08] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:border-white/10 dark:bg-[#0f0f0f]"
+
 export type PromptEffort = {
     id: string
     label: string
@@ -76,11 +78,13 @@ export type PromptBoxProps = Omit<React.ComponentProps<'div'>, 'onSubmit' | 'chi
     onValueChange?: (value: string) => void
     onSubmit?: (prompt: string, effort: PromptEffort) => void
     status?: PromptBoxStatus
+    submitMode?: "send" | "queue" | "save" | "resend"
     onStop?: () => void
     efforts?: PromptEffort[]
     placeholder?: string | string[]
     hint?: React.ReactNode
     actions?: React.ReactNode
+    attachments?: React.ReactNode
     trailingActions?: React.ReactNode
     completion?: string
     hasContent?: boolean
@@ -100,11 +104,13 @@ function PromptBox({
     onValueChange,
     onSubmit,
     status = 'idle',
+    submitMode = "send",
     onStop,
     efforts: effortsProp = DEFAULT_EFFORTS,
     placeholder = 'Ask anything',
     hint = 'Hold to think harder',
     actions,
+    attachments,
     trailingActions,
     disabled = false,
     hasContent = false,
@@ -115,7 +121,7 @@ function PromptBox({
     ...props
 }: PromptBoxProps) {
     const reduced = !!useReducedMotion()
-    const efforts = effortsProp.length ? effortsProp : DEFAULT_EFFORTS
+    const efforts = effortsProp.length ? effortsProp : DEFAULT_EFFORTS.slice(0, 1)
     const top = efforts.length - 1
     const stops = efforts.map((effort) => toRgb(effort.color))
     const placeholders = Array.isArray(placeholder) ? placeholder : [placeholder]
@@ -123,6 +129,9 @@ function PromptBox({
     const [inner, setInner] = useState(defaultValue)
     const value = valueProp ?? inner
     const streaming = status === 'streaming'
+    const buttonLabel = streaming ? tr("Stop") : submitMode === "queue" ? tr("Queue message")
+        : submitMode === "save" ? tr("Save queued message") : submitMode === "resend" ? tr("Resend edited message")
+        : top ? tr("Send, hold to think harder") : tr("Send")
     const canSend = !disabled && !streaming && (value.trim().length > 0 || hasContent)
 
     const fieldRef = useRef<HTMLDivElement>(null)
@@ -327,12 +336,14 @@ function PromptBox({
             data-charging={charging || undefined}
             data-disabled={disabled || undefined}
             className={cn(
-                'relative flex w-[560px] max-w-full flex-col rounded-3xl border border-black/[0.08] bg-white font-[family-name:var(--font-open-runde,ui-rounded),ui-rounded,system-ui,sans-serif] text-black shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:border-white/10 dark:bg-[#0f0f0f] dark:text-white',
+                promptSurface,
+                'relative flex w-[560px] max-w-full flex-col font-[family-name:var(--font-open-runde,ui-rounded),ui-rounded,system-ui,sans-serif] text-black dark:text-white',
                 disabled && 'cursor-wait',
                 className,
             )}
             {...props}
         >
+            {attachments}
             <div className="relative px-4 pt-4">
                 <motion.div ref={fieldRef} className="relative overflow-hidden" style={{ height: LINE }}>
                     <AnimatePresence initial={false}>
@@ -518,7 +529,8 @@ function PromptBox({
                         type="button"
                         data-slot="prompt-box-button"
                         disabled={!ready}
-                        aria-label={streaming ? tr("Stop") : tr("Send, hold to think harder")}
+                        aria-label={buttonLabel}
+                        title={buttonLabel}
                         style={{ scale: squeeze }}
                         // keeps focus in the textarea, so a press doesn't blur it and drop the charge
                         onMouseDown={(event) => event.preventDefault()}
@@ -604,7 +616,7 @@ function PromptBox({
                             {/* both icons share one cell; popLayout mismeasures svgs and drops the square low */}
                             <AnimatePresence initial={false}>
                                 <motion.svg
-                                    key={streaming ? 'stop' : 'send'}
+                                    key={streaming ? 'stop' : submitMode}
                                     viewBox="0 0 24 24"
                                     width={18}
                                     height={18}
@@ -629,7 +641,9 @@ function PromptBox({
                                         />
                                     ) : (
                                         <path
-                                            d="M12 19V5M5.5 11.5L12 5l6.5 6.5"
+                                            d={submitMode === "save" ? "M5 12l4 4L19 6" : submitMode === "queue"
+                                                ? "M4 5h16M4 11h9M4 17h5M17 13v8M13 17h8"
+                                                : "M12 19V5M5.5 11.5L12 5l6.5 6.5"}
                                             fill="none"
                                             stroke="currentColor"
                                             strokeWidth={2.25}

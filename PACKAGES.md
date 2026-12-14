@@ -17,9 +17,43 @@ Start with the capabilities a user needs to finish a task safely. Check each aga
 
 Ask first allows built-in file inspection, tool discovery, bundled local guidance, clarifying questions and task tracking. It confirms other model tools including shell commands, edits, MCP and code execution. Read only also blocks task updates and delegation. Plan mode enforces the same restrictions until exited. Session overrides reset when the runtime restarts. Launching with `--no-extensions` skips the in-app policy and optional features.
 
+### Questions, approvals and plans
+
+**Auto mode** checks the actual Pi tool source. In trusted projects it recognizes bounded edits
+and new source, text and common data files, specific Git checks and simple Bash or PowerShell
+inspections. The active Pi session directory sets the project boundary. For example, opening
+Downloads as a trusted project allows an ordinary new file there. A chat opened in the home
+directory still requires review for writes. Auto asks about paths outside the project, symbolic
+links, protected files, overwrites, substantial removals, explicit credential paths, other
+commands and unknown extensions. The approval shows the reason and the exact input. These rules cannot establish what
+arbitrary code will do, and installed extensions still run with the app’s permissions.
+
+The desktop host presents one question at a time above the composer. The workspace question tool supports up to four questions. A single choice advances immediately, while multiple selections and typed answers use the footer. Review a set of answers and select any row to revise it before sending. The arrows in the question header switch pages. A separate request counter appears when more than one request is pending.
+
+The workspace tool is registered when Questions is enabled and no other provider owns the tool. A separately configured question extension keeps its own behavior.
+
+The approval dialog can remember eligible, identical built-in requests in a trusted chat. The decision covers the same session, mode, tool, working directory and input. Files or shell behavior can still change between calls. Use **Forget approvals** in the permission menu or `/forget-approvals` to revoke these decisions. Changing permission modes also clears them.
+
+With Planning enabled, choose **Plan mode** in the permission menu or send `/plan`. A model can call `submit_plan` to present numbered steps. Only the current live proposal has review actions. Asking for changes sends feedback to Pi. Approval starts implementation under the current tool policy. Leaving plan mode without approval starts no work. A plain text plan stays a normal message.
+
+## Freebuff
+
+The desktop host also supplies workspace-relative Pi implementations of `list_directory`,
+`read_files`, `glob`, `code_search`, `str_replace`, `write_file` and `run_terminal_command`
+when Freebuff is installed and the names are available. Auto checks these like the
+corresponding native inspections, edits, writes and Bash calls. A bulk replacement or a
+command requesting a different working directory needs review. Other extensions do not
+inherit the same permissions by registering a matching tool name.
+
+When Pi loads the `pi-freebuff` extension, the desktop host supplies an interactive `ask_user` tool before the package registers its fallback. It uses the same question dialog and answer handling as `ask_user_question`. Only the desktop SDK implementation of `ask_user` qualifies for the question exemption. A tool registered by another extension keeps its normal approval policy. The installed package and Pi CLI stay unchanged.
+
+When the active provider is `freebuff`, Oh My GUI leaves tool selection to Pi and your installed extensions for that turn. It temporarily removes desktop preset tools including delegation and bundled web access. During explicit plan mode it retains the workspace plan submission tool. Approval and checkpoint hooks stay active. Switching providers does not change your saved preset.
+
+If Pi Web Access has already registered `web_search`, Freebuff skips its own search tool at startup. To keep both available, set `toolNames.webSearch` to `gui_web_search` in Pi Web Access’s `web-search.json`, preserving other settings, then restart the session. A generic HTTP 403 by itself does not identify a tool conflict.
+
 ## Session controls
 
-The sliders button beside the composer shield shows only the tools enabled for that session. The following comparisons use package documentation and npm weekly downloads checked on December 11, 2026. Package adoption changes over time.
+Open **Chat actions → Session tools** to see the tools enabled for that session. The following comparisons use package documentation and npm weekly downloads checked on December 11, 2026. Package adoption changes over time.
 
 | Capability | Packages evaluated | Implementation choice |
 | --- | --- | --- |
@@ -46,7 +80,7 @@ The SDK and four optional packages are locked in [server/package.json](server/pa
 
 | Component | Decision | Reason |
 | --- | --- | --- |
-| [RPIV Ask User Question](https://pi.dev/packages/@juicesharp/rpiv-ask-user-question) 2.16.0 | Recommended and Power User | Uses Pi’s RPC dialogs for choices and typed answers. |
+| [RPIV Ask User Question](https://pi.dev/packages/@juicesharp/rpiv-ask-user-question) 2.16.0 | Recommended and Power User | Available for sequential RPC dialogs. The desktop host uses the structured workspace tool described above when available. |
 | [RPIV Todo](https://pi.dev/packages/@juicesharp/rpiv-todo) 2.16.0 | Recommended and Power User | Persists a task list in the session. The composer reads the active branch and omits deleted tasks. |
 | [Pi Web Access](https://pi.dev/packages/pi-web-access) 0.48.0 | Recommended and Power User | Search, source checks and fetching work through Pi tools. Model-initiated web tools ask for approval. Provider routing, summary workflows and manually invoked slash commands can incur separate fees. A separately configured npm copy takes precedence. |
 | [Modern Web Guidance](https://pi.dev/packages/modern-web-guidance) 1.0.4 | Power User | The app runs pinned search and retrieval commands locally with telemetry off. It omits the package’s auto-triggering skill and its npx instructions. |

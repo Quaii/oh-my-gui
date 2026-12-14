@@ -1,3 +1,6 @@
+import { createPortal } from "react-dom";
+import { ComposerRequest } from "./ComposerRequest";
+import { ComposerPanel } from "./ComposerPanel";
 import { tr } from "@/lib/language";
 import { useEffect, useRef, useState } from "react";
 import type { ChatState, DialogRequest } from "../lib/store";
@@ -12,53 +15,70 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { X } from "lucide-react";
+import { ChevronLeft, ChevronRight, MessageCircleQuestion, X } from "lucide-react";
 import { AuthLinkActions } from "./RuntimeOutput";
 import {
-  initialAnswers,
-  changeAnswer,
   dialogDeadline,
 } from "../lib/native-dialog";
 
+function inComposer(d: DialogRequest) {
+  return !d.authProvider && !d.secret && !d.projectTrust;
+}
+
 export function DialogHost({
   dialogs,
+  anchor,
   authLinks = [],
   onRespond,
 }: {
   dialogs: DialogRequest[];
+  anchor: HTMLDivElement | null;
   authLinks?: ChatState["authLinks"];
   onRespond: (d: DialogRequest, response: any) => unknown;
 }) {
-  const d = dialogs[0];
-  return d ? (
-    <NativeDialog
-      key={d.id}
-      d={d}
-      authLink={d.authProvider ? authLinks.find(link => link.authProvider === d.authProvider) : undefined}
-      count={dialogs.length}
-      onRespond={onRespond}
-    />
-  ) : null;
+  const [selectedId, select] = useState<string>();
+  const current = dialogs.find(d => d.id === selectedId) ?? dialogs[0];
+  if (!current) return null;
+  const index = dialogs.indexOf(current);
+  // Keep each request keyed and mounted while paging so its draft and deadline survive.
+  return <>
+    {anchor && inComposer(current) && dialogs.length > 1 && createPortal(
+      <nav className="request-navigation" aria-label={tr("Pending requests")}>
+        <Button size="icon-xs" variant="ghost" aria-label={tr("Previous request")}
+          onClick={() => select(dialogs[(index + dialogs.length - 1) % dialogs.length].id)}><ChevronLeft/></Button>
+        <span aria-live="polite">{tr("Request")} {index + 1} / {dialogs.length}</span>
+        <Button size="icon-xs" variant="ghost" aria-label={tr("Next request")}
+          onClick={() => select(dialogs[(index + 1) % dialogs.length].id)}><ChevronRight/></Button>
+      </nav>, anchor)}
+    {dialogs.map(d => (d === current || inComposer(d)) && (
+      <NativeDialog
+        key={d.id}
+        anchor={d === current ? anchor : null}
+        d={d}
+        authLink={d.authProvider ? authLinks.find(link => link.authProvider === d.authProvider) : undefined}
+        onRespond={onRespond}
+      />
+    ))}
+  </>;
 }
 function NativeDialog({
   d,
+  anchor,
   authLink,
-  count,
   onRespond,
 }: {
   d: DialogRequest;
+  anchor: HTMLDivElement | null;
   authLink?: ChatState["authLinks"][number];
-  count: number;
   onRespond: (d: DialogRequest, response: any) => unknown;
 }) {
   const [value, setValue] = useState(d.prefill ?? "");
   const [selected, setSelected] = useState(
     Math.max(0, Math.min(d.initialIndex ?? 0, (d.options?.length ?? 1) - 1)),
   );
-  const [answers, setAnswers] = useState(() =>
-    initialAnswers(d.questions ?? []),
-  );
   const [pending, setPending] = useState(false);
+  const [deliveryError, setDeliveryError] = useState("");
+  const docked = inComposer(d);
   const initialOption = useRef<HTMLButtonElement>(null);
   const sent = useRef(false);
   const responder = useRef(onRespond);
@@ -67,17 +87,15 @@ function NativeDialog({
     if (sent.current) return;
     sent.current = true;
     setPending(true);
-    void Promise.resolve(responder.current(d, response))
-      .then((accepted) => {
-        if (accepted === false) {
-          sent.current = false;
-          setPending(false);
-        }
-      })
-      .catch(() => {
-        sent.current = false;
-        setPending(false);
-      });
+    setDeliveryError("");
+    function failed() {
+      sent.current = false;
+      setPending(false);
+      setDeliveryError(tr("Reply not delivered. Try again."));
+    }
+    void Promise.resolve().then(() => responder.current(d, response))
+      .then(accepted => { if (accepted === false) failed(); })
+      .catch(failed);
   };
   useEffect(() => {
     const deadline = dialogDeadline(d);
@@ -90,25 +108,143 @@ function NativeDialog({
   }, [d.id]);
   const cancel = () => respond({ cancelled: true });
   const checkbox = d.selectionMarker === "checkbox";
-  const submit = () =>
-    respond(
-      d.method === "confirm"
-        ? { confirmed: true }
-        : d.method === "select"
-          ? { value: d.options?.[selected] }
-          : d.method === "ask"
-            ? { answers }
-            : { value },
-    );
-  const answered =
-    d.method !== "ask" ||
-    answers.every(
-      (answer) => answer.selectedOptions.length || answer.customInput?.trim(),
-    );
+  if (docked && (d.method === "confirm" || d.method === "ask")) {
+    return <ComposerRequest request={d} anchor={anchor} pending={pending}
+      error={deliveryError} respond={respond} />;
+  }
+  const submit = () => respond(d.method === "confirm" ? { confirmed: true } :
+    d.method === "select" ? { value: d.options?.[selected] } : { value });
+  const content = (
+    <div
+      className={docked ? "space-y-2 outline-none" : "max-h-[60vh] space-y-4 overflow-auto p-5 outline-none"}
+      onKeyDown={(e) => {
+        if (
+          e.key === "Enter" &&
+          !e.shiftKey &&
+          (d.method === "input" || ((e.metaKey || e.ctrlKey) && d.method === "editor")) &&
+          !e.nativeEvent.isComposing
+        ) {
+          e.preventDefault();
+          submit();
+        }
+      }}
+    >
+      {docked && d.message && <p className="whitespace-pre-wrap px-2 text-sm text-muted-foreground [overflow-wrap:anywhere]">{d.message}</p>}
+      {d.method === "select" && (
+        <div
+          role={checkbox ? "group" : "radiogroup"}
+          aria-label={d.title}
+          className="space-y-1"
+        >
+          {(d.options ?? []).map((option, index) => {
+            const marked = index < (d.markableCount ?? d.options!.length);
+            const checked = checkbox
+              ? !!d.checkedIndices?.includes(index)
+              : selected === index;
+            return (
+              <button
+                ref={index === selected ? initialOption : undefined}
+                key={index}
+                disabled={pending}
+                role={
+                  marked ? (checkbox ? "checkbox" : "radio") : undefined
+                }
+                aria-checked={marked ? checked : undefined}
+                onClick={() =>
+                  checkbox ? respond({ value: option }) : setSelected(index)
+                }
+                onDoubleClick={() =>
+                  !checkbox && respond({ value: option })
+                }
+                onKeyDown={(e) => {
+                  if (!["ArrowDown", "ArrowUp"].includes(e.key)) return;
+                  e.preventDefault();
+                  const options = Array.from(
+                    e.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>(
+                      "button",
+                    ),
+                  );
+                  const next =
+                    (index +
+                      (e.key === "ArrowDown" ? 1 : -1) +
+                      options.length) %
+                    options.length;
+                  if (!checkbox) setSelected(next);
+                  options[next]?.focus();
+                }}
+                className={docked ? "request-row" : `flex w-full items-start gap-3 rounded-md p-3 text-left text-sm hover:bg-muted ${checked ? "bg-primary/10" : ""}`}
+              >
+                {marked && (
+                  <span aria-hidden className="w-4 shrink-0 text-primary">
+                    {docked && !checkbox ? (index + 1) + "." : checked ? "✓" : checkbox ? "□" : "○"}
+                  </span>
+                )}
+                <span className="min-w-0 whitespace-pre-wrap">
+                  {option}
+                  {d.optionDetails?.[index]?.description && (
+                    <span className="mt-1 block text-xs text-muted-foreground">
+                      {d.optionDetails[index].description}
+                    </span>
+                  )}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {d.method === "input" && (
+        <Input
+          autoFocus={!docked}
+          type={d.secret ? "password" : "text"}
+          autoComplete="off"
+          value={value}
+          placeholder={d.placeholder}
+          aria-label={d.title || tr("Answer")}
+          disabled={pending}
+          onChange={(e) => setValue(e.target.value)}
+        />
+      )}
+      {d.method === "editor" && (
+        <Textarea
+          autoFocus={!docked}
+          rows={docked ? 5 : 10}
+          disabled={pending}
+          value={value}
+          aria-label={d.title || tr("Answer")}
+          onChange={(e) => setValue(e.target.value)}
+          className={d.promptStyle ? "" : "font-mono text-xs"}
+        />
+      )}
+      {d.method === "confirm" && !docked && (
+        <p className="whitespace-pre-wrap text-sm">
+          {d.title || tr("Allow this action?")}
+        </p>
+      )}
+    </div>
+  );
+  const actions = (
+    <>
+      {deliveryError && <span role="alert" className="text-xs text-destructive">{deliveryError}</span>}
+      <Button variant="ghost" size="sm" disabled={pending}
+        onClick={d.method === "confirm" ? () => respond({ confirmed: false }) : cancel}>
+        {tr(d.method === "confirm" ? "Deny" : "Cancel")}
+      </Button>
+      {!checkbox && <Button size="sm" disabled={pending || (d.method === "select" && !d.options?.length)} onClick={submit}>
+        {tr(d.method === "confirm" ? "Approve" : "Submit")}
+      </Button>}
+    </>
+  );
+  if (docked) {
+    if (!anchor) return null;
+    return createPortal(
+      <ComposerPanel title={d.title || tr("A question from Pi")} icon={<MessageCircleQuestion />} footer={actions}>
+        {content}
+      </ComposerPanel>, anchor);
+  }
   return (
-    <Dialog open onOpenChange={(open) => !open && cancel()}>
+    <Dialog open onOpenChange={open => !open && cancel()}>
       <DialogContent
-        onOpenAutoFocus={(event) => {
+        onOpenAutoFocus={event => {
           if (d.method === "select" && initialOption.current) {
             event.preventDefault();
             initialOption.current.focus();
@@ -119,232 +255,16 @@ function NativeDialog({
       >
         <DialogHeader className="border-b border-border px-5 py-4">
           <DialogTitle className="whitespace-pre-wrap text-sm">
-            {d.method === "confirm"
-              ? tr("Permission requested")
-              : d.authProvider ? tr("Complete provider sign-in") : d.title || tr("A question from Pi")}
-            {count > 1 && (
-              <span className="ml-2 text-xs text-muted-foreground">
-                {count} {tr("pending")}
-              </span>
-            )}
+            {d.authProvider ? tr("Complete provider sign-in") : d.title || tr("Permission requested")}
           </DialogTitle>
           <DialogDescription className="max-h-[38vh] overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] text-xs">
-            {d.message ||
-              (d.method === "ask"
-                ? tr("Choose an option or write your own answer.")
-                : d.authProvider
-                  ? tr("The extension uses the callback to complete sign-in.")
-                  : tr("Your response is sent to the running agent."))}
+            {d.message || (d.authProvider ? tr("The extension uses the callback to complete sign-in.") : tr("Your response is sent to the running agent."))}
           </DialogDescription>
           {authLink && <AuthLinkActions link={authLink} />}
         </DialogHeader>
-        <div
-          className="max-h-[60vh] space-y-4 overflow-auto p-5"
-          onKeyDown={(e) => {
-            if (
-              e.key === "Enter" &&
-              !e.shiftKey &&
-              d.method === "input" &&
-              !e.nativeEvent.isComposing
-            ) {
-              e.preventDefault();
-              submit();
-            }
-          }}
-        >
-          {d.method === "select" && (
-            <div
-              role={checkbox ? "group" : "radiogroup"}
-              aria-label={d.title}
-              className="space-y-1"
-            >
-              {(d.options ?? []).map((option, index) => {
-                const marked = index < (d.markableCount ?? d.options!.length);
-                const checked = checkbox
-                  ? !!d.checkedIndices?.includes(index)
-                  : selected === index;
-                return (
-                  <button
-                    ref={index === selected ? initialOption : undefined}
-                    key={index}
-                    disabled={pending}
-                    role={
-                      marked ? (checkbox ? "checkbox" : "radio") : undefined
-                    }
-                    aria-checked={marked ? checked : undefined}
-                    onClick={() =>
-                      checkbox ? respond({ value: option }) : setSelected(index)
-                    }
-                    onDoubleClick={() =>
-                      !checkbox && respond({ value: option })
-                    }
-                    onKeyDown={(e) => {
-                      if (!["ArrowDown", "ArrowUp"].includes(e.key)) return;
-                      e.preventDefault();
-                      const options = Array.from(
-                        e.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>(
-                          "button",
-                        ),
-                      );
-                      const next =
-                        (index +
-                          (e.key === "ArrowDown" ? 1 : -1) +
-                          options.length) %
-                        options.length;
-                      if (!checkbox) setSelected(next);
-                      options[next]?.focus();
-                    }}
-                    className={`flex w-full items-start gap-3 rounded-md p-3 text-left text-sm hover:bg-muted ${checked ? "bg-primary/10" : ""}`}
-                  >
-                    {marked && (
-                      <span aria-hidden className="w-4 shrink-0 text-primary">
-                        {checked ? "✓" : checkbox ? "□" : "○"}
-                      </span>
-                    )}
-                    <span className="min-w-0 whitespace-pre-wrap">
-                      {option}
-                      {d.optionDetails?.[index]?.description && (
-                        <span className="mt-1 block text-xs text-muted-foreground">
-                          {d.optionDetails[index].description}
-                        </span>
-                      )}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-          {d.method === "ask" &&
-            (d.questions ?? []).map((question, index) => (
-              <fieldset key={question.id} className="space-y-2">
-                <legend className="mb-2 text-sm font-medium">
-                  {question.header && (
-                    <span className="mb-1 block text-xs text-muted-foreground">
-                      {question.header}
-                    </span>
-                  )}
-                  {question.question}
-                </legend>
-                {question.options.map((option, optionIndex) => (
-                  <label
-                    key={option.label}
-                    className="flex cursor-pointer items-start gap-3 rounded-md p-2 hover:bg-muted"
-                  >
-                    <input
-                      type={question.multi ? "checkbox" : "radio"}
-                      name={question.id}
-                      className="mt-1 accent-[var(--primary)]"
-                      checked={answers[index].selectedOptions.includes(
-                        option.label,
-                      )}
-                      onChange={() =>
-                        setAnswers((previous) =>
-                          changeAnswer(
-                            previous,
-                            index,
-                            option.label,
-                            !!question.multi,
-                          ),
-                        )
-                      }
-                    />
-                    <span className="min-w-0 text-sm">
-                      {option.label}
-                      {optionIndex === question.recommended && (
-                        <span className="ml-2 text-xs text-muted-foreground">
-                          {tr("Recommended")}
-                        </span>
-                      )}
-                      {option.description && (
-                        <span className="mt-1 block text-xs text-muted-foreground">
-                          {option.description}
-                        </span>
-                      )}
-                      {option.preview && (
-                        <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap text-xs">
-                          {option.preview}
-                        </pre>
-                      )}
-                    </span>
-                  </label>
-                ))}
-                <Textarea
-                  aria-label={`Your answer to ${question.header || question.question}`}
-                  rows={2}
-                  placeholder={tr("Your own answer…")}
-                  value={answers[index].customInput ?? ""}
-                  onChange={(e) =>
-                    setAnswers((previous) =>
-                      previous.map((answer, i) =>
-                        i === index
-                          ? {
-                              ...answer,
-                              customInput: e.target.value,
-                              selectedOptions:
-                                !question.multi && e.target.value
-                                  ? []
-                                  : answer.selectedOptions,
-                            }
-                          : answer,
-                      ),
-                    )
-                  }
-                />
-              </fieldset>
-            ))}
-          {d.method === "input" && (
-            <Input
-              autoFocus
-              type={d.secret ? "password" : "text"}
-              autoComplete="off"
-              value={value}
-              placeholder={d.placeholder}
-              aria-label={d.title || tr("Answer")}
-              onChange={(e) => setValue(e.target.value)}
-            />
-          )}
-          {d.method === "editor" && (
-            <Textarea
-              autoFocus
-              rows={10}
-              value={value}
-              aria-label={d.title || tr("Answer")}
-              onChange={(e) => setValue(e.target.value)}
-              className={d.promptStyle ? "" : "font-mono text-xs"}
-            />
-          )}
-          {d.method === "confirm" && (
-            <p className="whitespace-pre-wrap text-sm">
-              {d.title || tr("Allow this action?")}
-            </p>
-          )}
-        </div>
+        {content}
         <DialogFooter className="flex-row justify-end gap-2 border-t border-border px-5 py-4">
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={pending}
-            onClick={
-              d.method === "confirm"
-                ? () => respond({ confirmed: false })
-                : cancel
-            }
-          >
-            {d.method === "confirm" ? tr("Deny") : tr("Cancel")}
-          </Button>
-          {!checkbox && (
-            <Button
-              size="sm"
-              disabled={
-                pending ||
-                !answered ||
-                (d.method === "select" && !d.options?.length)
-              }
-              onClick={submit}
-            >
-              {d.method === "confirm" ? tr("Approve") : tr("Submit")}
-            </Button>
-          )}
+          {actions}
         </DialogFooter>
       </DialogContent>
     </Dialog>

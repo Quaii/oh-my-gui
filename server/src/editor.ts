@@ -1,7 +1,48 @@
 import {promises as fs} from 'node:fs';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 const MAX_BYTES=2*1024*1024;
+const git = promisify(execFile);
+// Share the file-name scan between keystrokes, never across workspaces.
+let catalog: { cwd: string; expires: number; paths: Promise<string[]> } | undefined;
+function nestedPaths(cwd: string) {
+  if (catalog?.cwd === cwd && catalog.expires > Date.now()) return catalog.paths;
+  const paths = git("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files",
+    "--cached", "--others", "--exclude-standard", "-z", "--", "."],
+    { cwd, windowsHide: true, timeout: 1500, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" })
+    .then(({ stdout }) => stdout.split("\0").filter(name =>
+      name.includes("/") && !/(?:^|\/)(?:\.|node_modules\/)|[\r\n"\\]/.test(name)))
+    .catch(() => [] as string[]);
+  catalog = { cwd, expires: Date.now() + 5000, paths };
+  return paths;
+}
+
+export async function mentionFiles(cwd: string, requested: string, query: string, nested: boolean) {
+  const { entries } = await listEditorFiles([cwd], requested, query);
+  const term = query.toLowerCase();
+  const rank = (name: string) => {
+    const leaf = path.basename(name).toLowerCase();
+    return leaf === term ? 0 : leaf.startsWith(term) ? 1 : 2;
+  };
+  const direct = entries.filter(entry => !/[\r\n"\\]/.test(entry.name));
+  if (nested && term.length >= 2 && term.length <= 160 && requested === path.resolve(cwd)) {
+    const paths = await nestedPaths(cwd);
+    const candidates = paths.filter(name => path.basename(name).toLowerCase().includes(term))
+      .sort((a, b) => rank(a) - rank(b) || a.length - b.length).slice(0, 20);
+    const files = await Promise.all(candidates.map(async name => {
+      try {
+        const file = path.resolve(cwd, name);
+        const resolved = await resolveEditorPath([cwd], file);
+        if (resolved === file && (await fs.lstat(file)).isFile()) return { name, path: file, directory: false };
+      } catch { /* Skip deleted or inaccessible index entries. */ }
+    }));
+    for (const file of files) if (file) direct.push(file);
+  }
+  if (term) direct.sort((a, b) => rank(a.name) - rank(b.name) || a.name.length - b.name.length);
+  return { entries: direct.slice(0, 24).map(({ name, directory }) => ({ name, directory })) };
+}
 const hash=(value:Buffer)=>createHash('sha256').update(value).digest('hex');
 const inside=(root:string,file:string)=>{const rel=path.relative(root,file);return !rel||(!rel.startsWith('..'+path.sep)&&rel!=='..'&&!path.isAbsolute(rel));};
 export async function resolveEditorPath(roots:string[],requested:string){

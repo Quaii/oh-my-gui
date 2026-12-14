@@ -26,11 +26,47 @@ export function isTurnNote(role: string) {
 }
 
 export function activityToolKind(name: string) {
-  if (["edit", "write", "ast_edit", "apply_patch", "delete_file", "delete", "remove_file"].includes(name)) return "change";
-  if (["bash", "powershell", "terminal", "exec_command"].includes(name)) return "command";
+  if (["edit", "write", "write_file", "str_replace", "ast_edit", "apply_patch", "delete_file", "delete", "remove_file"].includes(name)) return "change";
+  if (["bash", "powershell", "terminal", "exec_command", "run_terminal_command"].includes(name)) return "command";
   if (/(^|_)web_search$/.test(name)) return "search";
-  if (["read", "glob", "grep", "ls", "find"].includes(name)) return "inspect";
+  if (["read", "read_files", "glob", "grep", "ls", "find", "code_search", "list_directory"].includes(name)) return "inspect";
   return "other";
+}
+
+type ActivityRow = {
+  key: string;
+  kind: "steps" | "notes" | "message";
+  messages: any[];
+  lastIndex: number;
+};
+
+/** Pi emits a new assistant message after each tool round. Group adjacent work
+ * across those boundaries without changing the saved messages or tool ids. */
+export function activityRows(activity: any[], failed: (id: string) => boolean) {
+  const rows: ActivityRow[] = [];
+  function append(kind: ActivityRow["kind"], message: any, index: number, part = 0) {
+    const previous = rows.at(-1);
+    if (kind !== "message" && previous?.kind === kind) {
+      previous.messages.push(message);
+      previous.lastIndex = index;
+    } else {
+      rows.push({ key: index + ":" + part, kind, messages: [message], lastIndex: index });
+    }
+  }
+  activity.forEach((message, index) => {
+    if (message.role !== "assistant") return append("notes", message, index);
+    if (message.errorMessage) return append("message", message, index);
+    // splitAssistantTurn already coalesced adjacent text and thinking deltas.
+    message.content.forEach((block: any, part: number) => {
+      if (block.type === "text" && !block.text?.trim()) return;
+      if (block.type === "thinking" && !block.thinking?.trim()) return;
+      const step = block.type === "thinking" || (block.type === "toolCall" &&
+        activityToolKind(block.name) !== "other" && !failed(block.id) &&
+        !["delete", "delete_file", "remove_file"].includes(block.name));
+      append(step ? "steps" : "message", { ...message, content: [block] }, index, part);
+    });
+  });
+  return rows;
 }
 
 type TranscriptRow = ReturnType<typeof transcriptItems>[number] & { firstIndex: number; streaming: boolean };

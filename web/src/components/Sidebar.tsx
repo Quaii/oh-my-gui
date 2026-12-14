@@ -47,6 +47,8 @@ import {
   House,
   Link2,
   LoaderCircle,
+  MessageCircleQuestion,
+  ShieldQuestion,
   MessageSquarePlus,
   MoreHorizontal,
   ChevronRight,
@@ -65,6 +67,16 @@ import {
 type SidebarProject = { id: string; path: string; name: string };
 const CHAT_DRAG_TYPE = "application/x-omp-sidebar-chat";
 
+function activityLabel(waiting?: string) {
+  return waiting === "permission" ? tr("Needs approval") : waiting ? tr("Needs an answer") : tr("Running");
+}
+
+function ChatActivity({ waiting }: { waiting?: string }) {
+  if (!waiting) return <LoaderCircle aria-hidden className="sidebar-chat-running" />;
+  const Icon = waiting === "permission" ? ShieldQuestion : MessageCircleQuestion;
+  return <Icon aria-hidden className="sidebar-chat-running" style={{ animation: "none", color: "var(--primary)" }} />;
+}
+
 export interface SidebarProps {
   loading?:boolean;
   cwd: string;
@@ -73,6 +85,7 @@ export interface SidebarProps {
   homeActive?: boolean;
   busy: boolean;
   runningPaths?: ReadonlySet<string>;
+  waitingPaths?: Readonly<Record<string, string>>;
   connected: boolean;
   collapsed: boolean;
   onNew: () => void;
@@ -144,7 +157,7 @@ export function Sidebar(props: SidebarProps) {
     return sessions.filter((s) => !query ||
       `${s.name ?? ""} ${s.preview ?? ""} ${s.id} ${s.cwd ?? ""}`.toLowerCase().includes(query)
     );
-  }, [props.sessions, filterQuery, scope, metaVersion, props.runningPaths, props.busy, props.activeSessionPath]);
+  }, [props.sessions, filterQuery, scope, metaVersion, props.runningPaths, props.waitingPaths, props.busy, props.activeSessionPath]);
 
   const groups = useMemo(() => groupSessions(filtered, showArchived), [filtered, showArchived, metaVersion]);
   const archived = useMemo(() => archivedCount(props.sessions), [props.sessions, metaVersion]);
@@ -178,7 +191,7 @@ export function Sidebar(props: SidebarProps) {
   }
 
   function chatRunning(path: string) {
-    return path === props.activeSessionPath ? props.busy : props.runningPaths?.has(path);
+    return !!props.waitingPaths?.[path] || (path === props.activeSessionPath ? props.busy : props.runningPaths?.has(path));
   }
 
   function handleProjectDragOver(event: DragEvent, project: SidebarProject) {
@@ -210,6 +223,7 @@ export function Sidebar(props: SidebarProps) {
     const title = session.name || session.preview || session.id || tr("Untitled chat");
     const active = !props.homeActive && path === props.activeSessionPath;
     const running = chatRunning(path);
+    const waiting = props.waitingPaths?.[path];
     const meta = getSessionMeta(path);
     const projects = props.projects ?? [];
     const project = sidebarProjectForSession(session, projects);
@@ -236,12 +250,12 @@ export function Sidebar(props: SidebarProps) {
               setDropProject(null);
             }}
           >
-            {running && <span className="sr-only">{tr("Running:")} </span>}
+            {running && <span className="sr-only">{activityLabel(waiting)} · </span>}
             {meta.archived && <Archive className="size-3 shrink-0 text-muted-foreground" aria-label={tr("Archived")} />}
-            <span className="truncate" title={title}>{title}</span>
+            <span className="truncate" title={waiting ? title + " · " + activityLabel(waiting) : title}>{title}</span>
           </button>
           <div className="session-row-actions">
-            {running && <LoaderCircle aria-hidden="true" className="sidebar-chat-running" />}
+            {running && <ChatActivity waiting={waiting} />}
             <Tooltip>
               <TooltipTrigger asChild>
                 <button
@@ -379,18 +393,20 @@ export function Sidebar(props: SidebarProps) {
                 marks.set(mark, ordinal);
                 const active = !props.homeActive && props.activeSessionPath === session.path;
                 const running = chatRunning(session.path);
+                const waiting = props.waitingPaths?.[session.path];
+                const status = running ? " · " + activityLabel(waiting) : "";
                 return <Tooltip key={session.path}>
                   <TooltipTrigger asChild>
-                    <button onClick={() => props.onOpen(session)} aria-label={`${tr("Open chat")} · ${title} ${updated}${running ? tr(" · Running") : ""}`} aria-current={active ? "page" : undefined}
+                    <button onClick={() => props.onOpen(session)} aria-label={`${tr("Open chat")} · ${title} ${updated}${status}`} aria-current={active ? "page" : undefined}
                       className={`collapsed-chat relative grid size-10 shrink-0 place-items-center rounded-lg transition-colors hover:bg-sidebar-accent ${active ? "bg-sidebar-accent text-primary" : "text-muted-foreground"}`}>
                       <span className="compact-chat-mark" aria-hidden>{mark}{ordinal > 1 && <sup>{ordinal}</sup>}</span>
                       {getSessionMeta(session.path).pinned && <Pin aria-hidden className="absolute top-0 left-0 size-3" />}
-                      {running && <LoaderCircle aria-hidden="true" className="sidebar-chat-running" />}
+                      {running && <ChatActivity waiting={waiting} />}
                     </button>
                   </TooltipTrigger>
                   <TooltipContent side="right" className="max-w-64">
                     <div className="line-clamp-3 wrap-anywhere">{title}</div>
-                    <div className="mt-1 truncate text-xs opacity-80">{sidebarProjectForSession(session, props.projects ?? [])?.name ?? tr("Workspace")}{running && tr(" · Running")}</div>
+                    <div className="mt-1 truncate text-xs opacity-80">{sidebarProjectForSession(session, props.projects ?? [])?.name ?? tr("Workspace")}{status}</div>
                     {updated && <time className="block text-xs opacity-80" dateTime={session.updatedAt}>{updated}</time>}
                   </TooltipContent>
                 </Tooltip>;

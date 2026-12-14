@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { dialogKind } from "./ui-replay.ts";
 
-export type AgentNotification = "turn-complete" | "turn-failed" | "question";
+export type AgentNotification = "turn-complete" | "turn-failed" | "question" | "permission";
 
 export class AgentNotificationEvents {
   private active = false;
@@ -23,7 +24,7 @@ export class AgentNotificationEvents {
     }
     if (record.type === "extension_ui_request" && ["ask", "select", "confirm", "input", "editor"].includes(String(record.method)) &&
       typeof record.id === "string" && record.id) {
-      return "question";
+      return dialogKind(record);
     }
   }
 }

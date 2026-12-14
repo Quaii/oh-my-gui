@@ -6,7 +6,7 @@ import type { groupedTranscript } from "../lib/transcript";
 import { Button } from "./ui/button";
 
 // Search the source messages, including turns whose content is off screen.
-export function FindInChat({ rows }: { rows: ReturnType<typeof groupedTranscript> }) {
+export function FindInChat({ rows, target }: { target?: {stamp:number;query:string}; rows: ReturnType<typeof groupedTranscript> }) {
   const [query, setQuery] = useState<string | null>(null);
   const [cursor, setCursor] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -17,6 +17,13 @@ export function FindInChat({ rows }: { rows: ReturnType<typeof groupedTranscript
       [blockText(item.content), item.text, item.summary].some(value =>
         typeof value === "string" && value.toLowerCase().includes(term))));
   }, [rows, query]);
+  useEffect(() => {
+    if (!target) return;
+    setQuery(target.query);
+    const all = rows.filter(({message}) => (message.turnMessages ?? [message]).some((item:any) =>
+      [blockText(item.content), item.text, item.summary].some(value => typeof value === "string" && value.toLowerCase().includes(target.query))));
+    setCursor(Math.max(0, all.findIndex(({message}) => (message.turnMessages ?? [message]).some((item:any) => item.timestamp === target.stamp))));
+  }, [target]);
   const current = matches.length ? cursor % matches.length : 0;
   useEffect(() => {
     const open = (event: KeyboardEvent) => {

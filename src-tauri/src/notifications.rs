@@ -95,6 +95,14 @@ pub fn dispatch(app: &AppHandle, value: Value) {
     let body = match value["kind"].as_str() {
         Some("turn-complete") => messages[0],
         Some("question") => messages[1],
+        Some("permission") => match language(app).as_deref() {
+            Some("de") => "Ein Chat wartet auf deine Freigabe. Öffne das Menü im Infobereich.",
+            Some("zh-CN") => "有对话正在等待你的批准，请打开托盘菜单查看。",
+            Some("ru") => "В чате требуется ваше разрешение. Откройте меню в трее.",
+            Some("es") => "Un chat necesita tu aprobación. Abre el menú de la bandeja del sistema.",
+            Some("fr") => "Une conversation attend votre autorisation. Ouvrez le menu de la zone de notification.",
+            _ => "A chat needs your approval. Open the tray to review it.",
+        },
         Some("turn-failed") => messages[2],
         _ => return,
     };

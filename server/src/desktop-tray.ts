@@ -7,11 +7,12 @@ export function desktopTrayData(
   const title = (value: string) =>
     value.replace(/[\r\n\t]/g, " ").slice(0, 100);
   const running = [...bridges]
-    .filter(([, bridge]) => bridge.state?.isSettled === false || bridge.state?.isStreaming || bridge.state?.backgroundJobs > 0)
+    .filter(([, bridge]) => bridge.state?.waitingForInput || bridge.state?.isSettled === false || bridge.state?.isStreaming || bridge.state?.backgroundJobs > 0)
     .map(([key, bridge]) => ({
       key,
       path: bridge.state?.sessionFile,
       waiting: !!bridge.state?.waitingForInput,
+      waitingKind: bridge.state?.waitingKind,
       cwd: bridge.cwd,
       name: title(bridge.state?.sessionName ||
         (bridge.state?.sessionFile && sessions.find(session => session.path === bridge.state.sessionFile)?.name) ||

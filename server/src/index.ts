@@ -7,8 +7,9 @@ import {desktopAccess} from "./desktop.ts";
 import { AgentNotificationEvents, desktopNotificationStatus, receiveDesktopNotification, sendAgentNotification } from "./desktop-notifications.ts";
 import { setupModels, desktopSetupStatus, completeDesktopSetup, desktopSetupInstallStatus, startDesktopSetupInstall } from './desktop-setup.ts';
 import { json, readBody, serveStatic, desktopWindowRequest } from "./desktop-http.ts";
+import { transcribeLocal } from "./dictation.ts";
 import os from "node:os";
-import {listEditorFiles,readEditorFile,saveEditorFile,reportedFileRoots} from "./editor.ts";
+import {listEditorFiles,mentionFiles,readEditorFile,saveEditorFile,reportedFileRoots} from "./editor.ts";
 import {projectSuggestions}from"./suggestions.ts";
 import{projectForSession}from"../../shared/workspace.ts";
 import http from "node:http";
@@ -20,6 +21,7 @@ import { SdkBridge } from "./sdk-bridge.ts";
 import { beginLogin, continueLogin } from "./provider-login.ts";
 import { clearExtensionProviders, createModelRuntime, listProviders, setProviderKey, removeProviderKey, type ProviderStatus } from "./providers.ts";
 import { VERSION as PI_SDK_VERSION, SettingsManager, ProjectTrustStore, hasTrustRequiringProjectResources } from "@earendil-works/pi-coding-agent";
+import { searchChats } from "./chat-search.ts";
 import { listSessions, deleteSession, AGENT_DIR, SESSIONS_DIR, customSessionDir } from "./sessions.ts";
 import { readConfig, writeConfig } from "./config.ts";
 import { readSettings, setSetting, resetSetting } from "./settings.ts";
@@ -175,9 +177,18 @@ function queuePackageReload(key: string, slot: Slot) {
   void reload();
 }
 
+function waitingFor(slot: Slot) {
+  // A submitted plan needs review after Pi settles. It isn't a running turn
+  // and must not prevent the user from sending /plan approve or /plan revise.
+  return slot.replay.waitingKind ??
+    (slot.bridge.session?.isIdle && slot.bridge.toolPolicy?.proposal ? "permission" : undefined);
+}
+
 function activityState(slot: Slot) {
   const session = slot.bridge.session;
-  return { ...slot.state, waitingForInput: slot.replay.dialogs.size > 0, sessionFile: session?.sessionFile ?? slot.state?.sessionFile,
+  const waitingKind = waitingFor(slot);
+  return { ...slot.state, waitingForInput: !!waitingKind, waitingKind,
+    sessionFile: session?.sessionFile ?? slot.state?.sessionFile,
     sessionName: session?.sessionName ?? slot.state?.sessionName, isSettled: !busy(slot),
     isStreaming: !!session?.isStreaming, backgroundJobs: slot.state?.backgroundJobs ?? 0 };
 }
@@ -318,7 +329,10 @@ async function startBridge(key: string, cwd: string, sessionPath?: string, args?
     if (rec.type === "tool_execution_end" && !rec.isError && ["edit", "write"].includes(rec.toolName)) void maybeAutoRoute(slot, "afterEdit");
     if (rec.type === "auto_retry_start") void maybeAutoRoute(slot, "retryOn");
     const notification = slot.notificationEvents?.accept(rec);
-    if (notification) sendAgentNotification(notification, slot.subscribers.size === 0 || (visibleDesktopChat !== undefined && visibleDesktopChat !== key));
+    if (notification) {
+      const kind = notification === "turn-complete" && bridge.toolPolicy?.proposal ? "permission" : notification;
+      sendAgentNotification(kind, slot.subscribers.size === 0 || (visibleDesktopChat !== undefined && visibleDesktopChat !== key));
+    }
     broadcast(slot, slot.replay.accept(rec));
   });
   bridge.on("ui_request", (rec: any) => {
@@ -344,7 +358,7 @@ async function startBridge(key: string, cwd: string, sessionPath?: string, args?
     if (process.env.OMP_FE_DEBUG) process.stderr.write(s);
   });
 
-  bridge.start({ cwd, args: flags });
+  bridge.start({ cwd, args: flags, structuredQuestions: true });
   // Return before initialization completes so the client can answer extension
   // startup questions (e.g. project trust) that gate the first get_state.
   slot.initializing = (async () => {
@@ -406,6 +420,17 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       else json(res, 405, { error: 'Method not allowed' });
       return true;
     }
+    if (p === "/api/transcribe" && req.method === "POST") {
+      const controller = new AbortController();
+      res.once("close", () => controller.abort());
+      try {
+        const body = await readBody(req, 9 * 1024 * 1024);
+        json(res, 200, await transcribeLocal(body, controller.signal));
+      } catch (error: any) {
+        if (!res.destroyed) json(res, 400, { error: error.message });
+      }
+      return true;
+    }
     if (p === "/api/workspace-review" && req.method === "POST") {
       const body = await readBody(req, 16384);
       const slot = slots.get(String(body.key));
@@ -415,7 +440,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       const project = projectForSession({ cwd: slot.cwd }, (await readControl()).projects);
       if (!project || path.relative(project.path, slot.cwd)) throw Error("Open a registered project at its repository root.");
       try {
-        json(res, 200, await reviewWorkspace(slot.cwd, body.create === true));
+        json(res, 200, await reviewWorkspace(slot.cwd, body));
       } catch (error: any) {
         json(res, 400, { error: error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
           ? "This diff is too large to display here. Open it in your Git client." : error.message });
@@ -426,6 +451,16 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       if(req.method!=='GET'&&!(p==='/api/file'&&req.method==='PUT')){json(res,405,{error:'Method not allowed'});return true;}
       const body=req.method==='PUT'?await readBody(req):{},key=String(body.key||url.searchParams.get('key')||''),slot=slots.get(key);
       if(!slot){json(res,404,{error:'No active chat workspace.'});return true;}
+      if (p === "/api/files" && url.searchParams.get("mention") === "1") {
+        const directory = path.resolve(slot.cwd, url.searchParams.get("path") || ".");
+        const query = url.searchParams.get("q") || "";
+        const nested = query.length >= 2 && directory === path.resolve(slot.cwd) &&
+          !!slot.bridge.session?.settingsManager.isProjectTrusted() &&
+          !!projectForSession({ cwd: slot.cwd }, (await readControl()).projects);
+        try { json(res, 200, await mentionFiles(slot.cwd, directory, query, nested)); }
+        catch { json(res, 400, { error: "Could not list this project folder." }); }
+        return true;
+      }
       const snapshot=await readChatSnapshot(slot.bridge),roots=reportedFileRoots(slot.cwd,snapshot.messages),requested=path.resolve(slot.cwd,String(body.path||url.searchParams.get('path')||slot.cwd));
       try{const data=p==='/api/files'?await listEditorFiles(roots,requested,url.searchParams.get('q')||'',Number(url.searchParams.get('offset')||0)):req.method==='PUT'?await saveEditorFile(roots,requested,String(body.content??''),String(body.version||'')):await readEditorFile(roots,requested);json(res,200,{...data,roots});}
       catch(error:any){json(res,400,{error:error.message});}return true;
@@ -648,13 +683,28 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       json(res,200,{work:await overviewWork(sessions,live)});return true;
     }
 
+    if (p === "/api/sessions/search" && req.method === "POST") {
+      const body = await readBody(req, 2048);
+      const query = typeof body.query === "string" ? body.query.trim() : "";
+      const hits = await searchChats(AGENT_DIR, await listSessions(), query, () => res.destroyed);
+      if (!res.destroyed) json(res, 200, { hits });
+      return true;
+    }
+
     if (p === "/api/sessions/running" && req.method === "GET") {
       const paths = new Set<string>();
+      const waiting: Record<string, string> = {};
+      const work: {id:string; cwd:string}[] = [];
       for (const slot of slots.values()) {
         const file = slot.bridge.session?.sessionFile;
-        if (slot.bridge.alive && busy(slot) && file) paths.add(file);
+        if (slot.bridge.alive && slot.bridge.session && (!slot.bridge.session.isIdle || slot.bridge.busy))
+          work.push({id:slot.bridge.session.sessionId, cwd:slot.cwd});
+        if (!slot.bridge.alive || !file) continue;
+        if (busy(slot)) paths.add(file);
+        const kind = waitingFor(slot);
+        if (kind) waiting[file] = kind;
       }
-      json(res, 200, { paths: [...paths] });
+      json(res, 200, { paths: [...paths], waiting, work });
       return true;
     }
 
@@ -817,7 +867,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
           (delivery && slot.admitting)) {
         const error = "Another operation is in progress. Wait for it to finish.";
         if (receipt) Object.assign(receipt, { status: "rejected", error });
-        return json(res, 200, { ok: false, error }), true;
+        const queueWhenIdle = type === "prompt" && slot.admitting && !slot.changingBranch && !slot.reloadingPackages;
+        return json(res, 200, { ok: false, error, queueWhenIdle }), true;
       }
       if (mutation) slot.mutating = (slot.mutating ?? 0) + 1;
       if (change) slot.changingBranch = true;
@@ -833,7 +884,14 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
           throw new Error("The active conversation changed. Reopen session actions.");
         }
         if (type === "steer" && !slot.bridge.session?.isStreaming) throw Error("The turn finished. Resume the queued message instead.");
-        if (type === "prompt" && !body.cmd.streamingBehavior && !slot.bridge.session?.isIdle) throw Error("Pi is busy. Queue this message instead.");
+        if (type === "prompt" && !body.cmd.streamingBehavior && slot.bridge.session &&
+            (!slot.bridge.session.isIdle || slot.bridge.session.isRetrying)) {
+          // Explicitly rejected before routing or dispatch. Only this kind of failure
+          // can safely become an automatic follow-up with the same delivery ID.
+          const error = "Pi is busy. Queue this message instead.";
+          if (receipt) Object.assign(receipt, { status: "rejected", error });
+          return json(res, 200, { ok: false, error, queueWhenIdle: true }), true;
+        }
         if (body.cmd?.type === "abort") slot.routingAbort?.abort(new Error("Request cancelled"));
         if (body.cmd?.type === "prompt" && !String(body.cmd.message || "").startsWith("/")) {
           if (slot.routingAbort) throw new Error("A routing decision is already in progress");
@@ -881,8 +939,13 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       const body = await readBody(req);
       const slot = slots.get(String(body.key));
       if (!slot) return json(res, 404, { error: "no such bridge" }), true;
-      slot.bridge.write({ type: "extension_ui_response", ...body.response });
-      slot.replay.dialogs.delete(String(body.response?.id));
+      const targetId = String(body.response?.id);
+      if (!slot.replay.dialogs.has(targetId)) {
+        return json(res, 409, { error: "This request was already answered or expired." }), true;
+      }
+      slot.bridge.write({ ...body.response, type: "extension_ui_response" });
+      // Dismiss this request in every attached view, without broadcasting the answer.
+      broadcast(slot, slot.replay.accept({ type: "extension_ui_request", method: "cancel", targetId }));
       json(res, 200, { ok: true });
       return true;
     }

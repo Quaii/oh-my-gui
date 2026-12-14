@@ -4,7 +4,7 @@ export function turnFileChanges(messages:any[],end:number,results:Record<string,
  let start=end;while(start>0&&messages[start]?.role!=="user")start--;
  const files=new Map<string,FileChange>();
  for(const message of messages.slice(start,end+1))for(const call of Array.isArray(message.content)?message.content:[]){
-   if(call.type!=="toolCall"||!["edit","write","ast_edit"].includes(call.name))continue;
+   if(call.type!=="toolCall"||!["edit","write","ast_edit","write_file","str_replace"].includes(call.name))continue;
    const result=results[call.id];if(!result||result.isError)continue;
    let args=call.arguments;try{if(typeof args==="string")args=JSON.parse(args)}catch{continue}
    const path=args?.path??args?.file_path??args?.file;if(typeof path!=="string")continue;

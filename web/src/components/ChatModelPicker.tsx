@@ -1,11 +1,12 @@
 import { localMessage, tr } from "@/lib/language";
 import { Empty } from "@/components/ui/feedback";
-import { useRef, useState } from "react";
-import { Check, ChevronDown, Search } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Check, ChevronDown, Search, SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Input } from "@/components/ui/input";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "./ui/select";
+import { ComposerMenu } from "./ComposerMenu";
 import { Switch } from "@/components/ui/switch";
 import { chatModelKey, visibleChatModels, type ChatPickerModel } from "@/lib/model-visibility";
 import { ProviderIcon } from "./ProviderIcon";
@@ -35,13 +36,22 @@ function ModelDetails({ model }: { model: ChatModelOption }) {
 
 export function ChatModelPicker({ className, model, models, hidden, onVisibilityChange, onSelect }: Props) {
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const show = () => setOpen(true);
+    window.addEventListener("omp:pick-model", show);
+    return () => window.removeEventListener("omp:pick-model", show);
+  }, []);
   const [editing, setEditing] = useState(false);
   const [filter, setFilter] = useState("");
   const [error, setError] = useState("");
   const focusSearch = useRef(false);
   const visible = visibleChatModels(models, hidden);
+  const [provider, setProvider] = useState("");
+  const pool = editing ? models : visible;
+  const providers = [...new Set(pool.map(item => item.provider))];
+  const active = providers.includes(provider) ? provider : "";
   const query = filter.trim().toLowerCase();
-  const matches = (editing ? models : visible).filter(option =>
+  const matches = pool.filter(option => (!active || option.provider === active) &&
     `${option.provider}/${option.id} ${option.name ?? ""}`.toLowerCase().includes(query));
   const excluded = new Set(hidden);
 
@@ -60,6 +70,7 @@ export function ChatModelPicker({ className, model, models, hidden, onVisibility
   function changeOpen(nextOpen: boolean) {
     setOpen(nextOpen);
     if (nextOpen) return;
+    setProvider("");
     setEditing(false);
     setFilter("");
     setError("");
@@ -74,16 +85,32 @@ export function ChatModelPicker({ className, model, models, hidden, onVisibility
     }
   }
 
-  return <Popover open={open} onOpenChange={changeOpen}>
-    <PopoverTrigger asChild>
+  const scope = new Set(matches.map(chatModelKey));
+  const title = editing ? tr("Manage model visibility") : tr("Choose a model");
+  const filtered = !!active || !!query;
+  return <ComposerMenu open={open} onOpenChange={changeOpen} title={title}
+    className="model-popover w-[22rem] p-0" trigger={
       <button type="button" className={className} aria-label={`Model: ${model?.name ?? model?.id ?? "none"}`}>
         <ProviderIcon provider={model?.provider ?? ""} />
         <span className="max-w-[170px] truncate">{model?.name ?? model?.id ?? tr("Model")}</span>
         <ChevronDown className="size-3" />
       </button>
-    </PopoverTrigger>
-    <PopoverContent side="top" align="start" aria-label={editing ? tr("Manage model visibility") : tr("Choose a model")}
-      className="model-popover w-[400px] max-w-[calc(100vw-24px)] overflow-x-hidden rounded-2xl p-0">
+    }>
+      <div className="composer-menu-heading">
+        <span className="min-w-0 flex-1 truncate">{title}</span>
+        <span className="text-xs tabular-nums text-muted-foreground">{matches.length}</span>
+        {providers.length > 1 && <Select value={active || "__all__"} onValueChange={value => setProvider(value === "__all__" ? "" : value)}>
+          <SelectTrigger size="sm" aria-label={tr("Filter by provider")} className="max-w-[54%] px-2 text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent align="end" className="composer-provider-menu w-fit min-w-44 rounded-xl">
+            <SelectItem value="__all__">{tr("All providers")}</SelectItem>
+            {providers.map(name => <SelectItem key={name} value={name}>
+              <span className="flex items-center gap-2"><ProviderIcon provider={name} className="size-3.5" />{name}</span>
+            </SelectItem>)}
+          </SelectContent>
+        </Select>}
+      </div>
       {editing ? <>
         <div className="relative p-1.5">
           <Search aria-hidden="true" className="pointer-events-none absolute start-4 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -103,18 +130,20 @@ export function ChatModelPicker({ className, model, models, hidden, onVisibility
         </div>
         {error && <p role="alert" className="px-3 py-1 text-xs text-destructive">{localMessage(error)}</p>}
         <div className="flex flex-wrap items-center gap-1 p-1.5">
-          <Button variant="ghost" size="sm" disabled={!hidden.length} onClick={() => save([])}>{tr("Show all")}</Button>
-          <Button variant="ghost" size="sm" disabled={!visible.length}
-            onClick={() => save([...new Set([...hidden, ...models.map(chatModelKey)])])}>{tr("Hide all")}</Button>
+          <Button variant="ghost" size="sm" disabled={!matches.some(item => excluded.has(chatModelKey(item)))}
+            onClick={() => save(hidden.filter(key => !scope.has(key)))}>{tr(filtered ? "Show matches" : "Show all")}</Button>
+          <Button variant="ghost" size="sm" disabled={!matches.some(item => !excluded.has(chatModelKey(item)))}
+            onClick={() => save([...new Set([...hidden, ...scope])])}>{tr(filtered ? "Hide matches" : "Hide all")}</Button>
           <Button variant="secondary" size="sm" className="ms-auto" onClick={() => changeMode(false)}>{tr("Done")}</Button>
         </div>
       </> : <>
         <Command shouldFilter={false}>
-          <CommandInput ref={focusSwappedSearch} placeholder={tr("Search models")} value={filter} onValueChange={setFilter} />
+          <CommandInput autoFocus ref={focusSwappedSearch} placeholder={tr("Search models")} value={filter} onValueChange={setFilter} />
           <CommandList className="model-popover-list">
             <CommandEmpty>{!models.length ? tr("Connect an account in Settings → Providers.") : !visible.length ? tr("All models are hidden. Edit the list to show a model.") : tr("No matches. Try a model or provider name.")}</CommandEmpty>
             {matches.map(option => <CommandItem key={chatModelKey(option)} value={chatModelKey(option)}
-              className="model-popover-row gap-3 rounded-lg px-3 py-1" onSelect={() => {
+              className="model-popover-row gap-3 rounded-lg px-3 py-1"
+              data-current={option.provider === model?.provider && option.id === model.id} onSelect={() => {
                 onSelect(option.provider, option.id);
                 changeOpen(false);
               }}>
@@ -125,9 +154,8 @@ export function ChatModelPicker({ className, model, models, hidden, onVisibility
         </Command>
         <div className="p-1.5">
           <Button variant="ghost" size="sm" className="w-full justify-start text-muted-foreground"
-            onClick={() => changeMode(true)}>{tr("Manage model visibility")}</Button>
+            onClick={() => changeMode(true)}><SlidersHorizontal />{tr("Manage model visibility")}</Button>
         </div>
       </>}
-    </PopoverContent>
-  </Popover>;
+  </ComposerMenu>;
 }

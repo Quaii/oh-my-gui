@@ -23,12 +23,19 @@ export function beginSubmission(owner: string, item: QueuedDraft, persist: boole
 }
 let queuedDrafts = 0;
 const attachments = new Map<string, DraftImage[]>();
+export type DraftContext = { label: string; text: string };
+const contextAttachments = new Map<string, DraftContext[]>();
+export function draftContextFor(key: string) { return contextAttachments.get(key) ?? []; }
+export function rememberContext(key: string, items: DraftContext[]) {
+  if (items.length) contextAttachments.set(key, items);
+  else contextAttachments.delete(key);
+}
 export function draftImagesFor(key: string) { return attachments.get(key) ?? []; }
 export function rememberImages(key: string, images: DraftImage[]) {
   if (images.length) attachments.set(key, images);
   else attachments.delete(key);
 }
-export function hasQueuedDrafts() { return queuedDrafts > 0 || attachments.size > 0 || submitting.size > 0; }
+export function hasQueuedDrafts() { return queuedDrafts > 0 || attachments.size > 0 || contextAttachments.size > 0 || submitting.size > 0; }
 
 const emptyQueue = { items: [] as QueuedDraft[], editing: null as QueuedDraft | null, paused: false, error: "" };
 type QueueState = typeof emptyQueue;
@@ -38,12 +45,15 @@ function recoveredQueue(owner: string): QueueState {
   if (!owner.startsWith("session:")) return emptyQueue;
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey(owner)) || "[]");
+    let uncertain = false;
     if (!submitting.has(owner)) {
       const pending = JSON.parse(localStorage.getItem(pendingKey(owner)) || "null");
+      uncertain = !!pending?.id;
       if (pending?.id && !saved.some((item: QueuedDraft) => item.id === pending.id)) saved.unshift(pending);
     }
     if (Array.isArray(saved) && saved.length) {
-      return { ...emptyQueue, paused: true, error: "Recovered drafts. Check the chat before resuming.",
+      return { ...emptyQueue, paused: true, error: (uncertain ? "Delivery is uncertain. Check the last message before sending again." : "Recovered drafts. Check the chat before resuming.") +
+        (saved.some((item: QueuedDraft) => item.missingImages) ? " Reattach missing images." : ""),
         items: saved.map(item => ({ id: item.id, text: item.text, images: [], missingImages: !!item.missingImages })) };
     }
   } catch { /* Leave unreadable storage untouched. */ }
@@ -95,6 +105,11 @@ export function useComposerQueue(key: string | null, ready: boolean, deliver: De
 
   const send = useCallback(async (chatKey: string, item: QueuedDraft, interrupt: boolean) => {
     if (inFlight.current.has(chatKey)) return;
+    // A follow-up may arrive before the first prompt has been acknowledged.
+    if (submitting.has(chatKey)) {
+      setRetry(value => value + 1);
+      return;
+    }
     inFlight.current.add(chatKey);
     setDeliveries(current => ({ ...current, [chatKey]: item.id }));
     try {
@@ -163,6 +178,11 @@ export function useComposerQueue(key: string | null, ready: boolean, deliver: De
   const markReordering = useCallback((active: boolean) => {
     setReordering(current => active ? key : current === key ? null : current);
   }, [key]);
+  const defer = useCallback((draft: QueuedDraft) => {
+    if (!key) return;
+    update(key, current => current.items.some(item => item.id === draft.id) ? current :
+      { ...current, items: [draft, ...current.items] });
+  }, [key, update]);
   const recover = useCallback((text: string, images: DraftImage[], error: string, id: string) => {
     if (!key) return;
     stopped.current.add(key);
@@ -174,6 +194,7 @@ export function useComposerQueue(key: string | null, ready: boolean, deliver: De
     ...queue,
     queuedOwners,
     sendingId,
+    defer,
     recover,
     add(text: string, images: DraftImage[]) {
       if (!key) return false;

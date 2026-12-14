@@ -30,6 +30,13 @@ export interface DialogRequest {
   secret?: boolean;
   promptStyle?: boolean;
   authProvider?: string;
+  projectTrust?: boolean;
+  toolApproval?: boolean;
+  approvalReason?: string;
+  approvalTarget?: string;
+  approvalTool?: string;
+  expandInput?: boolean;
+  canRemember?: boolean;
   questions?: { id: string; question: string; header?: string; multi?: boolean; recommended?: number; options: { label: string; description?: string; preview?: string }[] }[];
 }
 
@@ -189,7 +196,7 @@ export function chatReducer(s: ChatState, rec: AnyRec): ChatState {
     case "bridge_exit":
       return { ...s, connected: false, running: false, error: `Pi session ended (code ${rec.code ?? "?"})` };
     case "agent_start":
-      return { ...s, running: true, error: null };
+      return { ...s, running: true, error: null, state: s.state && { ...s.state, interruptedTurn: undefined } };
     case "agent_end":
       // Pi may still retry or compact before the authoritative settled event.
       return s;
@@ -313,6 +320,13 @@ export function chatReducer(s: ChatState, rec: AnyRec): ChatState {
             secret: rec.secret,
             promptStyle: rec.promptStyle,
             authProvider: rec.authProvider,
+            projectTrust: rec.projectTrust,
+            toolApproval: rec.toolApproval,
+            approvalReason: rec.approvalReason,
+            approvalTarget: rec.approvalTarget,
+            approvalTool: rec.approvalTool,
+            expandInput: rec.expandInput,
+            canRemember: rec.canRemember,
             questions: rec.questions,
           },
         ],

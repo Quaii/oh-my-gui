@@ -1,0 +1,108 @@
+import { useEffect, useRef, useState } from "react";
+import { tr } from "@/lib/language";
+import { draftContextFor, rememberContext, type DraftContext as Context } from "@/lib/use-composer-queue";
+import { Button } from "./ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
+
+export const textFileTypes = "text/*,.md,.mdx,.log,.json,.jsonl,.yaml,.yml,.toml,.csv,.ts,.tsx,.js,.jsx,.py,.rs,.go,.java,.c,.cpp,.h,.css,.html,.xml,.sql,.sh,.ps1,.diff,.patch";
+const maxLength = 65536;
+const maxTotal = 100000;
+const maxItems = 6;
+type Review = Context & { index?: number };
+
+export async function readDocument(file: File): Promise<Context> {
+  if (file.size > maxLength) throw new Error(tr("Choose a text file up to 64 KB."));
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+  if (text.includes("\0") || !text.trim()) throw new Error(tr("Choose a non-empty UTF-8 text file."));
+  return { label: file.name, text };
+}
+
+export function useComposerContext(key: string | null, chatKey: string | null, editing: boolean, notify: (message: string) => void, focus: () => void) {
+  const [items, setItems] = useState<Context[]>(() => draftContextFor(key ?? ""));
+  const [review, setReview] = useState<Review | null>(null);
+  const latest = useRef(items);
+
+  function store(next: Context[]) {
+    latest.current = next;
+    setItems(next);
+    if (key) rememberContext(key, next);
+  }
+
+  function error({ text }: Context, index?: number) {
+    if (!text.trim()) return tr("Enter some text to attach.");
+    if (index === undefined && latest.current.length >= maxItems) return tr("Attach up to six text items per message.");
+    if (text.length > maxLength) return tr("Each text attachment can have up to 65,536 characters.");
+    const remaining = latest.current.reduce((n, item, i) => n + (index === i ? 0 : item.text.length), 0);
+    if (remaining + text.length > maxTotal) return tr("Text attachments can total up to 100,000 characters.");
+  }
+
+  function add(item: Context, index?: number) {
+    const problem = error(item, index);
+    if (problem) { notify(problem); return; }
+    const next = [...latest.current];
+    next[index ?? next.length] = { label: item.label, text: item.text };
+    store(next);
+    return true;
+  }
+
+  useEffect(() => {
+    function receive(event: Event) {
+      const detail = (event as CustomEvent<Context & { chatKey?: string }>).detail;
+      if (!chatKey || !detail || typeof detail.text !== "string" || (detail.chatKey && detail.chatKey !== chatKey)) return;
+      if (editing) { notify(tr("Finish editing the message first.")); return; }
+      if (add({ label: detail.label || tr("Selection"), text: detail.text })) {
+        event.preventDefault();
+        focus();
+      }
+    }
+    window.addEventListener("omp:composer-context", receive);
+    return () => window.removeEventListener("omp:composer-context", receive);
+  }, [key, chatKey, editing]);
+
+  const problem = review && error(review, review.index);
+  const view = !editing && <>
+    {review && <Dialog open onOpenChange={open => { if (!open) setReview(null); }}>
+      <DialogContent className="composer-attachment-review sm:max-w-2xl" onCloseAutoFocus={event => { event.preventDefault(); focus(); }}>
+        <DialogHeader>
+          <DialogTitle className="break-all pr-6">{review.label}</DialogTitle>
+          <DialogDescription>{review.index === undefined
+            ? tr("Only the excerpt below will be included. Edit it before attaching.")
+            : tr("This copy will be sent as text with your message. Editing it leaves the original unchanged.")}</DialogDescription>
+        </DialogHeader>
+        <textarea className="h-[min(42dvh,26rem)] w-full resize-none rounded-xl bg-muted p-3 font-mono text-sm" aria-label={tr("Attached text")}
+          value={review.text} onChange={event => setReview({ ...review, text: event.target.value })} />
+        {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => setReview(null)}>{tr("Cancel")}</Button>
+          <Button disabled={!!problem} onClick={() => { add(review, review.index); setReview(null); }}>
+            {review.index === undefined ? tr("Attach excerpt") : tr("Save changes")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>}
+  </>;
+
+  return {
+    items: editing ? [] : items,
+    remove: (index: number) => store(latest.current.filter((_, i) => i !== index)),
+    edit: (index: number) => setReview({ ...items[index], index }),
+    add, view, review: (item: Context) => setReview(item), clear: () => store([]),
+    hasContext: !editing && items.length > 0,
+    onPaste(event: React.ClipboardEvent<HTMLTextAreaElement>) {
+      const pasted = event.clipboardData.getData("text/plain");
+      if (editing || /^\/[^\s/]+(?:\s|$)/.test(event.currentTarget.value || pasted) ||
+          event.currentTarget.selectionStart !== event.currentTarget.selectionEnd ||
+          (pasted.length < 1500 && pasted.split("\n", 21).length < 21)) return;
+      event.preventDefault();
+      add({ label: tr("Pasted text"), text: pasted });
+    },
+    compose(prompt: string) {
+      if (editing || !items.length) return prompt;
+      const blocks = items.map(({ label, text }) => {
+        const fence = "~".repeat(1 + Math.max(2, ...Array.from(text.matchAll(/^ *~{3,}/gm), m => m[0].trim().length)));
+        return [tr("Attached text") + " (" + label.replace(/[\r\n]/g, " ") + ")", fence, text, fence].join("\n");
+      });
+      return [prompt, ...blocks].filter(Boolean).join("\n\n");
+    },
+  };
+}

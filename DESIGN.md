@@ -111,7 +111,7 @@ layout actually needs it.
 | Chat, editor and Settings toolbars | Shared toolbar height, inset and control size |
 | Breadcrumb | 36px high with the shared toolbar inset on each side |
 | Context cards | Equal 16px padding on every side; 12px stack gap; no shared background behind cards |
-| Conversation/composer | Composer frame max-width 752px; maintain the same left and right alignment |
+| Conversation/composer | Active chats align the message column, request cards and input at up to 72rem. The empty chat composer remains 752px wide at most. |
 | Settings content | Shared max-width 72rem across pages and search results, with responsive gutters |
 | General controls | Shared button/input base height 36px; small controls typically 32px |
 | Component radii | 6px compact details, 8px items and tabs, 10px controls, 12px floating surfaces, 14px cards, 18px dialogs, 24px composer |
@@ -210,18 +210,57 @@ an entry is unavailable before the user tries to import it.
 
 ## Conversation and composer
 
+Use [ZCode's desktop interaction patterns](docs/composer-interactions.md) as the starting
+point for composer controls. Compare focus, overflow, navigation and submission behavior
+alongside the visual layout. Offer only actions supported by the active Pi session.
+
+The [question and permission card](web/src/components/ComposerRequest.tsx),
+[plan review](web/src/components/PlanReview.tsx) and
+[panel for lists and text prompts](web/src/components/ComposerPanel.tsx)
+share the composer width immediately above the input. Use a 16px radius, 12px padding
+and 12px gaps between sections. The title and choices scroll together. Keep the
+footer visible and cap the card at the smaller of 72% of the viewport height and 42rem.
+The chat draft can take more space when it grows. Collapse preserves the current answer.
+Switching between requests retains each request's page, choices and draft response.
+New prompts leave keyboard focus where it was. Sign-in, secret input and project trust
+retain dedicated dialogs so they can be handled before the chat is available.
+
 The composer's trailing controls run left to right: context usage, then Send/Stop.
 They share a 36px control height. Context usage fits its icon and percentage.
-The chat model picker has an inline visibility mode with individual switches and bulk controls.
-It shares its saved visibility preferences with Models settings and preserves the selected model.
+The model, context and permission menus share a [composer anchor](web/src/components/ComposerMenu.tsx)
+above the full draft. They use the same surface, motion and height limits. Filter models by
+provider or text in either picker mode. Visibility switches share preferences with Models
+settings. Bulk actions affect matching rows and preserve the selected model.
+Separate current context usage and remaining space from cumulative session totals. Manual
+compaction goes through Pi and keeps the draft intact. Confirm Full access before applying it.
+
+Slash commands and @ mentions share the draft anchor. Keep keyboard focus in the textarea
+while the list floats over the conversation. Arrows move through results, Enter or Tab
+inserts the highlighted choice, and Escape dismisses the menu. Choosing a command leaves
+room for arguments. Folder choices continue the path. In a trusted registered project,
+two or more characters can also match nested Git files by name.
+
+Keep attachments inside the prompt surface. Images, text files, pasted blocks and chat
+excerpts share compact previews and a remove button. Opening a text preview edits the copy
+that will be sent. A file mention inserts a path, while attaching a document sends its text.
 The Stop square is centered and fills over half of the icon's canvas.
 Completed replies show the reported cost beside a coin icon in the action bar.
 
 User messages are compact right-aligned surfaces; assistant replies remain text on the canvas.
 Progress updates, tool calls, reasoning, and system notes share one activity disclosure per turn.
-Thinking appears below the sent message and expands to show the available reasoning. It becomes
-Agent activity when work starts. Completed turns collapse it and leave the final reply and
-changed-file summary visible. Tool rows use short labels and keep commands, sources,
+The live **Thinking** disclosure stays in the conversation. The
+[composer status row](web/src/components/ComposerStatus.tsx) shows task progress.
+The queue has its own strip against the input. The latest turn with
+successful file edits and the latest compaction summary use the same row, even after Pi
+finishes. Open one panel at a time. Keep the report body scrollable above the input.
+Historical reports stay collapsed at their original position in the transcript. File rows
+expand to show the last reported diff and have a separate action to open the editor.
+Only show aggregate line counts if every changed file has counts.
+Questions, approvals and plans fold the queue and hide status buttons to make room for a response.
+The tasks popover opens at the current step and keeps completed work available.
+Live activity follows the newest entries until the reader scrolls back.
+The reply streams in the transcript. When the turn ends its activity folds in place
+beside the reply and changed-file summary. Tool rows use short labels and keep commands, sources,
 and outputs in their details. Adjacent notes and thinking fragments stay grouped. Preserve the
 native message indices for restore, branches, and file summaries.
 The conversation timeline uses short ticks that extend near the pointer. Hover or keyboard
@@ -237,12 +276,14 @@ without a second word-by-word delay. Keep file previews and checkpoints tied to 
 Normal transcript siblings have 24px separation; continuation rows use 8px and note boundaries 12px.
 Avoid combining these margins with another wrapper's vertical padding. Assistant response actions
 reserve a row inside the message: the current row has a 36px minimum height and 8px top gap. It must
-never overlap the next reminder. User actions remain separate from the inline edit surface. Editing
-happens **in the original user bubble**, with clear cancel/save controls, not silently in the composer.
+never overlap the next reminder. User messages offer **Edit in place** and **Edit in composer**.
+The composer shows an editing bar with Cancel and a resend action. Cancel or Escape restores
+the original draft and attachments. Resending branches the conversation and leaves files alone.
 
-Queued follow-ups sit above the composer in dispatch order. A grip appears on hover or keyboard
-focus for reordering. The pencil edits the selected follow-up in the composer while retaining the
-ordinary draft. Steer interrupts the current turn and sends the selected message. Stop pauses
+During a turn, Enter and the primary queue button add a follow-up. Stop remains a separate
+action when a draft is present. Queued follow-ups sit above the composer in dispatch order. Drag the grip or focus it and use
+the arrow keys to reorder. The pencil edits the selected follow-up while retaining the
+ordinary draft. Send now steers the current turn. Stop pauses
 automatic delivery until Resume. Changing chats keeps eligible follow-ups bound to their original
 Pi session. Label Pi-accepted messages separately. The Full access permission indicator uses the warning color.
 
@@ -483,7 +524,7 @@ that material too; command help supplies real argument/action choices rather tha
 Log bodies load when their disclosure opens, append native output deltas and retain a bounded tail.
 Closing a disclosure stops its polling. Process exit is the completion signal.
 
-Native questions remain focused modal dialogs. Preserve the selected initial option, descriptions,
+Native questions use the composer. Preserve explicit initial indices on Pi lists, descriptions,
 checkbox round-trips, structured free-text answers, protected inputs and deadlines. Native cancellation
 removes the matching dialog. Composer text supplied by an extension has an Undo backup; widgets retain
 their above/below-editor placement. A native terminal handoff stays visibly distinct from a GUI operation.

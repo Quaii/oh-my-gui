@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { getAgentDir, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { forgetSearch } from "./chat-search.ts";
 import { forgetFileHistory } from "./file-history.ts";
 
 export const AGENT_DIR = getAgentDir();
@@ -205,6 +206,7 @@ export async function deleteSession(file: string): Promise<void> {
   }
   const session = await readSession(resolved);
   if (!session) throw new Error("Refusing to delete a file outside the active Pi session list");
+  forgetSearch(AGENT_DIR, resolved);
   forgetFileHistory(AGENT_DIR, session.id);
   await fs.unlink(resolved);
 }

@@ -15,6 +15,19 @@ The 0.2 desktop session actions expose tree navigation, fork, clone, export, pre
 Git review and fresh worktree chats. The [implementation follow-up](docs/desktop-0.2-audit.md#implementation-follow-up--020-development-build)
 records their scope and the remaining verification work.
 
+Recent desktop additions are source-level changes awaiting hands-on verification.
+
+- **Pending requests** — Page through a questionnaire above the composer. If several requests arrive, switch between them independently. Approval choices apply to one request unless Pi offers an exact match for this chat and you explicitly select it.
+- **Recovery** — Review interrupted work and uncertain deliveries before resending. Reattach missing images. The Files view can undo eligible tracked changes after checking the current contents. The history retains up to 20 checkpoints per chat and 100 overall. Shell commands and other side effects cannot be undone this way.
+- **Chat search** — Ctrl+K indexes saved conversations on demand for queries of at least three characters. The local `gui-search.sqlite` file in the Pi agent directory contains plaintext user and assistant messages from the current branch of each chat. Tool blocks, thinking blocks and images are excluded. Text quoted inside a message is still searchable.
+- **Jobs** — Review job status and recent output, or send lines to a running shell. This is a line-based interface. A runtime restart ends the process.
+
+- **Navigation** — Ctrl+K (⌘K on macOS) opens the command palette. Search chats, start a project chat or open a settings page. Customize shortcuts in General.
+- **Composer** — Type `@` for paths, available skills and short excerpts from matching chats in the project. Text attachments, selected transcript text, job output and Git notes can be reviewed before sending. Text attachments stay in memory until sent or removed.
+- **Dictation** — System dictation works through the focused input where supported. The optional recording dialog requires a microphone and a separately running local server at `http://127.0.0.1:<port>/v1/audio/transcriptions` accepting multipart audio and returning JSON with a text field. The user chooses when to transcribe. No provider token is forwarded.
+- **Review** — In a trusted registered Git root with a commit, compare the working tree, staged or unstaged changes, or the last commit. Stage or unstage whole files, explicitly confirm a staged local commit, or open a worktree chat. There is no remote push action.
+- **Pi tools** — See [questions, approvals and plans](PACKAGES.md#questions-approvals-and-plans) for availability and limits. Session tools include checkpoints and background jobs when enabled by the preset.
+
 The GUI now runs `@earendil-works/pi-coding-agent` 1.9.1 in-process. The authoritative command
 catalog is regenerated from the installed SDK into [server/data/rpc-commands.json](server/data/rpc-commands.json)
 (**33 commands**, sections from `docs/rpc-commands.md`, schemas from `rpc-types.d.ts`) via

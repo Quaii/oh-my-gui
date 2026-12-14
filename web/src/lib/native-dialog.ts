@@ -10,10 +10,10 @@ export type NativeAnswer = {
   customInput?: string;
 };
 
-export function initialAnswers(questions: Question[]): NativeAnswer[] {
+export function initialAnswers(questions: Question[], preselect = true): NativeAnswer[] {
   return questions.map((question) => ({
     id: question.id,
-    selectedOptions: question.options[question.recommended ?? -1]
+    selectedOptions: preselect && question.options[question.recommended ?? -1]
       ? [question.options[question.recommended!].label]
       : [],
   }));

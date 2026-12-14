@@ -40,7 +40,8 @@ export async function deliverComposerDraft({
   call: (command: Record<string, unknown>) => Promise<{
     ok: boolean;
     error?: string;
-    data?: { sessionId?: string; sessionFile?: string; isStreaming?: boolean; isSettled?: boolean; isCompacting?: boolean; pendingMessageCount?: number };
+    queueWhenIdle?: boolean;
+    data?: { interruptedTurn?: unknown; sessionId?: string; sessionFile?: string; isStreaming?: boolean; isSettled?: boolean; isCompacting?: boolean; pendingMessageCount?: number; toolPolicy?: {proposal?: unknown}; pendingInteraction?: boolean };
   }>;
 }): Promise<"sent" | "wait"> {
   if (!canSend()) return "wait";
@@ -50,11 +51,14 @@ export async function deliverComposerDraft({
   if (!canSend()) return "wait";
   const state = status.data;
   if (queueOwner(bridge, state) !== owner) throw Error("The queued message belongs to a different chat.");
+  if (state.interruptedTurn) throw Error("The previous turn was interrupted. Review this chat before resuming.");
+  if (state.toolPolicy?.proposal || state.pendingInteraction) return "wait";
   if (!interrupt && (state.isSettled === false || state.isStreaming || state.isCompacting || (state.pendingMessageCount ?? 0) > 0)) return "wait";
   const images = draft.images.map(({ data, mimeType }) => ({ type: "image", data, mimeType }));
   if (interrupt && !state.isStreaming) throw Error("The agent finished. Resume to send as a new turn.");
   const response = await call({ type: interrupt ? "steer" : "prompt", message: draft.text,
-    expectedSession: state.sessionId, ...(images.length ? { images } : {}) });
+    queuedDraft: true, expectedSession: state.sessionId, ...(images.length ? { images } : {}) });
+  if (!response.ok && !interrupt && response.queueWhenIdle) return "wait";
   if (!response.ok) throw Error(response.error || "Pi did not accept the queued message.");
   return "sent";
 }

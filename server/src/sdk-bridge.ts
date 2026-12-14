@@ -40,12 +40,15 @@ import type { Feature } from "../../shared/presets.ts";
 import { createModelRuntime, providerStatuses } from "./providers.ts";
 import { customSessionDir } from "./sessions.ts";
 import { readControl } from "./control.ts";
-import { packagePaths, workspaceTools } from "./presets.ts";
+import { stopDelegate, approvalList, forgetApprovals, packagePaths, workspaceTools } from "./presets.ts";
+import { freebuffQuestionTools, type DesktopDialog } from "./questions.ts";
+import { freebuffWorkspaceTools } from "./freebuff-tools.ts";
 
 export type RpcRecord = Record<string, any>;
 
 export interface SdkBridgeOptions {
   cwd: string;
+  structuredQuestions?: boolean;
   /** Pi CLI-style launch flags, parsed by parseSdkLaunchArgs. */
   args?: string[];
 }
@@ -156,7 +159,7 @@ export class SdkBridge extends EventEmitter {
     if (this.#runtime || this.#disposed) throw new Error("already started");
     this.#options = parseSdkLaunchArgs(opts.args ?? []);
     this.#trustOverride = this.#options.approve;
-    this.protocolReady = this.#init().catch(error => {
+    this.protocolReady = this.#init(opts.structuredQuestions === true).catch(error => {
       this.#note("error", "Pi startup failed: " + (error instanceof Error ? error.message : String(error)));
       this.emit("event", { type: "bridge_error", message: String(error instanceof Error ? error.message : error) });
       this.emit("exit", { code: 1, signal: null });
@@ -164,7 +167,7 @@ export class SdkBridge extends EventEmitter {
     return this;
   }
 
-  async #init() {
+  async #init(structuredQuestions: boolean) {
     const o = this.#options;
     const agentDir = getAgentDir();
     this.#trustStore = new ProjectTrustStore(agentDir);
@@ -184,7 +187,11 @@ export class SdkBridge extends EventEmitter {
       const features = o.noExtensions ? [] : (await readControl()).features ?? [];
       const policy: ToolPolicy = { mode: features.includes("approvals") ? "ask" : "default", planning: false };
       const history = new FileHistory(runtimeAgentDir, cwd, manager.getSessionId(), manager.isPersisted() && features.includes("history"));
+      if (manager.isPersisted()) history.recover();
       const context = { removed: 0, reduced: 0 };
+      const { additionalExtensionPaths, desktopQuestions } = packagePaths(features, settingsManager, o, structuredQuestions);
+      const desktopDialog: DesktopDialog = (payload, signal) =>
+        this.#dialog(payload, { cancelled: true }, response => response, { signal });
       const services = await createAgentSessionServices({
         cwd,
         agentDir: runtimeAgentDir,
@@ -198,13 +205,23 @@ export class SdkBridge extends EventEmitter {
           },
         } : undefined,
         resourceLoaderOptions: {
-          ...packagePaths(features, settingsManager, o),
+          additionalExtensionPaths,
           // SDK sessions do not load the CLI built-ins automatically.
           extensionFactories: [
             { name: "codemode", factory: createCodemodeExtension(), replaceable: true, builtin: true },
             { name: "tool-search", factory: createToolSearchExtension(), replaceable: true, builtin: true },
             { name: "mcp", factory: createMcpExtension(), replaceable: true, builtin: true },
-            ...(o.noExtensions ? [] : [{ name: "workspace", factory: workspaceTools(features, policy, history, context, settingsManager) }]),
+            ...(o.noExtensions ? [] : [{
+              name: "workspace",
+              factory: workspaceTools(features, policy, history, context, settingsManager, additionalExtensionPaths,
+                desktopQuestions, desktopDialog, () => {
+                  const active = this.#session;
+                  const controls = active && this.#controls.get(active);
+                  if (!active || !controls || controls.policy !== policy || !active.settingsManager.isProjectTrusted())
+                    throw Error("Background jobs require the active trusted chat.");
+                  return { session: active, jobs: controls.jobs };
+                }),
+            }]),
           ],
           noExtensions: o.noExtensions,
           disabledBuiltinExtensions: o.noMcp ? ["mcp"] : undefined,
@@ -246,6 +263,10 @@ export class SdkBridge extends EventEmitter {
       }
       const created = await createAgentSessionFromServices({
         services,
+        customTools: o.noTools || o.noExtensions ? [] : [
+          ...(structuredQuestions ? freebuffQuestionTools(resourceLoader.getExtensions().extensions, desktopDialog) : []),
+          ...(o.noBuiltinTools ? [] : freebuffWorkspaceTools(resourceLoader.getExtensions().extensions, settingsManager)),
+        ],
         sessionManager: manager,
         sessionStartEvent,
         model,
@@ -257,6 +278,7 @@ export class SdkBridge extends EventEmitter {
       });
       const jobs = new BackgroundJobs(() => {
         if (this.#session === created.session && !this.#disposed) {
+          if (manager.isPersisted()) history.jobsChanged(jobs.running);
           this.emit("event", { type: "background_jobs", sessionId: created.session.sessionId, count: jobs.running });
         }
       });
@@ -306,7 +328,10 @@ export class SdkBridge extends EventEmitter {
 
   async #rebind() {
     const session = this.#runtime!.session;
-    if (this.#session && this.#session !== session) this.#controls.get(this.#session)?.jobs.stop();
+    if (this.#session && this.#session !== session) {
+      this.#controls.get(this.#session)?.jobs.stop();
+      this.#controls.get(this.#session)?.history.release();
+    }
     this.#unsubscribe?.();
     this.#session = session;
     this.#statsCache = this.#branchCache = undefined;
@@ -315,6 +340,9 @@ export class SdkBridge extends EventEmitter {
     // Subscribe before binding so session_start extension events reach the client.
     this.#unsubscribe = session.subscribe((event: any) => {
       this.lastActivity = Date.now();
+      if (event.type === "agent_start" || event.type === "agent_settled" || event.type === "tool_execution_end") {
+        this.#controls.get(session)?.history.track(event, session.sessionManager.isPersisted());
+      }
       if ((event.type === "message_update" || event.type === "message_start") && event.message.role === "assistant") {
         this.#live = event.message;
       } else if (event.type === "message_end" && event.message.role === "assistant") {
@@ -390,7 +418,7 @@ export class SdkBridge extends EventEmitter {
     ];
     const choice = await this.#dialog(
       {
-        method: "select", title: "Trust this project?",
+        method: "select", blockedKind: "permission", projectTrust: true, title: "Trust this project?",
         message: `${cwd} contains project resources (extensions, skills or settings) that can run code.`,
         options: choices.map(option => option.label), timeout: 300_000,
       },
@@ -438,13 +466,13 @@ export class SdkBridge extends EventEmitter {
     };
     return {
       select: (title: string, options: string[], opts: any) =>
-        this.#dialog({ method: "select", title, options, timeout: opts?.timeout }, undefined,
+        this.#dialog({ method: "select", title, options, timeout: opts?.timeout, blockedKind: opts?.blockedKind }, undefined,
           (r: any) => ("cancelled" in r && r.cancelled ? undefined : "value" in r ? r.value : undefined), opts),
       confirm: (title: string, message: string, opts: any) =>
-        this.#dialog({ method: "confirm", title, message, timeout: opts?.timeout }, false,
+        this.#dialog({ method: "confirm", title, message, timeout: opts?.timeout, blockedKind: opts?.blockedKind }, false,
           (r: any) => ("cancelled" in r && r.cancelled ? false : "confirmed" in r ? r.confirmed : false), opts),
       input: (title: string, placeholder: string, opts: any) =>
-        this.#dialog({ method: "input", title, placeholder, timeout: opts?.timeout }, undefined,
+        this.#dialog({ method: "input", title, placeholder, timeout: opts?.timeout, blockedKind: opts?.blockedKind }, undefined,
           (r: any) => ("cancelled" in r && r.cancelled ? undefined : "value" in r ? r.value : undefined), opts),
       notify: (message: string, type?: string) => fire({ method: "notify", message, notifyType: type }),
       onTerminalInput: () => () => {},
@@ -495,6 +523,7 @@ export class SdkBridge extends EventEmitter {
     if (session.isStreaming || session.isCompacting || session.pendingMessageCount || policy.planning) {
       throw new Error("Wait for Pi to finish and exit plan mode before changing permissions.");
     }
+    if (policy.mode !== mode) forgetApprovals(policy);
     policy.mode = mode as ToolMode;
     return { ...policy };
   }
@@ -507,9 +536,41 @@ export class SdkBridge extends EventEmitter {
     const kinds = policy && features.includes("background") ? jobs.available(session, policy) : [];
     switch (cmd.action) {
       case "status": break;
+      case "dismissInterrupted":
+        history.dismiss();
+        if (jobs.running) history.jobsChanged(jobs.running);
+        return {};
+      case "stopDelegate":
+        if (!policy) throw Error("No active delegate.");
+        stopDelegate(policy, String(cmd.id));
+        return {};
+      case "approvals":
+        if (!policy) return [];
+        if (cmd.revoke && typeof cmd.revoke === "string") {
+          const list = approvalList(policy, cmd.revoke);
+          this.emit("event", { type: "tool_policy_changed", sessionId: session.sessionId, toolPolicy: { ...policy } });
+          return list;
+        }
+        return approvalList(policy);
+      case "reviewTurn":
+        return history.reviewTurn(String(cmd.turn));
+      case "undoTurn":
+        if (!policy || policy.mode === "readOnly" || policy.planning || !session.isIdle || jobs.running ||
+            cmd.confirm !== true || !Array.isArray(cmd.ids)) throw Error("Wait for an idle, writable chat and confirm the preview.");
+        this.#restoring = true;
+        try { await history.undoTurn(String(cmd.turn), cmd.ids); } finally { this.#restoring = false; }
+        break;
       case "start":
         if (!policy || !kinds.includes(cmd.kind)) throw new Error("Job unavailable.");
         jobs.start(session, policy, cmd.kind, cmd.input, cmd.model);
+        break;
+      case "openShell":
+        if (!policy || !kinds.includes("bash")) throw Error("Shell unavailable.");
+        jobs.start(session, policy, "bash", "Interactive shell", undefined, "shell");
+        break;
+      case "shellInput":
+        if (!kinds.includes("bash")) throw Error("Shell unavailable.");
+        jobs.input(cmd.id, cmd.line);
         break;
       case "cancel":
         jobs.cancel(cmd.id);
@@ -628,6 +689,7 @@ export class SdkBridge extends EventEmitter {
       autoCompactionEnabled: session.autoCompactionEnabled,
       messageCount: session.messages.length,
       pendingMessageCount: session.pendingMessageCount,
+      pendingInteraction: this.#pendingUi.size > 0,
       // SDK extras the GUI displays (not part of the RPC state shape).
       ...(includePrompt ? { systemPrompt: session.systemPrompt } : {}),
       projectTrusted: session.settingsManager.isProjectTrusted(),
@@ -635,6 +697,8 @@ export class SdkBridge extends EventEmitter {
       activeToolNames: session.getActiveToolNames(),
       toolPolicy: this.toolPolicy,
       tasks: this.#branchCache.tasks,
+      interruptedTurn: this.#controls.get(session)?.history.interrupted,
+      interruptedJobs: this.#controls.get(session)?.history.interruptedJobs ?? 0,
       backgroundJobs: this.#controls.get(session)?.jobs.running ?? 0,
       sessionFeatures: this.#controls.get(session)?.features ?? [],
       contextUsage: this.#branchCache.usage,
@@ -672,13 +736,22 @@ export class SdkBridge extends EventEmitter {
     const runtime = this.#runtime!;
     this.lastActivity = Date.now();
     if (this.#restoring && !cmd.type?.startsWith("get_")) throw new Error("A file restore is in progress.");
+    const checkQueue = () => {
+      if (cmd.queuedDraft && (this.toolPolicy?.proposal || this.#pendingUi.size))
+        throw Error("Resolve the pending request before resuming the queue.");
+    };
     switch (cmd.type) {
       case "session_controls":
         return this.#sessionControls(session, cmd);
       case "prompt": {
+        checkQueue();
         const slash = /^\/([^\s/]+)/.exec(String(cmd.message || ""))?.[1];
         if (slash) {
           const catalog = await this.#handle({ type: "get_commands" });
+          if (cmd.planReviewId !== undefined && (!this.toolPolicy?.planning ||
+              (this.toolPolicy.proposal?.id ?? null) !== cmd.planReviewId ||
+              !catalog.commands.some((command: any) => command.name === "plan")))
+            throw Error("The plan changed. Review the current proposal.");
           if (!catalog.commands.some((command: any) => command.name === slash)) {
             const confirmed = await this.#dialog({
               method: "confirm", title: "Send as plain text?",
@@ -691,6 +764,7 @@ export class SdkBridge extends EventEmitter {
           }
         }
         // Respond after preflight admission, not after the run finishes (RPC parity).
+        checkQueue();
         return await new Promise((resolve, reject) => {
           let preflight = false;
           void session.prompt(cmd.message, {
@@ -700,10 +774,12 @@ export class SdkBridge extends EventEmitter {
             preflightResult: (disposition: any) => { preflight = true; resolve({ disposition }); },
           }).then(() => { if (!preflight) resolve({ disposition: "handled" }); }).catch((error: any) => {
             if (!preflight) reject(new Error(error?.message ?? String(error)));
+            else if (session === this.#session) this.#note("error", "Turn interrupted. " + (error?.message ?? String(error)));
           });
         });
       }
       case "steer":
+        checkQueue();
         return { disposition: await session.steer(cmd.message, cmd.images, { source: "rpc" }) };
       case "follow_up":
         return { disposition: await session.followUp(cmd.message, cmd.images, { source: "rpc" }) };
@@ -941,7 +1017,10 @@ export class SdkBridge extends EventEmitter {
   async stop(_graceMs = 4000) {
     if (this.#disposed) return;
     this.#disposed = true;
-    if (this.#session) this.#controls.get(this.#session)?.jobs.stop();
+    if (this.#session) {
+      this.#controls.get(this.#session)?.jobs.stop();
+      this.#controls.get(this.#session)?.history.release();
+    }
     this.#unsubscribe?.();
     this.#unsubscribe = null;
     for (const [, pending] of this.#pendingUi) pending.resolve({ cancelled: true });

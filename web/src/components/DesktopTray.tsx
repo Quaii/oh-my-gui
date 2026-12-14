@@ -3,10 +3,10 @@ import { useEffect, useState } from "react";
 import { Button } from "./ui/button";
 import { get, post } from "../lib/api";
 import { applyThemeImmediately, getTheme } from "../lib/theme";
-import { ArrowUpRight, Settings2 as Settings, LogOut, RefreshCw, Plus, MessageCircleQuestion } from "lucide-react";
+import { ArrowUpRight, Settings2 as Settings, LogOut, RefreshCw, Plus, MessageCircleQuestion, ShieldQuestion } from "lucide-react";
 import { Brand } from "./Brand";
 
-type Chat = { key?: string; path?: string; name: string; waiting?: boolean; cwd?: string };
+type Chat = { key?: string; path?: string; name: string; waiting?: boolean; waitingKind?: string; cwd?: string };
 type TrayData = { recent: Chat[]; running: Chat[] };
 export function DesktopTray() {
   const [data, setData] = useState<TrayData | null>(null),
@@ -76,7 +76,8 @@ export function DesktopTray() {
   const waiting = data?.running.filter(chat => chat.waiting) ?? [];
   const active = data?.running.filter(chat => !chat.waiting) ?? [];
   const groups = [
-    { title: "Needs input", list: waiting },
+    { title: "Needs approval", list: waiting.filter(chat => chat.waitingKind === "permission") },
+    { title: "Needs an answer", list: waiting.filter(chat => chat.waitingKind !== "permission") },
     { title: "Running", list: active },
     { title: "Recent chats", list: data?.recent || [] },
   ];
@@ -116,7 +117,8 @@ export function DesktopTray() {
             {list.map(chat => {
               const project = chat.cwd?.split(/[\\/]/).filter(Boolean).pop();
               return <button key={chat.key || chat.path} disabled={busy} onClick={() => action("chat", chat)} title={chat.name}>
-                {chat.waiting ? <MessageCircleQuestion className="size-4 shrink-0 text-primary" /> :
+                {chat.waitingKind === "permission" ? <ShieldQuestion className="size-4 shrink-0 text-primary" /> :
+                  chat.waiting ? <MessageCircleQuestion className="size-4 shrink-0 text-primary" /> :
                   <span className={title === "Running" ? "tray-running-dot" : "tray-chat-dot"} />}
                 <span className="min-w-0">
                   <span className="block truncate">{chat.name}</span>

@@ -9,7 +9,8 @@ export const DEFAULT_TOOLS = ['read', 'bash', 'edit', 'write'] as const;
 // Per-session SDK tool-call policy. Independent of project trust and tool selection.
 export const toolModes = { request: 'Request permission', ask: 'Auto mode', default: 'Full access', readOnly: 'Read only' } as const;
 export type ToolMode = keyof typeof toolModes;
-export type ToolPolicy = { mode: ToolMode; planning: boolean };
+export type PlanProposal = { id: string; title: string; steps: string[] };
+export type ToolPolicy = { mode: ToolMode; planning: boolean; proposal?: PlanProposal; rememberedCount?: number };
 
 export type TrustDefault = 'ask' | 'always' | 'never';
 export function trustDefault(value: unknown): TrustDefault | null {

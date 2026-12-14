@@ -1,5 +1,6 @@
 import { localMessage, useLanguage, tr } from "@/lib/language";
 import {LanguagePicker} from "../components/LanguagePicker";
+import {ShortcutSettings} from "../components/WorkspaceCommands";
 import {SurfaceSettings} from "../components/settings/AppearanceEditor";
 import { Notice } from "../components/ui/feedback";
 import {SettingsFilter} from "@/components/settings/SettingsHeading";
@@ -367,6 +368,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
                 <LanguagePicker/>
               </section>
               <SurfaceSettings/>
+              <ShortcutSettings/>
               {isDesktopHost() && <DesktopNotificationSettings/>}
               <ConfigList settings={settings.filter(s=>["enableAnalytics","notices.cacheMisses","notices.cacheWarming","notices.compactionCosts","notices.reasoningDrops","warnings.anthropicExtraUsage"].includes(s.key))} onSave={save} onReset={reset}/>
             </div>

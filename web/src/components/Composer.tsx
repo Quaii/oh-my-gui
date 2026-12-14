@@ -1,43 +1,40 @@
 import { localMessage, tr } from "@/lib/language";
 import { draftImagesFor, rememberImages } from "../lib/use-composer-queue";
 import { PermissionControl } from "./PermissionControl";
+import { ComposerAnchor } from "./ComposerMenu";
+import { PlanReview } from "./PlanReview";
+import { QueuedMessages } from "./QueuedMessages";
 
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@/components/ui/dropdown-menu";
 import { ContextUsage } from "./ContextUsage";
-import { Attachment, AttachmentContent, AttachmentTitle, AttachmentDescription, AttachmentMedia, AttachmentActions, AttachmentAction } from "@/components/ui/attachment";
-import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
+import { VoiceInput } from "./VoiceInput";
+import { useComposerContext, readDocument, textFileTypes } from "./ComposerContext";
+import { useComposerSuggestions, type SessionRef } from "./ComposerMentions";
+import { ComposerAttachments, readImage } from "./ComposerAttachments";
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type SetStateAction } from "react";
 import { PromptBox } from "@/components/ui/prompt-box";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import type { ChatState } from "../lib/store";
-import { Brain, ChevronDown, ListPlus, Paperclip, Search, X } from "lucide-react";
+import { Brain, ChevronDown, Pencil, Square, Paperclip, X } from "lucide-react";
 import type { DraftImage } from "../lib/composer-queue";
 import type { ComposerQueue } from "../lib/use-composer-queue";
-import { QueuedMessages } from "./QueuedMessages";
+import { ComposerStatus, type ComposerReports } from "./ComposerStatus";
 import { ChatModelPicker, type ChatModelOption } from "./ChatModelPicker";
 
-type SessionTask = { id: number; subject: string; status: "pending" | "in_progress" | "completed" };
-
-function SessionTasks({ tasks }: { tasks: SessionTask[] }) {
-  const completed = tasks.filter(task => task.status === "completed").length;
-  const active = tasks.find(task => task.status === "in_progress");
-  return (
-    <details className="composer-queue px-3 py-1 text-xs text-muted-foreground">
-      <summary className="cursor-pointer truncate py-1 hover:text-foreground">
-        {tr("Tasks ·")} {completed} {tr("of")} {tasks.length} {tr("complete")}{active && " · " + active.subject}
-      </summary>
-      <ul className="max-h-[min(20dvh,10rem)] space-y-1 overflow-y-auto py-1">
-        {tasks.map(task => <li key={task.id} className="flex items-start gap-2">
-          <span className="w-16 shrink-0">{task.status === "completed" ? tr("Done") : task.status === "in_progress" ? tr("Working") : tr("Pending")}</span>
-          <span className="min-w-0 text-foreground [overflow-wrap:anywhere]">{task.subject}</span>
-        </li>)}
-      </ul>
-    </details>
-  );
+export interface ComposerEditor {
+  begin(user: any, text: string): void;
 }
 
+type HistoryEdit = { user: any; text: string; images: DraftImage[]; leaf?: string };
+
 export interface ComposerProps {
+  reports: ComposerReports;
+  interactionAnchor: (node: HTMLDivElement | null) => void;
   chat: ChatState;
+  sessions: SessionRef[];
+  projects: { id: string; path: string }[];
+  cwd: string;
   stats?: any;
   commands: any[];
   models: ChatModelOption[];
@@ -45,14 +42,15 @@ export interface ComposerProps {
   onModelVisibilityChange: (hidden: string[]) => void;
   thinkingLevels: string[];
   onSend: (text: string, images: any[]) => Promise<boolean>;
+  onPlanCommand: (command: string) => Promise<boolean>;
   onAbort: () => void;
   queue: ComposerQueue;
   onModelChange: (provider: string, id: string) => void;
+  onCompact: () => Promise<unknown>;
   onThinkingChange: (level: string) => void;
   onSlash: (name: string) => void;
-  /** Text pushed in from "edit and resend"; n increments to force a reset. */
-  seed?: { text: string; n: number } | null;
-  onSeedConsumed?: () => void;
+  editorRef?: React.Ref<ComposerEditor>;
+  onReplay: (user: any, text: string, edit: HistoryEdit) => Promise<boolean>;
 }
 
 
@@ -66,26 +64,32 @@ function draftKey(key: string | null | undefined) {
 }
 
 export function Composer(props: ComposerProps) {
-  const { chat, commands, models, thinkingLevels, onSend, onAbort, queue } = props;
+  const { chat, models, thinkingLevels, onSend, onAbort, queue } = props;
   const [submitting,setSubmitting]=useState(false);
+  const [reading, setReading] = useState(false);
   const [permissionsPending,setPermissionsPending]=useState(false);
+  const [compacting, setCompacting] = useState(false);
+  const anchor = useRef<HTMLDivElement>(null);
   const [draftText, setDraftText] = useState("");
   const [draftImages, setDraftImages] = useState<DraftImage[]>(() => draftImagesFor(draftKey(chat.state?.sessionId ? "session:" + chat.state.sessionId : chat.key) ?? ""));
-  const editId = queue.editing?.id;
-  const text = queue.editing?.text ?? draftText;
-  const images = queue.editing?.images ?? draftImages;
+  const [historyEdit, setHistoryEdit] = useState<HistoryEdit | null>(null);
+  const editId = historyEdit ? "history" : queue.editing?.id;
+  const text = historyEdit?.text ?? queue.editing?.text ?? draftText;
+  const images = historyEdit?.images ?? queue.editing?.images ?? draftImages;
   function setText(next: SetStateAction<string>) {
-    if (!editId) setDraftText(next);
+    if (historyEdit) setHistoryEdit(item => item && ({ ...item, text: typeof next === "function" ? next(item.text) : next }));
+    else if (!editId) setDraftText(next);
     else queue.updateEdit(editId, item => ({ ...item, text: typeof next === "function" ? next(item.text) : next }));
   }
   function setImages(next: SetStateAction<DraftImage[]>) {
-    if (!editId) setDraftImages(next);
+    if (historyEdit) setHistoryEdit(item => item && ({ ...item, images: typeof next === "function" ? next(item.images) : next }));
+    else if (!editId) setDraftImages(next);
     else queue.updateEdit(editId, item => ({ ...item, images: typeof next === "function" ? next(item.images) : next }));
   }
   const [notice, setNotice] = useState<string | null>(null);
   const [extensionBackup, setExtensionBackup] = useState<string | null>(null);
   const editorEvent = useRef<string | null>(null);
-  const [palette, setPalette] = useState<{ open: boolean; index: number }>({ open: false, index: 0 });
+  const [dragging, setDragging] = useState(false);
   const [thinkOpen, setThinkOpen] = useState(false);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -94,10 +98,19 @@ export function Composer(props: ComposerProps) {
   latestDraft.current = draftText;
 
   const st = chat.state;
-  const running = !!st?.isStreaming || chat.running;
+  const running = !!st?.isStreaming || chat.running || st?.isSettled === false;
+  const blocked = !!(chat.dialogs.length || st?.toolPolicy?.proposal);
+  const busy = running || submitting || !!st?.isCompacting || !!st?.pendingMessageCount || blocked ||
+    !!queue.sendingId || queue.items.length > 0;
+  const enqueue = !editId && busy;
   const model = st?.model;
   const key = draftKey(chat.state?.sessionId ? "session:" + chat.state.sessionId : chat.key);
   const legacyKey = draftKey(chat.key);
+  const context = useComposerContext(key, chat.loaded && st?.sessionId ? chat.key : null, !!editId, setNotice, () => taRef.current?.focus());
+  const suggestions = useComposerSuggestions(props, taRef, text, setText, context.review, !!editId);
+  const disabled = compacting || permissionsPending || !chat.loaded || !st?.sessionId || (!!historyEdit && submitting);
+  const hasDraft = !!text.trim() || !!images.length || context.hasContext;
+  const showStop = running && !hasDraft && !editId;
   useEffect(() => { if (key) rememberImages(key, draftImages); }, [draftImages, key]);
 
   /* ---- per-thread draft persistence (spec §2.3 / §6.2) ---- */
@@ -115,7 +128,7 @@ export function Composer(props: ComposerProps) {
       setDraftText("");
     }
     setExtensionBackup(null);
-    setPalette({ open: false, index: 0 });
+    suggestions.close();
     return () => {
       if (saveTimer.current) window.clearTimeout(saveTimer.current);
       try {
@@ -143,12 +156,26 @@ export function Composer(props: ComposerProps) {
     if (editId) taRef.current?.focus();
   }, [editId]);
 
-  useEffect(() => {
-    if (!props.seed) return;
-    setDraftText(props.seed.text);
-    props.onSeedConsumed?.();
-    requestAnimationFrame(() => taRef.current?.focus());
-  }, [props.seed?.n]);
+  useImperativeHandle(props.editorRef, () => ({
+    begin(user, text) {
+      if (editId || busy || reading || disabled) {
+        setNotice(tr("Finish the current edit or pending messages first."));
+        return;
+      }
+      const images = Array.isArray(user.content) ? user.content.filter((part: any) => part.type === "image") : [];
+      setHistoryEdit({ user, text, images, leaf: st?.leafId });
+      suggestions.close();
+      requestAnimationFrame(() => taRef.current?.setSelectionRange(text.length, text.length));
+    },
+  }));
+
+  function cancelEdit() {
+    if (reading || (historyEdit && submitting)) return;
+    if (historyEdit) setHistoryEdit(null);
+    else queue.finishEdit(false);
+    suggestions.close();
+    taRef.current?.focus();
+  }
 
   useEffect(() => {
     const update = chat.editorUpdate;
@@ -164,28 +191,42 @@ export function Composer(props: ComposerProps) {
     return () => window.clearTimeout(t);
   }, [notice]);
 
-  const slashMatches = useMemo(() => {
-    if (editId || !text.startsWith("/")) return [];
-    const q = text.slice(1).toLowerCase();
-    return commands
-      .filter((c) => c.name.toLowerCase().includes(q) || (c.aliases ?? []).some((a: string) => a.includes(q)))
-      .slice(0, 12);
-  }, [text, commands, editId]);
-
-  useEffect(() => {
-    setPalette((p) => ({ ...p, open: text.startsWith("/") && slashMatches.length > 0, index: 0 }));
-  }, [text, editId]);
-
   const submit = useCallback(
     (value?: string) => {
-      const prompt = (value ?? text).trim();
+      const message = (value ?? text).trim();
+      if (context.hasContext && /^\/[^\s/]+(?:\s|$)/.test(message)) {
+        setNotice(tr("Send slash commands separately from text attachments."));
+        return;
+      }
+      const prompt = context.compose(message);
       if (!prompt && images.length === 0) return;
-      if (submitting || permissionsPending || !chat.loaded || !st?.sessionId) return;
+      if (reading || disabled) return;
+      if (historyEdit) {
+        if (busy) {
+          setNotice(tr("Wait for the current turn to finish before resending."));
+          return;
+        }
+        setSubmitting(true);
+        void props.onReplay(historyEdit.user, message, historyEdit).then(ok => {
+          if (ok) setHistoryEdit(null);
+          else setNotice(tr("The conversation changed. Your edit is still here."));
+        }).catch(() => setNotice(tr("Couldn’t resend. Check the conversation before retrying.")))
+          .finally(() => setSubmitting(false));
+        return;
+      }
       if (editId) {
+        if (queue.editing?.missingImages && !images.length) {
+          setNotice(tr("Reattach the missing images before saving."));
+          return;
+        }
         queue.finishEdit(true);
         return;
       }
-      if (running || queue.items.length) {
+      if (blocked && /^\/plan(?:\s|$)/.test(message)) {
+        setNotice(tr("Use the plan review controls after responding to any pending questions."));
+        return;
+      }
+      if (enqueue) {
         if (!queue.add(prompt, images)) return;
       } else {
         setSubmitting(true);
@@ -195,185 +236,184 @@ export function Composer(props: ComposerProps) {
         }).finally(() => setSubmitting(false));
       }
       latestDraft.current = "";
+      context.clear();
+      suggestions.close();
       if (key) rememberImages(key, []);
       setDraftText("");
       setDraftImages([]);
-      setPalette({ open: false, index: 0 });
       if (key) {
         try {
           localStorage.removeItem(key);
         } catch {}
       }
     },
-    [text, images, onSend, key, running, submitting, permissionsPending, editId, queue, chat.loaded, st?.sessionId]
+    [text, images, onSend, key, busy, enqueue, blocked, disabled, editId, queue, reading, context, suggestions, historyEdit, props.onReplay]
   );
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     // never swallow IME composition keys
     if (e.nativeEvent.isComposing) return;
+    if (suggestions.onKeyDown(e)) return;
     if (editId && e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      queue.finishEdit(false);
+      cancelEdit();
       return;
     }
-    if ((running || editId) && !palette.open && e.key === "Enter" && !e.shiftKey) {
+    if ((enqueue || editId) && e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       if (!e.repeat) submit();
       return;
     }
-    if (!palette.open) return;
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      setPalette((p) => ({ ...p, index: (p.index + 1) % slashMatches.length }));
-      return;
-    }
-    if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setPalette((p) => ({ ...p, index: (p.index - 1 + slashMatches.length) % slashMatches.length }));
-      return;
-    }
-    if (e.key === "Tab" || e.key === "Enter") {
-      e.preventDefault();
-      e.stopPropagation();
-      const cmd = slashMatches[palette.index];
-      if (cmd) {
-        setText(`/${cmd.name} `);
-        setPalette({ open: false, index: 0 });
-        taRef.current?.focus();
-      }
-      return;
-    }
-    if (e.key === "Escape") {
-      e.preventDefault();
-      setPalette({ open: false, index: 0 });
-    }
   }
 
   async function attach(files: FileList | null) {
-    if (!files) return;
-    const next: any[] = [];
-    for (const f of Array.from(files)) {
-      if (images.length + next.length >= MAX_IMAGES) {
-        setNotice(`up to ${MAX_IMAGES} images per message`);
-        break;
+    if (!files?.length || reading || disabled) return;
+    const selected = Array.from(files);
+    if (fileRef.current) fileRef.current.value = "";
+    setReading(true);
+    const next: DraftImage[] = [];
+    for (const f of selected) {
+      try {
+        if (!f.type.startsWith("image/")) {
+          if (editId) setNotice(tr("Finish editing the message first."));
+          else context.add(await readDocument(f));
+          continue;
+        }
+        if (images.length + next.length >= MAX_IMAGES) {
+          setNotice(`up to ${MAX_IMAGES} images per message`);
+          continue;
+        }
+        if (f.size > MAX_BYTES) {
+          setNotice(`${f.name}: over ${MAX_BYTES / 1024 / 1024} MB`);
+          continue;
+        }
+        next.push(await readImage(f));
+      } catch (error) {
+        setNotice(f.name + " · " + (error instanceof TypeError ? tr("Choose a UTF-8 text file.") : error instanceof Error ? error.message : tr("Couldn’t read this file.")));
       }
-      if (!f.type.startsWith("image/")) {
-        setNotice(`${f.name}: only images can be attached`);
-        continue;
-      }
-      if (f.size > MAX_BYTES) {
-        setNotice(`${f.name}: over ${MAX_BYTES / 1024 / 1024} MB`);
-        continue;
-      }
-      const buf = await f.arrayBuffer();
-      let bin = "";
-      const bytes = new Uint8Array(buf);
-      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-      next.push({ type: "image", data: btoa(bin), mimeType: f.type, name: f.name, size: f.size });
     }
     if (next.length) setImages((prev) => [...prev, ...next].slice(0, MAX_IMAGES));
-    if (fileRef.current) fileRef.current.value = "";
+    setReading(false);
+    requestAnimationFrame(() => taRef.current?.focus());
   }
 
   const chip = "composer-chip";
-  const menu =
-    "composer-menus absolute bottom-full left-0 z-40 mb-2 overflow-hidden rounded-xl border border-border bg-popover elevate";
+  const attachmentLabel = editId ? tr("Attach images") : tr("Attach images or text files");
 
   return (
-    <div className="w-full">
-      {palette.open && (
-        <div className="mb-2 overflow-hidden rounded-xl border border-border bg-popover elevate">
-          <div className="label-cap px-3 pt-2 pb-1">{tr("commands")}</div>
-          <div className="max-h-64 overflow-auto pb-1">
-            {slashMatches.map((c, i) => (
-              <button
-                key={c.name}
-                onMouseEnter={() => setPalette((p) => ({ ...p, index: i }))}
-                onClick={() => {
-                  setText(`/${c.name} `);
-                  setPalette({ open: false, index: 0 });
-                  taRef.current?.focus();
-                }}
-                className={`flex w-full items-center gap-3 px-3 py-1.5 text-left transition-colors t-fast ${
-                  i === palette.index ? "bg-ink-750" : ""
-                }`}
-              >
-                <span className="font-mono text-[12.5px] text-accent-300">/{c.name}</span>
-                <span className="truncate text-[12.5px] text-fog-400">{c.description}</span>
-                {c.input?.hint && (
-                  <span className="ml-auto shrink-0 font-mono text-xs text-muted-foreground">{c.input.hint}</span>
-                )}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
+    <div className="composer-stack relative w-full">
       {extensionBackup !== null && !editId && <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">{tr("Pi updated the draft.")}<button className="underline" onClick={() => { setDraftText(extensionBackup); setExtensionBackup(null); }}>{tr("Undo")}</button><button className="ml-auto" aria-label={tr("Dismiss draft update")} onClick={() => setExtensionBackup(null)}><X className="size-3" /></button></div>}
       {notice && (
-        <div className="mb-2 rounded-md border-0 bg-primary/10 px-2.5 py-1 text-xs text-primary">
+        <div role="status" className="workspace-floating-surface mb-2 px-3 py-2 text-xs">
           {localMessage(notice)}
         </div>
       )}
 
-      {images.length>0&&<div className="mb-3 flex flex-wrap gap-2">{images.map((img,i)=><Attachment key={i} size="sm"><AttachmentMedia variant="image"><img src={`data:${img.mimeType};base64,${img.data}`} alt={img.name || tr("Attachment")} className="size-full object-cover"/></AttachmentMedia><AttachmentContent><AttachmentTitle>{img.name || tr("Image")}</AttachmentTitle><AttachmentDescription>{Math.round((img.size || 0)/1024)} {tr("KB · ready")}</AttachmentDescription></AttachmentContent><AttachmentActions><AttachmentAction aria-label={`Remove ${img.name || "attachment"}`} onClick={()=>setImages(p=>p.filter((_,j)=>j!==i))}><X className="size-3"/></AttachmentAction></AttachmentActions></Attachment>)}</div>}
-
-      {st && st.tasks?.length > 0 && <SessionTasks key={st.sessionId} tasks={st.tasks} />}
-      {chat.statuses.plan && <div role="status" className="px-3 py-1 text-xs text-muted-foreground">{chat.statuses.plan} {tr("· Send /plan to exit")}</div>}
-      {!!chat.state?.pendingMessageCount && <div className="composer-queue-status" role="status">
-        {chat.state.pendingMessageCount} {tr("pending in Pi")}
+      {context.view}
+      <ComposerStatus chat={chat} reports={props.reports} running={running} />
+      {st?.toolPolicy?.planning && <div className="composer-plan-slot" hidden={!!chat.dialogs.length}>
+        <PlanReview key={st.toolPolicy.proposal?.id ?? st.sessionId} policy={st.toolPolicy}
+          disabled={disabled || running || st.isSettled === false || submitting || !!queue.sendingId || !!editId}
+          onCommand={command => {
+            if (command === "/plan" && queue.items.length) queue.pause();
+            return props.onPlanCommand(command);
+          }} />
       </div>}
-      <QueuedMessages queue={queue} running={running} />
-      {editId && <div className="queued-edit-actions">
-        <span>{tr("Editing queued message")}</span>
-        <Button variant="ghost" size="xs" onClick={() => queue.finishEdit(false)}>{tr("Cancel")}</Button>
-        <Button variant="secondary" size="xs" disabled={!text.trim() && images.length === 0} onClick={() => submit()}>{tr("Save")}</Button>
-      </div>}
+      <div ref={props.interactionAnchor} className="composer-interactions empty:hidden" />
+      <QueuedMessages queue={queue} running={!!st?.isStreaming} pending={st?.pendingMessageCount ?? 0}
+        blocked={blocked} focusEditor={() => taRef.current?.focus()} />
+      <ComposerAnchor.Provider value={anchor}>
+      {suggestions.menu}
+      <div ref={anchor}>
       <PromptBox
+          submitMode={historyEdit ? "resend" : editId ? "save" : enqueue ? "queue" : "send"}
+          attachments={<>
+            {editId && <div role="status" className="mx-3 mt-3 flex min-w-0 items-center gap-2 rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">
+              <Pencil className="size-3.5" />
+              <span className="flex-1">{historyEdit ? tr("Editing message") : tr("Editing queued message")}</span>
+              <Button variant="ghost" size="xs" disabled={reading || (!!historyEdit && submitting)} onClick={cancelEdit}>
+                {tr("Cancel")}
+              </Button>
+            </div>}
+            <ComposerAttachments key={editId ?? "draft"} items={context.items} images={images} reading={reading}
+            remove={context.remove} edit={context.edit} removeImage={index => setImages(prev => prev.filter((_, i) => i !== index))} /></>}
+          data-dragging-files={dragging || undefined}
+          onDragOver={event => {
+            if (!event.dataTransfer.types.includes("Files")) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = disabled || reading ? "none" : "copy";
+            setDragging(!disabled && !reading);
+          }}
+          onDragLeave={event => {
+            if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false);
+          }}
+          onDrop={event => {
+            setDragging(false);
+            if (!event.dataTransfer.types.includes("Files")) return;
+            event.preventDefault();
+            void attach(event.dataTransfer.files);
+          }}
           trailingActions={<>
-            <ContextUsage usage={props.stats?.contextUsage ?? st?.contextUsage} stats={props.stats}/>
-            {running && !editId && (text.trim() || images.length > 0) && <Tooltip>
+            <VoiceInput key={editId ?? "draft"} disabled={disabled || submitting} onText={value => {
+              setText(previous => previous + (previous && !/\s$/.test(previous) ? " " : "") + value);
+              taRef.current?.focus();
+            }} />
+            <ContextUsage usage={st?.contextUsage ?? props.stats?.contextUsage} stats={props.stats}
+              compacting={compacting || !!st?.isCompacting}
+              disabled={disabled || running || submitting || !!queue.items.length || !!chat.dialogs.length || !!st?.toolPolicy?.proposal}
+              onCompact={async () => {
+                setCompacting(true);
+                try { await props.onCompact(); } finally { setCompacting(false); }
+              }} />
+            {running && !showStop && <Tooltip>
               <TooltipTrigger asChild>
-                <Button variant="ghost" size="icon-sm" aria-label={tr("Queue message")} disabled={permissionsPending || submitting} onClick={() => submit()}>
-                  <ListPlus className="size-4" />
+                <Button variant="ghost" size="icon-sm" aria-label={tr("Stop")} onClick={onAbort}>
+                  <Square className="size-3.5" fill="currentColor" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>{tr("Queue message")}</TooltipContent>
+              <TooltipContent>{tr("Stop")}</TooltipContent>
             </Tooltip>}
           </>}
-        disabled={permissionsPending || !chat.loaded || !st?.sessionId}
+        disabled={disabled || reading}
         value={text}
         onValueChange={setText}
         onSubmit={(prompt, effort) => {
-          if (!editId && !running && !queue.items.length && effort && effort.id !== st?.thinkingLevel) props.onThinkingChange(effort.id);
+          if (!editId && !enqueue && effort && thinkingLevels.includes(effort.id) && effort.id !== st?.thinkingLevel) props.onThinkingChange(effort.id);
           submit(prompt);
         }}
-        hasContent={images.length>0}
-        status={running || submitting ? "streaming" : "idle"}
+        hasContent={images.length>0 || context.hasContext}
+        status={showStop ? "streaming" : "idle"}
         onStop={onAbort}
-        efforts={thinkingLevels.length<2 ? [] : thinkingLevels.slice(Math.max(0, thinkingLevels.indexOf(st?.thinkingLevel ?? "Default"))).map((l) => ({ id: l, label: l }))}
-        placeholder={editId ? tr("Edit queued message…") : running ? tr("Queue a follow-up…") : tr("Give Pi a task, or ask a question…")}
+        efforts={enqueue || editId || thinkingLevels.length<2 ? [] : thinkingLevels.slice(Math.max(0, thinkingLevels.indexOf(st?.thinkingLevel ?? "Default"))).map((l) => ({ id: l, label: l }))}
+        placeholder={historyEdit ? tr("Edit message…") : editId ? tr("Edit queued message…") : enqueue ? tr("Queue a follow-up…") : tr("Ask Pi a question or type @ to add context…")}
         hint={null}
         inputRef={taRef as any}
         inputProps={{
           onKeyDown,
-          "aria-label": editId ? "Edit queued message" : "Message Pi",
+          ...suggestions.inputProps,
+          onPaste(event) {
+            if (event.clipboardData.files.length) {
+              event.preventDefault();
+              void attach(event.clipboardData.files);
+            } else context.onPaste(event);
+          },
+          "aria-label": historyEdit ? "Edit message" : editId ? "Edit queued message" : "Message Pi",
         }}
         actions={
           <>
             <Tooltip>
               <TooltipTrigger asChild>
-                <button onClick={() => fileRef.current?.click()} className={chip} aria-label={tr("Attach images")}>
+                <button disabled={disabled || reading} onClick={() => fileRef.current?.click()} className={chip} aria-label={attachmentLabel}>
                   <Paperclip className="size-3" />
                 </button>
               </TooltipTrigger>
-              <TooltipContent side="top">{tr("Attach images")}</TooltipContent>
+              <TooltipContent side="top">{attachmentLabel}</TooltipContent>
             </Tooltip>
             <input
               ref={fileRef}
               type="file"
-              accept="image/*"
+              accept={editId ? "image/*" : "image/*," + textFileTypes}
               multiple
               hidden
               onChange={(e) => attach(e.target.files)}
@@ -384,12 +424,15 @@ export function Composer(props: ComposerProps) {
             {thinkingLevels.length>1 && <DropdownMenu open={thinkOpen} onOpenChange={setThinkOpen}><DropdownMenuTrigger asChild><button className={chip} aria-label={`Thinking level: ${st?.thinkingLevel ?? "Default"}`}><Brain className="size-3.5"/><span>{st?.thinkingLevel ?? tr("Default")}</span><ChevronDown className="size-3"/></button></DropdownMenuTrigger><DropdownMenuContent side="top" align="start" className="w-52 rounded-2xl p-2"><DropdownMenuLabel className="px-3 pb-2 pt-1 text-xs font-medium text-muted-foreground">{tr("Thinking level")}</DropdownMenuLabel><DropdownMenuRadioGroup value={st?.thinkingLevel || ""} onValueChange={props.onThinkingChange}>{thinkingLevels.map(level=><DropdownMenuRadioItem key={level} value={level} className="min-h-9 rounded-lg text-[13px] capitalize">{level}</DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu>}
 
             <PermissionControl key={chat.key} chatKey={chat.key} sessionId={st?.sessionId} policy={st?.toolPolicy}
-              running={running} projectTrusted={st?.projectTrusted} override={st?.trustOverride} onPendingChange={setPermissionsPending}/>
+              canPlan={st?.sessionFeatures?.includes("planning")} onCommand={command => st?.toolPolicy?.planning ? props.onPlanCommand(command) : onSend(command, [])}
+              running={running || compacting || st?.isSettled === false || submitting || !!queue.items.length} projectTrusted={st?.projectTrusted} override={st?.trustOverride} onPendingChange={setPermissionsPending}/>
           </>
         }
       />
 
 
+      </div>
+      </ComposerAnchor.Provider>
     </div>
   );
 }
