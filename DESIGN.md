@@ -30,16 +30,16 @@ There are three distinct surface roles. Do not turn them into a single universal
 
 | Role | Current treatment | Where it belongs |
 | --- | --- | --- |
-| Canvas and navigation | Theme background; sidebar solid by default | App shell, conversation background, navigation |
+| Canvas and navigation | Full workspace background with floating navigation by default | App shell, conversation background, navigation |
 | Ordinary cards | Solid `--sidebar` by default; optional translucent-card preference | Home, settings groups, appearance choices, usage cards |
 | Floating surfaces | Restrained tinted transparency and backdrop blur | Breadcrumbs, toolbar buttons, context cards, response actions, changed files, editor card |
 
 `glass` controls menus/popovers/dialogs and related overlays, defaults **on**. `glassCards` controls
-ordinary cards, defaults **off**. `translucentSidebar` defaults **off**. Floating workspace surfaces are
+ordinary cards, defaults **off**. `translucentSidebar` controls the full-height sidebar and defaults **off**. Floating workspace surfaces are
 intentional product treatments with their own selectors; they are not all governed by `glassCards`.
 Do not make ordinary cards brighter to contrast with the background, or enable glass globally as a fix.
 
-The shared `.workspace-floating-surface` treatment is background mixed at 58% with transparent,
+The shared `.workspace-floating-surface` treatment is background mixed at 74% with transparent,
 28px backdrop blur and saturation 1.1. Changed files and compaction summaries use this same class
 as the GitHub and Session cards, without a separate sidebar tint. It normally has a 12px
 radius; the editor card explicitly uses 14px. General menu glass uses its own 24px blur treatment;
@@ -106,8 +106,8 @@ layout actually needs it.
 
 | Element | Current geometry |
 | --- | --- |
-| Desktop sidebar | 264px expanded, 64px collapsed; full-height, no floating outer border |
-| Main floating panel | Radius follows the shared panel token, default 18px |
+| Desktop sidebar | 264px expanded, 64px collapsed. Floating navigation has a 12px gutter around all four sides. |
+| Floating panel | Sidebar or main panel. The selected panel uses the shared panel radius, default 18px. |
 | Chat, editor and Settings toolbars | Shared toolbar height, inset and control size |
 | Breadcrumb | 36px high with the shared toolbar inset on each side |
 | Context cards | Equal 16px padding on every side; 12px stack gap; no shared background behind cards |
@@ -159,6 +159,12 @@ Home is a single-view dashboard showing up to three recent projects, three recen
 work from saved state. Keep it compact instead of adding a long feed. Home never mounts the Task plan,
 GitHub, Session or Agents floating cards. New project uses the same restrained sidebar-colored surface
 as other ordinary actions; no decorative multicolor folder illustration.
+
+The experiment defaults to **Sidebar** in Appearance → Sidebar theme → Floating panel.
+A single canvas covers the window, including the gutters. Navigation uses the shared floating
+tint and blur with the sidebar palette. The glass samples only the workspace. High contrast and
+reduced transparency use a solid tint. **Main panel** restores canvas clipping, full-height
+navigation and the previous backdrop preferences. Both layouts keep the same renderer mounted.
 
 Settings uses the same sidebar and floating-panel language as chat. Back sits directly below the
 sidebar brand, search sits on the left of the floating toolbar, and restart stays on the right.

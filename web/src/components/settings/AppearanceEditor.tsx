@@ -27,6 +27,7 @@ export function AppearanceEditor() {
  useEffect(()=>{const sync=()=>setA(getAppearance());window.addEventListener("omp:appearance",sync);return()=>window.removeEventListener("omp:appearance",sync)},[]);
  const base=APP_THEMES.find(t=>t.value===getTheme()) || APP_THEMES[0];
  const update=(change:Partial<CustomAppearance>)=>{try{saveAppearance({...getAppearance(),...change});setError("");}catch(e:any){setError(e.message);}};
+ const floating=a.floatingPanel==="sidebar";
  const acrylic=document.documentElement.dataset.acrylic==="true";
  const blurLevel=(a.sidebarBlur??24)===0?0:(a.sidebarBlur??24)<24?1:2;
  const sidebar=APP_THEMES.find(t=>t.value===a.sidebarTheme)??base;
@@ -50,15 +51,23 @@ export function AppearanceEditor() {
  }
  return <div className="settings-stack">
   <Section title={tr("Sidebar theme")} icon={<PanelsTopLeft className="size-4 text-muted-foreground"/>}>
+   <Row label={tr("Floating panel")} hint={floating
+     ? tr("The sidebar blurs the workspace background. Your desktop stays hidden.")
+     : tr("The main panel sits beside a full-height sidebar.")}>
+    <Choice label={tr("Floating panel")} value={a.floatingPanel??"sidebar"}
+      options={[["sidebar","Sidebar"],["workspace","Main panel"]]}
+      onChange={value=>update({floatingPanel:value==="sidebar"?"sidebar":"workspace"})}/>
+   </Row>
    <Row label={tr("Palette")} hint={tr("Use the workspace theme or choose a separate palette for navigation.")}>
     <Choice label={tr("Sidebar palette")} value={a.sidebarTheme??"auto"} options={[["auto","Match workspace"],...APP_THEMES.map((t):[string,string]=>[t.value,t.label])]} onChange={value=>update({sidebarTheme:value==="auto"?undefined:value,sidebar:undefined})}/>
    </Row>
-   {!a.translucentSidebar && <Row label={tr("Sidebar color")} hint={tr("Custom colors automatically adjust the text contrast.")}>
+   {(floating || !a.translucentSidebar) && <Row label={tr("Sidebar color")} hint={tr("Custom colors automatically adjust the text contrast.")}>
     <div className="flex items-center gap-3">
       {a.sidebar && <Button variant="ghost" size="sm" onClick={()=>update({sidebar:undefined})}>{tr("Reset")}</Button>}
       <ColorPicker label={tr("Sidebar color")} value={a.sidebar||sidebar.colors.sidebar} onChange={sidebar=>update({sidebar})}/>
     </div>
    </Row>}
+   {!floating && <>
    <Row label={tr("Frosted sidebar")} hint={acrylic?tr("Choose a Windows backdrop and adjust its tint separately."):tr("Blur the workspace background behind navigation.")}><Switch checked={a.translucentSidebar} onCheckedChange={translucentSidebar=>update({translucentSidebar})} aria-label={tr("Frosted sidebar")}/></Row>
    {a.translucentSidebar && ([
      ["sidebarOpacity","Sidebar opacity",65,100,"%"],
@@ -72,6 +81,7 @@ export function AppearanceEditor() {
        <output className="w-14 shrink-0 text-right text-xs">{tr(["Clear","Blur","Acrylic"][blurLevel])}</output>
      </div>
    </Row>}
+   </>}
   </Section>
   <div className="appearance-icons"><div className="settings-stack">
   <section><h3 className="mb-3 flex items-center gap-2 text-sm font-semibold"><Shapes className="size-4 text-muted-foreground"/>{tr("Workspace icons")}</h3><div className="grid gap-3 sm:grid-cols-2" role="group" aria-label={tr("Workspace icon theme")}>

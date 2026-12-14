@@ -1,10 +1,19 @@
-import {useId,useLayoutEffect,useRef} from 'react';
+import {useId,useLayoutEffect,useRef,useSyncExternalStore} from 'react';
 import {WorkspaceBackground} from './Appearance';
 
-/** One full-size renderer, clipped to the visible panes rather than resized with them. */
+function watchLayout(notify:()=>void) {
+  window.addEventListener("omp:appearance",notify);
+  return ()=>window.removeEventListener("omp:appearance",notify);
+}
+const isFullCanvas=()=>document.documentElement.dataset.floatingPanel==="sidebar";
+
+/** Preserve the shader instance when switching between pane clipping and a full canvas. */
 export function SharedWorkspaceBackground() {
   const id=useId().replaceAll(':',''), layer=useRef<HTMLDivElement>(null), clip=useRef<SVGClipPathElement>(null);
+  const fullCanvas=useSyncExternalStore(watchLayout,isFullCanvas,()=>false);
   useLayoutEffect(()=>{
+    // With floating navigation the whole scene is visible, including the gutters.
+    if(fullCanvas)return;
     const surface=layer.current, shell=surface?.parentElement;
     if(!surface||!shell||!clip.current)return;
     const multiPaneClip=surface.style.clipPath;
@@ -70,9 +79,9 @@ export function SharedWorkspaceBackground() {
     });
     mutations.observe(shell,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','data-focused','data-overlay']});
     window.addEventListener('omp:appearance',schedule);bind();measure();
-    return()=>{surface.style.clipPath=multiPaneClip;resize.disconnect();mutations.disconnect();cancelAnimationFrame(frame);window.removeEventListener('omp:appearance',schedule);};
-  },[]);
-  return <div ref={layer} className="shared-workspace-background" style={{clipPath:`url(#${id})`}} aria-hidden="true">
+    return()=>{resize.disconnect();mutations.disconnect();cancelAnimationFrame(frame);window.removeEventListener('omp:appearance',schedule);};
+  },[fullCanvas]);
+  return <div ref={layer} className="shared-workspace-background" style={{clipPath:fullCanvas?"none":`url(#${id})`}} aria-hidden="true">
     <svg width="0" height="0"><defs><clipPath id={id} clipPathUnits="userSpaceOnUse" ref={clip}/></defs></svg>
     <WorkspaceBackground/>
   </div>;
