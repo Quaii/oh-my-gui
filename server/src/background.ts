@@ -61,18 +61,19 @@ export class BackgroundJobs {
 
   available(session: AgentSession, policy: ToolPolicy) {
     const kinds: JobKind[] = [];
-    if (policy.mode === "readOnly" || policy.planning) return kinds;
+    if (policy.mode === "readOnly" || policy.planning || policy.project?.blockedTools?.includes("background_job")) return kinds;
     if (session.model && session.model.provider !== "unknown" && session.model.id !== "unknown") kinds.push("model");
-    if (session.settingsManager.isProjectTrusted()) {
+    if (!policy.project?.sandboxShell && session.settingsManager.isProjectTrusted()) {
       for (const kind of ["bash", "powershell"] as const) {
-        if (session.getActiveToolNames().includes(kind) &&
+        if (!policy.project?.blockedTools?.includes(kind) && session.getActiveToolNames().includes(kind) &&
             session.getAllTools().some(t => t.name === kind && t.sourceInfo.path === "builtin:" + kind)) kinds.push(kind);
       }
     }
     return kinds;
   }
 
-  start(session: AgentSession, policy: ToolPolicy, kind: JobKind, input: string, expectedModel?: string, origin: "agent" | "shell" | "user" = "user") {
+  start(session: AgentSession, policy: ToolPolicy, kind: JobKind, input: string, expectedModel?: string,
+    origin: "agent" | "shell" | "user" = "user", freebuffCwd?: string) {
     if (!this.available(session, policy).includes(kind)) throw new Error("Background task unavailable for this session.");
     if (this.running >= 2) throw new Error("Two jobs are already running.");
     if (typeof input !== "string" || !input.trim() || input.length > 6000) throw new Error("Enter a task of up to 6,000 characters.");
@@ -108,11 +109,12 @@ export class BackgroundJobs {
         }
         job.output = text(answer.content);
       } else {
-        const cwd = session.sessionManager.getCwd();
+        const cwd = freebuffCwd ?? session.sessionManager.getCwd();
         const tool = kind === "powershell" ? createPowerShellTool(cwd) : createBashTool(cwd, {
           shellPath: session.settingsManager.getShellPath(), commandPrefix: session.settingsManager.getShellCommandPrefix(),
         });
-        const result = await tool.execute(job.id, { command: input, timeout: 1800 }, signal,
+        const timeout = freebuffCwd ? undefined : 1800;
+        const result = await tool.execute(job.id, { command: input, timeout }, signal,
           update => { job.output = text(update.content); });
         job.output = text(result.content);
         const exit = (result.structuredContent as {exit_code?:number} | undefined)?.exit_code;

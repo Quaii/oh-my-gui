@@ -1,7 +1,7 @@
 import { localMessage, tr } from "@/lib/language";
 import { Empty } from "@/components/ui/feedback";
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, Search, SlidersHorizontal } from "lucide-react";
+import { Brain, Check, ChevronDown, History, Image, Search, SlidersHorizontal, Star } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Input } from "@/components/ui/input";
@@ -11,7 +11,20 @@ import { Switch } from "@/components/ui/switch";
 import { chatModelKey, visibleChatModels, type ChatPickerModel } from "@/lib/model-visibility";
 import { ProviderIcon } from "./ProviderIcon";
 
-export type ChatModelOption = ChatPickerModel & { contextWindow?: number };
+export type ChatModelOption = ChatPickerModel & {
+  contextWindow?: number;
+  reasoning?: boolean;
+  input?: string[];
+};
+
+const favoriteKey = "ompfe.models.favorites";
+const recentKey = "ompfe.models.recent";
+function readModelKeys(key: string): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+    return Array.isArray(saved) ? saved.filter((value): value is string => typeof value === "string") : [];
+  } catch { return []; }
+}
 
 type Props = {
   className: string;
@@ -27,8 +40,10 @@ function ModelDetails({ model }: { model: ChatModelOption }) {
     <ProviderIcon provider={model.provider} />
     <span className="min-w-0 flex-1 truncate text-[13px]">
       {model.name ?? model.id}
-      <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-        {model.provider}{model.contextWindow ? ` · ${Math.round(model.contextWindow / 1000)}k context` : ""}
+      <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+        <span className="truncate">{model.provider}{model.contextWindow ? ` · ${Math.round(model.contextWindow / 1000)}k context` : ""}</span>
+        {model.input?.includes("image") && <span title={tr("Accepts images")}><Image aria-label={tr("Accepts images")} className="size-3.5"/></span>}
+        {model.reasoning && <span title={tr("Supports thinking")}><Brain aria-label={tr("Supports thinking")} className="size-3.5"/></span>}
       </span>
     </span>
   </>;
@@ -42,6 +57,21 @@ export function ChatModelPicker({ className, model, models, hidden, onVisibility
     return () => window.removeEventListener("omp:pick-model", show);
   }, []);
   const [editing, setEditing] = useState(false);
+  const [favorites, setFavorites] = useState(() => readModelKeys(favoriteKey));
+  const [recent, setRecent] = useState(() => readModelKeys(recentKey));
+  useEffect(() => {
+    if (!open) return;
+    setFavorites(readModelKeys(favoriteKey));
+    setRecent(readModelKeys(recentKey));
+  }, [open]);
+  function toggleFavorite(key: string) {
+    const next = favorites.includes(key) ? favorites.filter(item => item !== key) : [key, ...favorites];
+    try {
+      localStorage.setItem(favoriteKey, JSON.stringify(next));
+      setFavorites(next);
+      setError("");
+    } catch { setError("Could not save your favorite models on this device."); }
+  }
   const [filter, setFilter] = useState("");
   const [error, setError] = useState("");
   const focusSearch = useRef(false);
@@ -51,8 +81,13 @@ export function ChatModelPicker({ className, model, models, hidden, onVisibility
   const providers = [...new Set(pool.map(item => item.provider))];
   const active = providers.includes(provider) ? provider : "";
   const query = filter.trim().toLowerCase();
-  const matches = pool.filter(option => (!active || option.provider === active) &&
-    `${option.provider}/${option.id} ${option.name ?? ""}`.toLowerCase().includes(query));
+  const matches = open ? pool.filter(option => (!active || option.provider === active) &&
+    `${option.provider}/${option.id} ${option.name ?? ""} ${option.reasoning ? "thinking reasoning" : ""} ${option.input?.join(" ") ?? ""}`.toLowerCase().includes(query)) : [];
+  if (!editing) {
+    const order = new Map([...new Set([...favorites, ...recent])].map((key, i) => [key, i]));
+    const rank = (option: ChatModelOption) => order.get(chatModelKey(option)) ?? order.size;
+    matches.sort((a,b) => rank(a) - rank(b));
+  }
   const excluded = new Set(hidden);
 
   function changeMode(nextEditing: boolean) {
@@ -123,6 +158,10 @@ export function ChatModelPicker({ className, model, models, hidden, onVisibility
             const key = chatModelKey(option);
             return <div key={key} className="model-popover-row flex items-center gap-3 rounded-lg px-3 py-1 focus-within:bg-accent hover:bg-accent">
               <ModelDetails model={option} />
+              <Button variant="ghost" size="icon-xs" aria-pressed={favorites.includes(key)}
+                aria-label={tr("Favorite") + " · " + (option.name || option.id)} onClick={() => toggleFavorite(key)}>
+                <Star className={favorites.includes(key) ? "fill-current text-primary" : "text-muted-foreground"}/>
+              </Button>
               <Switch size="sm" aria-label={`Show ${option.name ?? option.id} (${option.provider}) in chat`}
                 checked={!excluded.has(key)} onCheckedChange={shown => save(shown ? hidden.filter(id => id !== key) : [...hidden, key])} />
             </div>;
@@ -145,16 +184,23 @@ export function ChatModelPicker({ className, model, models, hidden, onVisibility
               className="model-popover-row gap-3 rounded-lg px-3 py-1"
               data-current={option.provider === model?.provider && option.id === model.id} onSelect={() => {
                 onSelect(option.provider, option.id);
+                const key = chatModelKey(option);
+                const next = [key, ...recent.filter(item => item !== key)].slice(0, 5);
+                setRecent(next);
+                try { localStorage.setItem(recentKey, JSON.stringify(next)); } catch {}
                 changeOpen(false);
               }}>
               <ModelDetails model={option} />
+              {favorites.includes(chatModelKey(option))
+                ? <Star className="size-3.5 fill-current text-primary" aria-label={tr("Favorite")} />
+                : recent.includes(chatModelKey(option)) && <History className="size-3.5 text-muted-foreground" aria-label={tr("Recently selected")} />}
               {option.provider === model?.provider && option.id === model.id && <Check className="size-3.5" />}
             </CommandItem>)}
           </CommandList>
         </Command>
         <div className="p-1.5">
           <Button variant="ghost" size="sm" className="w-full justify-start text-muted-foreground"
-            onClick={() => changeMode(true)}><SlidersHorizontal />{tr("Manage model visibility")}</Button>
+            onClick={() => changeMode(true)}><SlidersHorizontal />{tr("Favorites and visibility")}</Button>
         </div>
       </>}
   </ComposerMenu>;

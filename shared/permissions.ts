@@ -9,8 +9,35 @@ export const DEFAULT_TOOLS = ['read', 'bash', 'edit', 'write'] as const;
 // Per-session SDK tool-call policy. Independent of project trust and tool selection.
 export const toolModes = { request: 'Request permission', ask: 'Auto mode', default: 'Full access', readOnly: 'Read only' } as const;
 export type ToolMode = keyof typeof toolModes;
+export type ApprovalEvent = {
+  at: number;
+  tool: string;
+  mode: ToolMode;
+  outcome: "Allowed once" | "Allowed for chat" | "Denied" | "Cancelled" | "Remembered" | "Automatic" | "Revoked";
+  reason?: string;
+};
 export type PlanProposal = { id: string; title: string; steps: string[] };
-export type ToolPolicy = { mode: ToolMode; planning: boolean; proposal?: PlanProposal; rememberedCount?: number };
+export type AccessLimit = Exclude<ToolMode, "default">;
+export type ProjectPolicy = {
+  id: string;
+  name: string;
+  path: string;
+  revision: number;
+  limit: AccessLimit | null;
+  chatBudget: number | null;
+  dailyBudget?: number | null;
+  blockedTools: string[];
+  requireWorktree?: boolean;
+  sandboxShell?: boolean;
+  editable: boolean;
+};
+
+const priority: Record<ToolMode, number> = { readOnly: 0, request: 1, ask: 2, default: 3 };
+export function limitMode(mode: ToolMode, limit?: AccessLimit | null): ToolMode {
+  return limit && priority[mode] > priority[limit] ? limit : mode;
+}
+
+export type ToolPolicy = { project?: ProjectPolicy; workerLimit?: AccessLimit; mode: ToolMode; planning: boolean; proposal?: PlanProposal; rememberedCount?: number };
 
 export type TrustDefault = 'ask' | 'always' | 'never';
 export function trustDefault(value: unknown): TrustDefault | null {

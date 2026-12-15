@@ -29,7 +29,7 @@ export function CommandsPanel({
   const [q, setQ] = useState("");
 
   const sorted = useMemo(() => [...commands].sort((a, b) => a.name.localeCompare(b.name)), [commands]);
-  const filtered = sorted.filter((c) => !q || `${c.name} ${c.description ?? ""}`.toLowerCase().includes(q.toLowerCase()));
+  const filtered = sorted.filter(c => !q || `/${c.name} ${c.description ?? ""} ${c.source ?? ""} ${c.aliases?.join(" ") ?? ""}`.toLowerCase().includes(q.trim().toLowerCase()));
   const inChat = filtered.filter((c) => isInChatPalette(c.name, prefs));
   const onlySettings = filtered.filter((c) => !isInChatPalette(c.name, prefs));
 
@@ -40,10 +40,11 @@ export function CommandsPanel({
   const sourceKeys = settings.filter((s) => s.key.startsWith("commands.") || s.key === "enableSkillCommands");
 
   const row = (c: any, on: boolean) => (
-    <div key={c.name} className="flex items-center gap-[var(--space-content)] border-b border-border py-[var(--space-row)] last:border-b-0">
+    <div key={c.name + ":" + c.source} className="flex items-center gap-[var(--space-content)] border-b border-border py-[var(--space-row)] last:border-b-0">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <span className="break-all font-mono text-sm font-medium text-foreground">/{c.name}</span>
+          {c.source && <span className="text-xs text-muted-foreground">{tr(c.source)}</span>}
           {!!c.aliases?.length && <span className="break-words font-mono text-xs text-muted-foreground">{c.aliases.map((a: string) => "/" + a).join(" ")}</span>}
           {!!c.subcommands?.length && <span className="text-xs text-muted-foreground">{c.subcommands.length} {tr("subcommands")}</span>}
         </div>
@@ -74,7 +75,7 @@ export function CommandsPanel({
       </div>
 
       <div id="command-visibility" role="tabpanel" className="settings-stack">
-      <p className="settings-status text-xs">{chatKey?tr("Choose a default set, then toggle individual commands in the slash menu. Hidden commands can still run from Settings."):tr("Open a conversation to load its commands.")}</p>
+      <p className="settings-status text-xs">{chatKey?tr("This session provides extension commands, prompts and skills. Hiding a command only changes the menu on this device. Built-in Pi actions live in session controls or the Pi CLI."):tr("Open a conversation to load its commands.")}</p>
 
       {filtered.length === 0 ? (q.trim()
         ? <Empty search title={tr("No matching commands")} action={{label:"Clear search",onClick:()=>setQ("")}}>{tr("Try another command name or keyword.")}</Empty>

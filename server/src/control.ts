@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { AGENT_DIR } from "./sessions.ts";
-import { DEFAULT_CONTROL_CONFIG, type WebControlConfig } from "../../shared/control.ts";
+import { responseLanguages, DEFAULT_CONTROL_CONFIG, type WebControlConfig } from "../../shared/control.ts";
 import { presets, validateFeatures } from "../../shared/presets.ts";
 
 export const CONTROL_PATH = process.env.OMP_WEB_CONTROL_PATH || path.join(AGENT_DIR, "web-control.json");
@@ -38,7 +38,15 @@ export function validateControl(value: any): WebControlConfig {
   }
   const projects = value.projects ?? [];
   if (!Array.isArray(projects) || projects.some((p: any) => typeof p.id !== "string" || typeof p.name !== "string" || typeof p.path !== "string")) throw new Error("Invalid project list");
-  return { routing: r, projects, ...(value.features === undefined ? {} : { features: validateFeatures(value.features) }) };
+  for (const project of projects) {
+    if (project.chatModel === undefined) continue;
+    const valid = (field: unknown) => typeof field === "string" && field.trim() && field.length <= 512;
+    if (!valid(project.chatModel?.provider) || !valid(project.chatModel?.modelId))
+      throw new Error("Choose a provider and model for this project.");
+  }
+  if (value.responseLanguage !== undefined && !responseLanguages.includes(value.responseLanguage))
+    throw Error("Choose a supported response language.");
+  return { routing: r, projects, ...(value.responseLanguage ? { responseLanguage: value.responseLanguage } : {}), ...(value.features === undefined ? {} : { features: validateFeatures(value.features) }) };
 }
 export async function writeControl(value: unknown) {
   const config = validateControl(value);

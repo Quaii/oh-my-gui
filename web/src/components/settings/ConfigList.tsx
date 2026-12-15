@@ -12,6 +12,7 @@ export interface ConfigListProps {
   onReset: (key: string) => void;
   /** hide keys with no UI metadata (internal plumbing) */
   hideAdvanced?: boolean;
+  expandAdvanced?: boolean;
 }
 
 export function matchesQuery(s: Setting, q: string): boolean {
@@ -25,7 +26,7 @@ export function matchesQuery(s: Setting, q: string): boolean {
 }
 
 /** Renders a settings list grouped by the TUI group names, in schema order. */
-export function ConfigList({ settings, query = "", clearSearch, onSave, onReset, hideAdvanced }: ConfigListProps) {
+export function ConfigList({ settings, query = "", clearSearch, onSave, onReset, hideAdvanced, expandAdvanced }: ConfigListProps) {
   const language=useLanguage();
   const grouped = useMemo(() => {
     const filtered = settings.filter((s) => (!hideAdvanced || s.ui) && matchesQuery(s, query));
@@ -52,7 +53,7 @@ export function ConfigList({ settings, query = "", clearSearch, onSave, onReset,
       {grouped.map(([group, list]) => {
         const rows = list.map(setting => <SettingRow key={setting.key} setting={setting}
           onSave={value => onSave(setting.key, value)} onReset={() => onReset(setting.key)} />);
-        return group.startsWith("Advanced") ? (
+        return !expandAdvanced && group.startsWith("Advanced") ? (
           <details key={group} className="settings-card settings-card-list">
             <summary className="cursor-pointer py-3 text-sm font-medium">{tr(group)}</summary>
             {rows}

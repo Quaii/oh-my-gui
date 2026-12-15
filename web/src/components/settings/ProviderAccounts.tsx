@@ -1,13 +1,13 @@
 import { localMessage, tr } from "@/lib/language";
 import { useEffect, useRef, useState } from "react";
-import { ExternalLink, Loader2 } from "lucide-react";
+import { ExternalLink, Loader2, PlugZap } from "lucide-react";
 import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
 import { Input } from "../ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../ui/dialog";
 import { ProviderIcon } from "../ProviderIcon";
 import { post } from "../../lib/api";
-import type { LoginMethod, LoginState, ProviderStatus } from "../../../../shared/provider-login";
+import type { LoginMethod, LoginState, ProviderAccount, ProviderCheck, ProviderStatus } from "../../../../shared/provider-login";
 
 export type LoginProvider = ProviderStatus;
 const endpoint = "/api/providers/login";
@@ -18,12 +18,21 @@ export function ProviderAccounts({ provider, chatKey, onCredentialsChanged }: {
   chatKey?: string;
   onCredentialsChanged: () => void;
 }) {
+  const [checking, setChecking] = useState(false);
+  const [checked, setChecked] = useState<ProviderCheck>();
+  const [checkError, setCheckError] = useState("");
   const [method, setMethod] = useState<LoginMethod>();
+  const [selection, setSelection] = useState<{ account: ProviderAccount; action: "activate" | "rename" | "forget" }>();
+  const [name, setName] = useState("");
+  const [replace, setReplace] = useState(false);
+  const accounts = provider.accounts ?? [];
+  const expected = accounts.find(account => account.active)?.id ?? "";
   const [state, setState] = useState<LoginState>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [value, setValue] = useState("");
   const request = useRef(0);
+  const checkVersion = useRef(0);
   const active = useRef("");
   const prompt = state?.prompt;
   const stored = provider.source === "stored";
@@ -42,6 +51,9 @@ export function ProviderAccounts({ provider, chatKey, onCredentialsChanged }: {
     stop();
     setState(undefined);
     setMethod(undefined);
+    setSelection(undefined);
+    setName("");
+    setReplace(false);
     setValue("");
     setError("");
     setBusy(false);
@@ -52,7 +64,8 @@ export function ProviderAccounts({ provider, chatKey, onCredentialsChanged }: {
     setError("");
     try {
       const result = await post<LoginState>(endpoint, action === "start"
-        ? { action, provider: provider.id, method: selected, key: chatKey }
+        ? { action, provider: provider.id, method: selected, key: chatKey, expected,
+          accountName: selected === "logout" || replace ? undefined : name.trim() }
         : { action, id: active.current, promptId: prompt?.id, value: answer });
       if (version !== request.current) {
         if (action === "start" && result.status === "pending") cancel(result.id);
@@ -79,9 +92,54 @@ export function ProviderAccounts({ provider, chatKey, onCredentialsChanged }: {
     return () => clearTimeout(timer);
   }, [state, busy, error]);
 
-  function open(next: LoginMethod) {
+  useEffect(() => {
+    setChecked(undefined);
+    setCheckError("");
+    setChecking(false);
+    return () => { checkVersion.current++; };
+  }, [provider.id, chatKey, provider.authenticated, provider.usingOAuth, expected]);
+
+  async function checkConnection() {
+    const version = ++checkVersion.current;
+    setChecking(true);
+    setChecked(undefined);
+    setCheckError("");
+    try {
+      const result = await post<ProviderCheck>("/api/providers/check", { key: chatKey, provider: provider.id });
+      if (checkVersion.current === version) setChecked(result);
+    } catch (e) {
+      if (checkVersion.current === version) setCheckError((e as Error).message);
+    } finally {
+      if (checkVersion.current === version) setChecking(false);
+    }
+  }
+
+  async function editAccount() {
+    if (!selection || busy) return;
+    const version = ++request.current;
+    setBusy(true);
+    setError("");
+    try {
+      await post("/api/providers/accounts", { key: chatKey, provider: provider.id, expected,
+        id: selection.account.id, action: selection.action, name });
+      if (version === request.current) {
+        close();
+        onCredentialsChanged();
+      }
+    } catch (e) {
+      if (version === request.current) setError((e as Error).message);
+    } finally {
+      if (version === request.current) setBusy(false);
+    }
+  }
+  function open(next: LoginMethod, replacing = false) {
+    checkVersion.current++;
+    setChecked(undefined);
+    setCheckError("");
+    setChecking(false);
     setMethod(next);
-    if (next !== "logout") void send("start", next);
+    setReplace(replacing);
+    setName(accounts.length ? "" : "Default");
   }
   return <div className="provider-account-card settings-card">
     <div className="flex flex-wrap items-center gap-3">
@@ -89,26 +147,80 @@ export function ProviderAccounts({ provider, chatKey, onCredentialsChanged }: {
       <div className="min-w-32 flex-1">
         <div className="setting-label wrap-anywhere">{provider.name}</div>
         <div className="text-xs text-muted-foreground wrap-anywhere">{provider.id}{provider.extension && tr(" · Extension")}</div>
+        {provider.authenticated && <div className="mt-1 text-xs text-muted-foreground">
+          {stored && localMessage(source) + " · "}
+          {provider.modelCount > 0 ? provider.modelCount + " " + tr("registered models") : tr("No registered models. Reload the session or check the provider.")}
+        </div>}
       </div>
       {provider.authenticated && !stored && <Badge variant="secondary">{localMessage(source)}</Badge>}
       <div className="provider-actions flex flex-wrap items-center gap-2">
+        {provider.authenticated && <Button size="sm" variant="ghost" disabled={checking || !!method} onClick={() => void checkConnection()}
+          title={tr("Check credentials and refresh supported catalogs without sending a prompt")}
+          aria-label={tr("Check connection") + " · " + provider.name}>
+          {checking ? <Loader2 className="animate-spin"/> : <PlugZap/>}{tr("Check")}
+        </Button>}
+        {signedIn && provider.oauth && <Button size="sm" variant="outline" onClick={() => open("oauth")}>{tr("Add account")}</Button>}
         {provider.oauth && !signedIn && <Button size="sm" variant="outline" title={tr(provider.loginLabel || "Sign in")} aria-label={tr(provider.loginLabel || "Sign in")+" · "+provider.name} onClick={() => open("oauth")}>{tr("Sign in")}</Button>}
         {provider.apiKey && <Button size="sm" variant={provider.oauth && !signedIn ? "ghost" : "outline"} onClick={() => open("api_key")}>
-          {tr(stored && !signedIn ? "Replace key" : "API key")}
+          {tr(stored && !signedIn ? "Add key" : "API key")}
         </Button>}
+        {stored && (signedIn ? provider.oauth : provider.apiKey) && <Button size="sm" variant="ghost"
+          onClick={() => open(signedIn ? "oauth" : "api_key", true)}>{tr(signedIn ? "Sign in again" : "Replace key")}</Button>}
         {stored && <Button size="sm" variant="ghost" onClick={() => open("logout")}>{tr(disconnect)}</Button>}
         {!provider.authenticated && !provider.oauth && !provider.apiKey && <span className="text-xs text-muted-foreground">{tr("Managed by Pi")}</span>}
       </div>
+      {accounts.length > 0 && <div className="col-span-full grid w-full min-w-0 gap-1">
+        {accounts.some(account => !account.active) && <span className="text-xs text-muted-foreground">
+          {provider.protectedArchive ? tr("Inactive accounts are encrypted for this Windows user.") : tr("Inactive accounts are stored in a local file without encryption.")}
+        </span>}
+        {accounts.map(account => <div key={account.id} className="flex flex-wrap items-center gap-1 border-t pt-2">
+          <div className="min-w-20 flex-1 text-xs wrap-anywhere">
+            <div className="font-medium">{account.name}</div>
+            <span className="text-muted-foreground">{account.type === "oauth" ? "OAuth" : tr("API key")}
+              {account.active && " · " + tr("Active")}</span>
+          </div>
+          {!account.active && <Button size="sm" variant="outline" onClick={() => setSelection({ account, action: "activate" })}>{tr("Switch")}</Button>}
+          <Button size="sm" variant="ghost" onClick={() => { setName(account.name); setSelection({ account, action: "rename" }); }}>{tr("Rename")}</Button>
+          {!account.active && <Button size="sm" variant="ghost" onClick={() => setSelection({ account, action: "forget" })}>{tr("Remove")}</Button>}
+        </div>)}
+      </div>}
     </div>
+    {checkError && <p role="alert" className="mt-2 text-xs text-destructive">{localMessage(checkError)}</p>}
+    {checked && <p role="status" className="mt-2 text-xs text-muted-foreground">
+      {checked.type === "oauth" ? tr("OAuth configured") : tr("API credentials configured")} · {checked.models} {tr("available models")}.{" "}
+      {checked.dynamic ? tr("Pi refreshed the catalog.") : tr("This provider lists models locally. Network access was not verified.")}
+      {" "}{tr("No generation was requested.")} {checked.elapsedMs} ms.
+      {!checked.models && <span className="block">{tr("No models available. Review model access and reload the provider catalog.")}</span>}
+      {checked.missingRates > 0 && <span className="block">{tr("Models with zero or missing token rates")} � {checked.missingRates}</span>}
+    </p>}
+    <Dialog open={!!selection} onOpenChange={next => { if (!next && !busy) close(); }}>
+      {selection && <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="wrap-anywhere">{selection.account.name} · {provider.name}</DialogTitle>
+          <DialogDescription>{tr(selection.action === "activate" ? "Use this account for all chats and the Pi CLI on this device? Your current saved connection will remain available."
+            : selection.action === "forget" ? "Remove this inactive account and its saved credentials from this device?"
+            : "Choose a name to identify this account on this device.")}</DialogDescription>
+        </DialogHeader>
+        {selection.action === "rename" && <Input autoFocus maxLength={64} value={name} onChange={event => setName(event.target.value)} aria-label={tr("Account name")} />}
+        {error && <p role="alert" className="text-sm text-destructive">{localMessage(error)}</p>}
+        <DialogFooter>
+          <Button variant="ghost" disabled={busy} onClick={close}>{tr("Cancel")}</Button>
+          <Button variant={selection.action === "forget" ? "destructive" : "default"} disabled={busy || (selection.action === "rename" && !name.trim())}
+            onClick={() => void editAccount()}>{tr(selection.action === "activate" ? "Switch account" : selection.action === "forget" ? "Remove" : "Rename")}</Button>
+        </DialogFooter>
+      </DialogContent>}
+    </Dialog>
     <Dialog open={!!method} onOpenChange={next => { if (!next) close(); }}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{method === "logout" ? localMessage(disconnect) : method === "oauth" ? tr("Sign in") : tr("API key")} · {provider.name}</DialogTitle>
+          <DialogTitle>{method === "logout" ? localMessage(disconnect) : method === "oauth" ? tr(replace ? "Sign in again" : "Add account") : tr("API key")} · {provider.name}</DialogTitle>
           <DialogDescription>{method === "logout" ? tr("Remove this saved connection from Pi on this device?")
-            : stored ? tr("Connecting replaces the saved connection for this provider.")
-            : method === "oauth" ? tr("Complete sign-in with your provider. Pi saves the connection on this device.")
-            : tr("Pi saves your key on this device.")}</DialogDescription>
+            : replace ? tr("Connecting replaces this provider’s saved login for all chats and the Pi CLI on this device. Choose the new account when signing in.")
+            : tr("The new account becomes active for all chats and the Pi CLI on this device. Previous saved accounts stay available.")}</DialogDescription>
         </DialogHeader>
+        {!state && !replace && method !== "logout" && <label className="grid gap-2 text-sm">{tr("Account name")}
+          <Input autoFocus autoComplete="off" maxLength={64} value={name} onChange={event => setName(event.target.value)} disabled={busy} />
+        </label>}
         {error ? <p role="alert" className="text-sm text-destructive">{localMessage(error)}</p> : <>
           {state?.message && <p className="text-sm whitespace-pre-wrap break-words">{state.message}</p>}
           {state?.code && <code className="select-all rounded-lg bg-secondary px-4 py-3 text-center text-lg tracking-widest">{state.code}</code>}
@@ -132,11 +244,14 @@ export function ProviderAccounts({ provider, chatKey, onCredentialsChanged }: {
               <Button disabled={busy || !value.trim()} type="submit">{method === "api_key" ? tr("Save key") : tr("Continue")}</Button>
             </form>}
           </div>}
-          {!prompt && method !== "logout" && !state?.progress && <span role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+          {(state || busy) && !prompt && method !== "logout" && !state?.progress && <span role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="size-4 animate-spin"/>{state?.links ? tr("Waiting for sign-in…") : tr("Connecting…")}</span>}
         </>}
         <DialogFooter>
           <Button variant="ghost" onClick={close}>{error ? tr("Close") : tr("Cancel")}</Button>
+          {method && method !== "logout" && !state && !error && <Button disabled={busy || (!replace && !name.trim())} onClick={() => void send("start", method)}>
+            {tr(method === "oauth" ? "Continue to sign-in" : "Continue")}
+          </Button>}
           {method === "logout" && !error && <Button variant="destructive" disabled={busy} onClick={() => void send("start", method)}>{localMessage(disconnect)}</Button>}
         </DialogFooter>
       </DialogContent>

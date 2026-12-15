@@ -85,6 +85,7 @@ export interface SidebarProps {
   homeActive?: boolean;
   busy: boolean;
   runningPaths?: ReadonlySet<string>;
+  unread?: Readonly<Record<string, string>>;
   waitingPaths?: Readonly<Record<string, string>>;
   connected: boolean;
   collapsed: boolean;
@@ -137,7 +138,7 @@ export function Sidebar(props: SidebarProps) {
 
   useEffect(() => subscribeSessionMeta(() => bump((n) => n + 1)), []);
 
-  const [scope,setScope]=useState<"all"|"running"|"pinned">("all");
+  const [scope,setScope]=useState<"all"|"running"|"pinned"|"attention"|"waiting"|"failed"|"completed">("all");
   const [collapsed,setCollapsed]=useState<string[]>(()=>{
     try {const saved=JSON.parse(localStorage.getItem("omg.sidebar.groups")||"[]");return Array.isArray(saved)?saved:[];}catch{return [];}
   });
@@ -153,11 +154,14 @@ export function Sidebar(props: SidebarProps) {
   const filtered = useMemo(() => {
     const query = filterQuery.trim().toLowerCase();
     const sessions=props.sessions.filter(session=>scope==="running"?chatRunning(session.path):
-      scope==="pinned"?getSessionMeta(session.path).pinned:true);
+      scope==="pinned"?getSessionMeta(session.path).pinned:
+      scope==="attention"?!!props.waitingPaths?.[session.path] || !!props.unread?.[session.path]:
+      scope==="waiting"?!!props.waitingPaths?.[session.path]:
+      scope==="all" || props.unread?.[session.path]===scope);
     return sessions.filter((s) => !query ||
       `${s.name ?? ""} ${s.preview ?? ""} ${s.id} ${s.cwd ?? ""}`.toLowerCase().includes(query)
     );
-  }, [props.sessions, filterQuery, scope, metaVersion, props.runningPaths, props.waitingPaths, props.busy, props.activeSessionPath]);
+  }, [props.sessions, filterQuery, scope, metaVersion, props.unread, props.runningPaths, props.waitingPaths, props.busy, props.activeSessionPath]);
 
   const groups = useMemo(() => groupSessions(filtered, showArchived), [filtered, showArchived, metaVersion]);
   const archived = useMemo(() => archivedCount(props.sessions), [props.sessions, metaVersion]);
@@ -251,6 +255,10 @@ export function Sidebar(props: SidebarProps) {
             }}
           >
             {running && <span className="sr-only">{activityLabel(waiting)} · </span>}
+            {!running && props.unread?.[path] && <span className={props.unread[path] === "failed" ? "text-destructive" : "text-primary"}
+              aria-label={tr(props.unread[path] === "failed" ? "Failed" : "New reply")} title={tr(props.unread[path] === "failed" ? "Failed" : "New reply")}>
+              {props.unread[path] === "failed" ? "!" : "●"}
+            </span>}
             {meta.archived && <Archive className="size-3 shrink-0 text-muted-foreground" aria-label={tr("Archived")} />}
             <span className="truncate" title={waiting ? title + " · " + activityLabel(waiting) : title}>{title}</span>
           </button>
@@ -394,13 +402,14 @@ export function Sidebar(props: SidebarProps) {
                 const active = !props.homeActive && props.activeSessionPath === session.path;
                 const running = chatRunning(session.path);
                 const waiting = props.waitingPaths?.[session.path];
-                const status = running ? " · " + activityLabel(waiting) : "";
+                const status = running ? " · " + activityLabel(waiting) : props.unread?.[session.path] ? " · " + tr(props.unread[session.path] === "failed" ? "Failed" : "New reply") : "";
                 return <Tooltip key={session.path}>
                   <TooltipTrigger asChild>
                     <button onClick={() => props.onOpen(session)} aria-label={`${tr("Open chat")} · ${title} ${updated}${status}`} aria-current={active ? "page" : undefined}
                       className={`collapsed-chat relative grid size-10 shrink-0 place-items-center rounded-lg transition-colors hover:bg-sidebar-accent ${active ? "bg-sidebar-accent text-primary" : "text-muted-foreground"}`}>
                       <span className="compact-chat-mark" aria-hidden>{mark}{ordinal > 1 && <sup>{ordinal}</sup>}</span>
                       {getSessionMeta(session.path).pinned && <Pin aria-hidden className="absolute top-0 left-0 size-3" />}
+                      {!running && props.unread?.[session.path] && <span className={"absolute bottom-1 right-1 size-2 rounded-full " + (props.unread[session.path] === "failed" ? "bg-destructive" : "bg-primary")} />}
                       {running && <ChatActivity waiting={waiting} />}
                     </button>
                   </TooltipTrigger>
@@ -437,8 +446,8 @@ export function Sidebar(props: SidebarProps) {
         <DropdownMenu><DropdownMenuTrigger asChild>
           <Button size="icon-sm" variant={scope!=="all"||showArchived?"secondary":"ghost"} aria-label={tr("Filter chats")}><ListFilter className="size-4"/></Button>
         </DropdownMenuTrigger><DropdownMenuContent align="end">
-          {(["all","running","pinned"] as const).map(value=><DropdownMenuItem key={value} onSelect={()=>setScope(value)}>
-            {tr({all:"All chats",running:"Running",pinned:"Pinned"}[value])}{value===scope&&<Check className="ml-auto size-4"/>}
+          {(["all","attention","waiting","failed","completed","running","pinned"] as const).map(value=><DropdownMenuItem key={value} onSelect={()=>setScope(value)}>
+            {tr({all:"All chats",attention:"Inbox",waiting:"Waiting for you",failed:"Unseen errors",completed:"New replies",running:"Running",pinned:"Pinned"}[value])}{value===scope&&<Check className="ml-auto size-4"/>}
           </DropdownMenuItem>)}
           {archived>0&&<><DropdownMenuSeparator/><DropdownMenuItem onSelect={()=>setShowArchived(!showArchived)}>{tr(showArchived?"Hide archived":"Show archived")}</DropdownMenuItem></>}
         </DropdownMenuContent></DropdownMenu>

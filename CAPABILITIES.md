@@ -1,4 +1,4 @@
-# OMP GUI coverage audit
+# Oh My GUI capabilities and historical audit
 
 > For the current Pi integration, see the [0.2.0 desktop audit](docs/desktop-0.2-audit.md). It distinguishes available commands from visible controls and includes Windows performance measurements.
 
@@ -9,23 +9,33 @@
 > packages/marketplace, desktop) have landed; OMP-only commands listed below were removed.
 > Treat the reachability rows below as OMP history, not the current Pi surface.
 
-## Current Pi surface (tauri-pi)
+## Current Pi desktop controls
 
 The 0.2 desktop session actions expose tree navigation, fork, clone, export, preferences,
 Git review and fresh worktree chats. The [implementation follow-up](docs/desktop-0.2-audit.md#implementation-follow-up--020-development-build)
 records their scope and the remaining verification work.
 
-Recent desktop additions are source-level changes awaiting hands-on verification.
+The [desktop implementation tracker](docs/desktop-implementation.md) records the current changes,
+storage boundaries and remaining work. These additions still need hands-on verification.
+
+The [Phase 2 controls](docs/desktop-implementation.md#phase-2-everyday-productivity) cover reusable subagent profiles,
+objectives and project memory, schedule reauthorization, named provider accounts, GitHub publishing,
+repository content search, turn undo, extension dependency checks and selective backup restoration.
 
 - **Pending requests** — Page through a questionnaire above the composer. If several requests arrive, switch between them independently. Approval choices apply to one request unless Pi offers an exact match for this chat and you explicitly select it.
-- **Recovery** — Review interrupted work and uncertain deliveries before resending. Reattach missing images. The Files view can undo eligible tracked changes after checking the current contents. The history retains up to 20 checkpoints per chat and 100 overall. Shell commands and other side effects cannot be undone this way.
+- **Recovery** — Review interrupted work and uncertain deliveries before resending. The queue retains images in bounded local storage. A missing attachment blocks delivery until resolved. The Files view can undo eligible tracked changes after checking the current contents. The history retains up to 20 checkpoints per chat and 100 overall. Shell commands and other side effects cannot be undone this way.
 - **Chat search** — Ctrl+K indexes saved conversations on demand for queries of at least three characters. The local `gui-search.sqlite` file in the Pi agent directory contains plaintext user and assistant messages from the current branch of each chat. Tool blocks, thinking blocks and images are excluded. Text quoted inside a message is still searchable.
+- **Project limits** — Set maximum access and block named tools across project chats, including isolated workers. A per-chat budget uses estimated cost and can pause further turns. Check the implementation tracker for pricing limitations.
+- **Activity** — Manage saved chat notifications, reminders and opt-in scheduled read-only subagents from Home. Scheduled execution needs the same live chat and model. A runtime restart requires review.
+- **Local recovery** — Reconnect to a surviving terminal for up to five minutes after a backend crash or restore a saved profile as a fresh shell. Schedule encrypted local backups, extract a copy or restore missing data under Installation.
+- **Terminal** — Toggle the resizable terminal below the composer with Ctrl + backtick. Select a shell, search its output and attach a selection to a draft. Ctrl+K lists live shells across chats, including chats without messages.
+- **Subagents** — Open Subagents in a saved project chat with Ctrl+Shift+D. Choose a task, model and tool scope. Open a child conversation to answer requests or follow up. A child can return to its parent through the same panel. Each chat uses its own tokens. Choose a separate Git worktree to work from committed HEAD. Review and integrate committed changes from the parent, then remove a clean checkout while keeping its branch.
 - **Jobs** — Review job status and recent output, or send lines to a running shell. This is a line-based interface. A runtime restart ends the process.
 
 - **Navigation** — Ctrl+K (⌘K on macOS) opens the command palette. Search chats, start a project chat or open a settings page. Customize shortcuts in General.
 - **Composer** — Type `@` for paths, available skills and short excerpts from matching chats in the project. Text attachments, selected transcript text, job output and Git notes can be reviewed before sending. Text attachments stay in memory until sent or removed.
-- **Dictation** — System dictation works through the focused input where supported. The optional recording dialog requires a microphone and a separately running local server at `http://127.0.0.1:<port>/v1/audio/transcriptions` accepting multipart audio and returning JSON with a text field. The user chooses when to transcribe. No provider token is forwarded.
-- **Review** — In a trusted registered Git root with a commit, compare the working tree, staged or unstaged changes, or the last commit. Stage or unstage whole files, explicitly confirm a staged local commit, or open a worktree chat. There is no remote push action.
+- **Dictation** — System dictation works through the focused input where supported. The Windows x64 installer includes offline Whisper dictation. The alternative local endpoint needs a microphone and a separately running local server at `http://127.0.0.1:<port>/v1/audio/transcriptions` accepting multipart audio and returning JSON with a text field. Select the microphone and language, optionally supply vocabulary hints, then listen to the recording before transcribing. No provider token is forwarded.
+- **Review** — In a trusted registered Git root with a commit, compare the working tree, staged or unstaged changes, or the last commit. Compare against a local branch, use split diffs, stage eligible hunks, stage or unstage whole files, explicitly confirm a staged local commit, or open a worktree chat. Preview and confirm a GitHub pull request or general review comment for an already pushed commit. There is no remote push action.
 - **Pi tools** — See [questions, approvals and plans](PACKAGES.md#questions-approvals-and-plans) for availability and limits. Session tools include checkpoints and background jobs when enabled by the preset.
 
 The GUI now runs `@earendil-works/pi-coding-agent` 1.9.1 in-process. The authoritative command

@@ -21,13 +21,21 @@ type Props = {
 
 export function SessionActions({ chat, cmd, onWorkspace, queued, title, canReview }: Props) {
   const [open, setOpen] = useState(false);
+  const [showJobs, setShowJobs] = useState(false);
   const [showWorktrees, setShowWorktrees] = useState(false);
   const [tab, setTab] = useState("session");
-  // The dialog unmounts on close. Keep draft notes with this session, never on disk.
+  // Keep the full review snapshot in memory. GitReview can recover note text for an identical diff.
   const [draft, setDraft] = useState<ReviewDraft>({ comments: {}, message: "" });
   const [busy, setBusy] = useState(false);
   const features = chat.state?.sessionFeatures ?? [];
   const controls = chat.key && chat.state?.sessionId && hasSessionControls(features);
+  useEffect(() => {
+    const jobs = () => {
+      if (controls && !busy) { setShowJobs(true); setTab("controls"); setOpen(true); }
+    };
+    window.addEventListener("omp:open-jobs", jobs);
+    return () => window.removeEventListener("omp:open-jobs", jobs);
+  }, [controls, busy]);
   const count = chat.state?.backgroundJobs ?? 0;
   const policy = chat.state?.toolPolicy;
   const locked = queued || chat.running || chat.state?.isStreaming || chat.state?.isSettled === false ||
@@ -39,7 +47,7 @@ export function SessionActions({ chat, cmd, onWorkspace, queued, title, canRevie
     return () => window.removeEventListener("omp:review-worktrees", review);
   }, [canReview]);
   const actions = <SessionWorkflows chat={chat} cmd={cmd} queued={queued}/>;
-  return <Dialog open={open} onOpenChange={next => { if (!busy) setOpen(next); }}>
+  return <Dialog open={open} onOpenChange={next => { if (!busy) { setShowJobs(false); setOpen(next); } }}>
     <Tooltip><TooltipTrigger asChild><DialogTrigger asChild>
       <Button className="floating-toolbar-button size-9 text-muted-foreground" aria-label={tr("Chat actions")} variant="ghost" size="icon">
         <Ellipsis className="size-4" />
@@ -57,7 +65,7 @@ export function SessionActions({ chat, cmd, onWorkspace, queued, title, canRevie
         </TabsList>
         <TabsContent value="session">{actions}</TabsContent>
         {controls && chat.key && <TabsContent value="controls" className="min-w-0">
-          <SessionControls chatKey={chat.key} sessionId={chat.state!.sessionId} features={features}
+          <SessionControls showJobs={showJobs} chatKey={chat.key} sessionId={chat.state!.sessionId} features={features}
             locked={locked} count={count} close={() => setOpen(false)}/>
         </TabsContent>}
         {canReview && <TabsContent value="review" className="min-w-0">

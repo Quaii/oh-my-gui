@@ -15,12 +15,18 @@ export type BackgroundJob = {
 };
 
 export type TurnPreview = {
+  rewindLeaf?: string;
   turn: string; started: number; untracked: number;
-  files: { file: string; remove: boolean; reason: string; ids: string[] }[];
+  files: { file: string; remove: boolean; reason: string; ids: string[];
+    excerpt?: { current: string; restored: string | null; beforeSize: number; afterSize: number };
+  }[];
 };
+
+export type JobReceipt = Pick<BackgroundJob, "id" | "kind" | "status" | "started" | "ended" | "exitCode">;
 
 export type SessionControls = {
   jobs: BackgroundJob[];
+  recentJobs?: JobReceipt[];
   kinds: JobKind[];
   features: string[];
   changes: { turn?: string; id: string; file: string; added: number; created: number }[];

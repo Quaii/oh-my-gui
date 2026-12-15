@@ -111,13 +111,13 @@ export function Onboarding({ version, replay, onDone }: {
     "Choose your theme",
     "How should Pi work?",
     "Desktop notifications",
-    available ? "Your workspace is ready" : catalog === undefined ? "Checking your models…" : "Connect a provider",
+    available ? "Your workspace is ready" : catalog === undefined ? "Checking your models…" : catalog === null ? "Check your providers" : "Connect a provider",
   ][step];
   const description = [
     "Preview a theme here. Change it later in Settings → Appearance.",
     "Choose a starting point for new chats. Adjust individual tools in Settings → Pi presets.",
     "Keep working in another window while Pi runs. The tray shows which chats need you.",
-    available ? "Start a chat or choose a project folder to work in." :
+    available ? "We found your Pi configuration. New chats use the same provider accounts and settings as Pi on this device." :
       "In Providers, sign in with a supported account, add an API key or connect a local model.",
   ][step];
 
@@ -193,10 +193,11 @@ export function Onboarding({ version, replay, onDone }: {
                   <RefreshCw className={catalog === undefined ? "motion-safe:animate-spin" : ""} />
                 </Button>
               </div>
+              {available && <p className="intro-note">{tr("Setup checks your local model list without sending a prompt. Open Providers to change accounts or reconnect.")}</p>}
               <div className="intro-actions">
                 {available && <Button variant="outline" disabled={busy} onClick={() => finish("chat")}><MessageSquarePlus />{tr("New chat")}</Button>}
                 {available && <Button variant="outline" disabled={busy} onClick={() => finish("project")}><FolderPlus />{tr("New project")}</Button>}
-                {!available && <Button disabled={busy || catalog === undefined} onClick={() => finish("providers")}><KeyRound />{tr("Open Providers")}</Button>}
+                <Button variant={available ? "ghost" : "default"} disabled={busy || catalog === undefined} onClick={() => finish("providers")}><KeyRound />{tr("Open Providers")}</Button>
               </div>
             </>}
           </div>

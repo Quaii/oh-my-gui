@@ -1,15 +1,23 @@
-import { reviewWorkspace } from "./workspace-review.ts";
+import { sharedInbox } from "./shared-inbox.ts";
+import { storageUsage, backupAction, backupRunning, listBackups, runScheduledBackup } from "./backups.ts";
+import { forgetTerminalProfiles } from "./terminal-profiles.ts";
+import { projectNotebook, activityLog, currentClaim, dueTasks, editActivity, forgetActivity, recordActivity } from "./activity.ts";
+import type { Schedule } from "../../shared/activity.ts";
+import type { WorkerRequest } from "../../shared/workers.ts";
+import { verifyLinkedCheckout, reviewWorkspace } from "./workspace-review.ts";
+import { deliveryStatuses, reserveDelivery, settleDelivery, type Receipt } from "./delivery-receipts.ts";
 import {desktopTrayData} from "./desktop-tray.ts";
 import { createInterface } from 'node:readline';
 import { appRelease, desktopUpdates } from './desktop-updates.ts';
 import { projectFolders, pickDesktopFolder, receiveDesktopFolder, folderChooserOpen } from './folder-picker.ts';
 import {desktopAccess} from "./desktop.ts";
-import { AgentNotificationEvents, desktopNotificationStatus, receiveDesktopNotification, sendAgentNotification } from "./desktop-notifications.ts";
+import { wakeWhileWorking, AgentNotificationEvents, notificationPreferences, desktopNotificationStatus, receiveDesktopNotification, sendAgentNotification } from "./desktop-notifications.ts";
 import { setupModels, desktopSetupStatus, completeDesktopSetup, desktopSetupInstallStatus, startDesktopSetupInstall } from './desktop-setup.ts';
 import { json, readBody, serveStatic, desktopWindowRequest } from "./desktop-http.ts";
-import { transcribeLocal } from "./dictation.ts";
+import { speechInstalled, transcribeOffline } from "./offline-speech.ts";
+import { checkSpeechServer, transcribeLocal } from "./dictation.ts";
 import os from "node:os";
-import {listEditorFiles,mentionFiles,readEditorFile,saveEditorFile,reportedFileRoots} from "./editor.ts";
+import {listEditorFiles,mentionFiles,previewEditorImage,readEditorFile,saveEditorFile,reportedFileRoots} from "./editor.ts";
 import {projectSuggestions}from"./suggestions.ts";
 import{projectForSession}from"../../shared/workspace.ts";
 import http from "node:http";
@@ -17,11 +25,14 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { PI_BINARY, piArgs, piDisplay } from "./pi.ts";
-import { SdkBridge } from "./sdk-bridge.ts";
-import { beginLogin, continueLogin } from "./provider-login.ts";
-import { clearExtensionProviders, createModelRuntime, listProviders, setProviderKey, removeProviderKey, type ProviderStatus } from "./providers.ts";
+import { SdkBridge, type SdkBridgeOptions } from "./sdk-bridge.ts";
+import { TerminalManager } from "./terminal.ts";
+import { workerAction, forgetWorker } from "./workers.ts";
+import { beginLogin, continueLogin, requireNoLogin } from "./provider-login.ts";
+import { AccountConflict, changeAccount, withProviderAccounts } from "./provider-accounts.ts";
+import { checkProvider, clearExtensionProviders, createModelRuntime, listProviders, setProviderKey, removeProviderKey, type ProviderStatus } from "./providers.ts";
 import { VERSION as PI_SDK_VERSION, SettingsManager, ProjectTrustStore, hasTrustRequiringProjectResources } from "@earendil-works/pi-coding-agent";
-import { searchChats } from "./chat-search.ts";
+import { chatExcerpts, searchChats } from "./chat-search.ts";
 import { listSessions, deleteSession, AGENT_DIR, SESSIONS_DIR, customSessionDir } from "./sessions.ts";
 import { readConfig, writeConfig } from "./config.ts";
 import { readSettings, setSetting, resetSetting } from "./settings.ts";
@@ -39,11 +50,11 @@ import { providerFavicon } from "./provider-favicon.ts";
 import { isProviderWebsiteHost, providerWebsiteHost } from "../../shared/provider-website.ts";
 import { updatePi } from "./desktop-pi.ts";
 import { checkPiRelease, runtimeInfo, runtimeUsage, rpcCatalog } from "./runtime.ts";
-import { includeConnectedPlanAccounts, listConnectedPlanAccounts, planUsage } from "./plan-usage.ts";
+import { invalidatePlanUsage, planUsage } from "./plan-usage.ts";
 import { classifyRequest } from "./classifier.ts";
 import { createRole, contextFiles, contextFile, projectActivity } from "./workspace-features.ts";
 import { canManageProjectPackages, listPackages, packageAction, searchPackages, packageConfig } from "./packages.ts";
-import { createProject } from "./projects.ts";
+import { checkMountedFolder, createProject } from "./projects.ts";
 import {overviewWork} from "./overview.ts";
 import {workspacePath} from "../../shared/workspace.ts";
 import { UiReplay } from './ui-replay.ts';
@@ -57,6 +68,7 @@ const HOST = process.env.HOST || "127.0.0.1";
 if (!['localhost', '127.0.0.1', '::1'].includes(HOST)) throw Error('Pi API must bind to a loopback address.');
 
 interface Slot {
+  terminal?: TerminalManager;
   bridge: SdkBridge;
   cwd: string;
   subscribers: Set<http.ServerResponse>;
@@ -76,7 +88,8 @@ interface Slot {
   packagesPending?: boolean;
   reloadingPackages?: boolean;
   admitting?: boolean;
-  deliveries?: Map<string, { status: "pending" | "accepted" | "rejected"; sessionId: string; error?: string }>;
+  deliveries?: Map<string, Receipt>;
+  queueFailure?: { sessionId: string; id: string };
   commands?: number;
   exports?: Map<string, string>;
   host?: HostRpcAdapter;
@@ -84,6 +97,8 @@ interface Slot {
   login?: { providerId: string; hasAuthLink: boolean };
 }
 const slots = new Map<string, Slot>();
+// Retain the last outcome across idle bridge eviction. Temporary chats have no file.
+const outcomes = new Map<string, { at: number; failed: boolean }>();
 let trayRecent: ReturnType<typeof listSessions> | undefined;
 let visibleDesktopChat: string | null | undefined;
 let trayRecentAt=0, lastTrayState="";
@@ -128,9 +143,22 @@ function broadcast(slot: Slot, rec: any) {
   for (const res of slot.subscribers) writeEvent(res, line, rec.type === "snapshot");
 }
 
-function busy(slot: Slot) {
+// Terminal sessions keep a bridge resident, but never block chat turns or queued prompts.
+function hasTerminal(slot: Slot) {
   const session = slot.bridge.session;
-  return !!(slot.authenticating || slot.reloadingPackages || slot.mutating || slot.deleting || slot.initializing || slot.routingAbort || slot.login || slot.replay.dialogs.size ||
+  if (!session) slot.terminal?.dispose();
+  else slot.terminal?.reconcile(session, slot.bridge.toolPolicy);
+  return !!slot.terminal?.running;
+}
+
+function busy(slot: Slot) {
+  return slotBusy(slot, false);
+}
+
+function slotBusy(slot: Slot, excludeLogin: boolean) {
+  if (integrating.size && integrationActive(slot.cwd)) return true;
+  const session = slot.bridge.session;
+  return !!((slot.authenticating ?? 0) > Number(excludeLogin) || slot.reloadingPackages || slot.mutating || slot.deleting || slot.initializing || slot.routingAbort || slot.login || slot.replay.dialogs.size ||
     slot.bridge.busy || (session && (!session.isIdle || session.isRetrying || session.isBashRunning ||
     session.pendingMessageCount > 0)));
 }
@@ -167,6 +195,7 @@ function queuePackageReload(key: string, slot: Slot) {
     try {
       clearExtensionProviders(session.modelRuntime);
       await session.reload();
+      hasTerminal(slot);
       refreshCatalog(slot);
     } catch {
       broadcast(slot, { type: "packages_reload_failed" });
@@ -194,7 +223,7 @@ function activityState(slot: Slot) {
 }
 
 function hasActiveWork() {
-  return startingBridges.size > 0 || [...slots.values()].some(busy) ||
+  return backupRunning() || startingBridges.size > 0 || [...slots.values()].some(slot => busy(slot) || hasTerminal(slot)) ||
     nativeJobs().some(job => job.status === "running");
 }
 
@@ -205,22 +234,29 @@ function untouched(slot: Slot) {
       !["model_change", "thinking_level_change"].includes(entry.type));
 }
 
+const idleFile = path.join(AGENT_DIR, "gui-idle-minutes");
+const idleOptions = [2, 5, 10, 30, 60];
+let idleMinutes = 10;
+const idleReady = fs.readFile(idleFile, "utf8").then(text => {
+  if (idleOptions.includes(Number(text))) idleMinutes = Number(text);
+}).catch(() => { /* Keep the established ten-minute default. */ });
 const retained = new Map<string, number>();
 async function releaseInactive() {
   const now = Date.now();
+  const timeout = idleMinutes * 60_000;
   for (const [key, until] of retained) if (until <= now) retained.delete(key);
   for (const [key, slot] of slots) {
     const session = slot.bridge.session;
-    if (!slot.detachedAt || retained.has(key) || busy(slot) || slot.subscribers.size || slot.commands) continue;
+    if (!slot.detachedAt || waitingFor(slot) || slot.changingBranch || slot.packagesPending || retained.has(key) || hasTerminal(slot) || busy(slot) || slot.subscribers.size || slot.commands) continue;
     const age = now - Math.max(slot.detachedAt, slot.bridge.lastActivity);
     if (age < 60_000) continue;
     if (!slot.startupError && !untouched(slot)) {
-      if (age < 10 * 60_000 || !session?.sessionFile || !session.sessionManager.isPersisted()) continue;
+      if (age < timeout || !session?.sessionFile || !session.sessionManager.isPersisted()) continue;
       const file = session.sessionFile;
       const stat = await fs.stat(file).catch(() => null);
       if (!stat?.size || slots.get(key) !== slot || slot.subscribers.size || slot.commands ||
-          retained.has(key) || busy(slot) || slot.bridge.session?.sessionFile !== file ||
-          !slot.detachedAt || now - Math.max(slot.detachedAt, slot.bridge.lastActivity) < 10 * 60_000) continue;
+          retained.has(key) || hasTerminal(slot) || busy(slot) || waitingFor(slot) || slot.changingBranch || slot.packagesPending || slot.bridge.session?.sessionFile !== file ||
+          !slot.detachedAt || now - Math.max(slot.detachedAt, slot.bridge.lastActivity) < timeout) continue;
     }
     slots.delete(key);
     await slot.bridge.stop();
@@ -247,7 +283,7 @@ async function routePrompt(slot: Slot, message: string, signal: AbortSignal) {
   }
   broadcast(slot, { type: "extension_ui_request", method: "setStatus", statusKey: "routing", statusText: "Classifying request…" });
   try {
-    const decision = await classifyRequest(routing, message, slot.cwd, signal);
+    const decision = await classifyRequest(routing, message, slot.cwd, signal, slot.bridge);
     signal.throwIfAborted();
     await routeToTarget(slot, decision.target, decision.branch.label, routing.name, {
       classifier: routing.classifier, durationMs: decision.durationMs, usage: decision.usage,
@@ -255,6 +291,7 @@ async function routePrompt(slot: Slot, message: string, signal: AbortSignal) {
   } catch (error) {
     // Stop cancels the entire prompt, including any fallback model request.
     signal.throwIfAborted();
+    slot.bridge.checkBudget();
     if (!routing.fallback?.provider || !routing.fallback.modelId) throw error;
     await routeToTarget(slot, routing.fallback, "Fallback", routing.name, {
       classifier: routing.classifier, classifierError: error instanceof Error ? error.message : String(error),
@@ -264,7 +301,7 @@ async function routePrompt(slot: Slot, message: string, signal: AbortSignal) {
 
 /** Event-driven routing switches (afterEdit/retryOn); best effort, never blocks the run. */
 async function maybeAutoRoute(slot: Slot, field: "afterEdit" | "retryOn") {
-  if (slot.routingAbort) return;
+  if (slot.routingAbort || slot.bridge.workerAccess) return;
   try {
     const config = await readControl();
     const target = config.routing.enabled ? (config.routing as any)[field] : null;
@@ -273,17 +310,24 @@ async function maybeAutoRoute(slot: Slot, field: "afterEdit" | "retryOn") {
   } catch { /* model switching must not break the running turn */ }
 }
 
-async function ensureBridge(key: string, cwd: string, sessionPath?: string, args?: string[]): Promise<Slot> {
+async function ensureBridge(key: string, cwd: string, sessionPath?: string, args?: string[], projectChat = false): Promise<Slot> {
   const pending = startingBridges.get(key);
   if (pending) return pending;
-  const starting = startBridge(key, cwd, sessionPath, args).finally(() => {
+  const starting = startBridge(key, cwd, sessionPath, args, projectChat).finally(() => {
     if (startingBridges.get(key) === starting) startingBridges.delete(key);
   });
   startingBridges.set(key, starting);
   return starting;
 }
 
-async function startBridge(key: string, cwd: string, sessionPath?: string, args?: string[]): Promise<Slot> {
+const integrating = new Set<string>();
+function integrationActive(cwd: string) {
+  return projectForSession({cwd}, [...integrating].map(path => ({path}))) !== undefined;
+}
+
+async function startBridge(key: string, cwd: string, sessionPath?: string, args?: string[], projectChat = false,
+  worker?: SdkBridgeOptions["worker"]): Promise<Slot> {
+  if (integrationActive(cwd)) throw Error("Wait for subagent integration to finish.");
   const existing = slots.get(key);
   if (existing?.deleting) throw Error("Chat is being removed.");
   if (existing?.bridge.alive && !existing.startupError) return existing;
@@ -298,11 +342,10 @@ async function startBridge(key: string, cwd: string, sessionPath?: string, args?
   if (sessionPath && args?.includes('--no-session')) throw Error('Saved chats require session persistence. Remove --no-session from Launch flags before opening a saved chat.');
 
   const flags = [...validateGuiLaunchArgs(args ?? [])];
+  if (integrationActive(cwd)) throw Error("Wait for subagent integration to finish.");
   const bridge = new SdkBridge(key, cwd);
   const slot: Slot = { bridge, cwd, subscribers: new Set(), state: null, startedAt: Date.now(), replay: new UiReplay() };
-  if (process.env.OMP_DESKTOP_TOKEN && !process.env.OMP_INSTALLER_PAYLOAD) {
-    slot.notificationEvents = new AgentNotificationEvents();
-  }
+  slot.notificationEvents = new AgentNotificationEvents();
   slots.set(key, slot);
   slot.host = new HostRpcAdapter(record => bridge.write(record));
   slot.host.tool('ui_notice', async record => {
@@ -321,6 +364,16 @@ async function startBridge(key: string, cwd: string, sessionPath?: string, args?
   bridge.on("event", (rec: any) => {
     if (['host_tool_call', 'host_tool_cancel', 'host_uri_request', 'host_uri_cancel'].includes(rec.type)) { void slot.host!.accept(rec); return; }
     if(rec.type === "agent_start") slot.state={...slot.state,isStreaming:true,isSettled:false};
+    // Keep the failure attached to this session until a new turn starts. A retry
+    // producing a successful assistant message supersedes the earlier failure.
+    const activeId = bridge.session?.sessionId;
+    if (activeId && (rec.type === "agent_start" || (rec.type === "message_end" && rec.message?.role === "assistant"))) {
+      slot.queueFailure = ["error", "aborted"].includes(rec.message?.stopReason)
+        ? { sessionId: activeId, id: crypto.randomUUID() } : undefined;
+    }
+    if (activeId && ((rec.type === "agent_settled" && rec.aborted) || (rec.type === "turn_interrupted" && rec.sessionId === activeId))) {
+      slot.queueFailure = { sessionId: activeId, id: crypto.randomUUID() };
+    }
     if (rec.type === "background_jobs") slot.state = { ...slot.state, backgroundJobs: rec.count };
     if (rec.type === "agent_settled") slot.state = {
       ...slot.state, isStreaming: false, isSettled: true, isCompacting: false, isRetrying: false,
@@ -329,7 +382,17 @@ async function startBridge(key: string, cwd: string, sessionPath?: string, args?
     if (rec.type === "tool_execution_end" && !rec.isError && ["edit", "write"].includes(rec.toolName)) void maybeAutoRoute(slot, "afterEdit");
     if (rec.type === "auto_retry_start") void maybeAutoRoute(slot, "retryOn");
     const notification = slot.notificationEvents?.accept(rec);
-    if (notification) {
+    const file = bridge.session?.sessionFile;
+    if (file && rec.type === "agent_start") outcomes.delete(file);
+    if (file && (notification === "turn-complete" || notification === "turn-failed" || rec.type === "turn_interrupted")) {
+      outcomes.delete(file);
+      outcomes.set(file, { at: Date.now(), failed: notification === "turn-failed" || rec.type === "turn_interrupted" });
+      if (outcomes.size > 256) outcomes.delete(outcomes.keys().next().value!);
+    }
+    if (notification && activeId && file && bridge.session?.sessionManager.isPersisted()) {
+      recordActivity(activeId, notification === "turn-complete" && bridge.toolPolicy?.proposal ? "permission" : notification);
+    }
+    if (notification && process.env.OMP_DESKTOP_TOKEN && !process.env.OMP_INSTALLER_PAYLOAD) {
       const kind = notification === "turn-complete" && bridge.toolPolicy?.proposal ? "permission" : notification;
       sendAgentNotification(kind, slot.subscribers.size === 0 || (visibleDesktopChat !== undefined && visibleDesktopChat !== key));
     }
@@ -344,11 +407,14 @@ async function startBridge(key: string, cwd: string, sessionPath?: string, args?
     }
     if (!slot.login && !slot.replay.dialogs.has(rec.id)) {
       const notification = slot.notificationEvents?.accept(rec);
-      if (notification) sendAgentNotification(notification, slot.subscribers.size === 0 || (visibleDesktopChat !== undefined && visibleDesktopChat !== key));
+      if (notification && bridge.session?.sessionFile && bridge.session.sessionManager.isPersisted())
+        recordActivity(bridge.session.sessionId, notification);
+      if (notification && process.env.OMP_DESKTOP_TOKEN && !process.env.OMP_INSTALLER_PAYLOAD) sendAgentNotification(notification, slot.subscribers.size === 0 || (visibleDesktopChat !== undefined && visibleDesktopChat !== key));
     }
     broadcast(slot, slot.replay.accept(rec));
   });
   bridge.on("exit", (info: any) => {
+    slot.terminal?.dispose();
     slot.host?.dispose();
     broadcast(slot, { type: "bridge_exit", ...info });
     if (slots.get(key) === slot) slots.delete(key);
@@ -358,7 +424,7 @@ async function startBridge(key: string, cwd: string, sessionPath?: string, args?
     if (process.env.OMP_FE_DEBUG) process.stderr.write(s);
   });
 
-  bridge.start({ cwd, args: flags, structuredQuestions: true });
+  bridge.start({ cwd, args: flags, structuredQuestions: true, newProjectChat: projectChat && !sessionPath, worker });
   // Return before initialization completes so the client can answer extension
   // startup questions (e.g. project trust) that gate the first get_state.
   slot.initializing = (async () => {
@@ -374,11 +440,193 @@ async function startBridge(key: string, cwd: string, sessionPath?: string, args?
   return slot;
 }
 
+function requireIdleProvider(provider: unknown, signingIn?: Slot) {
+  for (const slot of slots.values()) {
+    if (slot.bridge.session?.model?.provider === provider && (slotBusy(slot, slot === signingIn) || slot.admitting))
+      throw new AccountConflict("Wait for active chats using this provider to finish before changing accounts.");
+  }
+}
+
+async function manageWorkers(body: WorkerRequest, stillAuthorized?: () => boolean) {
+  const owner = slots.get(body.key);
+  if (!owner || owner.deleting || owner.changingBranch || owner.startupError || owner.initializing) {
+    throw Error("Wait for the active chat to finish opening.");
+  }
+  owner.commands = (owner.commands ?? 0) + 1;
+  try {
+    const result = await workerAction(body, {
+      chats: () => [...slots.values()].map(slot => ({
+        bridge: slot.bridge, running: busy(slot), waiting: waitingFor(slot),
+        failed: !!slot.queueFailure && slot.queueFailure.sessionId === slot.bridge.session?.sessionId,
+        closing: !!(slot.deleting || slot.changingBranch || slot.startupError || slot.reloadingPackages ||
+          (slot === owner && stillAuthorized && !stillAuthorized())),
+      })),
+      async reserve(cwd, child, remove) {
+        const roots = [{path: cwd}, {path: child}];
+        if (integrationActive(cwd) || integrationActive(child) || [...integrating].some(path => projectForSession({cwd:path}, roots)))
+          throw Error("Wait for the other worktree operation to finish.");
+        const affected = [...slots.values()].filter(slot => projectForSession({cwd:slot.cwd}, roots));
+        if (!affected.includes(owner)) throw Error("Reopen the parent chat.");
+        const detach: Slot[] = [];
+        for (const slot of affected) {
+          if (busy(slot) || waitingFor(slot) || slot.changingBranch || slot.packagesPending || hasTerminal(slot) ||
+              slot.state?.backgroundJobs || (slot.commands ?? 0) > (slot === owner ? 1 : 0))
+            throw Error("Finish active work and close terminal tabs in both checkouts first.");
+          if (remove && projectForSession({cwd: slot.cwd}, [{path: child}])) {
+            if (slot.subscribers.size || (retained.get(slot.bridge.key) ?? 0) > Date.now() ||
+                !slot.bridge.workerAccess?.projectCwd || !slot.bridge.session?.sessionFile)
+              throw Error("Close worktree chats and editors, clear queued drafts, then wait for their retention period to expire.");
+            detach.push(slot);
+          }
+        }
+        integrating.add(cwd);
+        integrating.add(child);
+        for (const slot of affected) slot.changingBranch = true;
+        const release = () => {
+          for (const slot of affected) slot.changingBranch = false;
+          integrating.delete(cwd);
+          integrating.delete(child);
+        };
+        try {
+          for (const slot of detach) await slot.bridge.stop();
+          return release;
+        } catch (error) {
+          release();
+          throw error;
+        }
+      },
+      async launch(parent, access, childCwd) {
+        const slot = await startBridge("worker:" + crypto.randomUUID(), childCwd, undefined, [], false, { parent, access });
+        slot.detachedAt = Date.now();
+        // The child has no addressable session until startup completes.
+        // Never approve or leave an invisible startup dialog pending.
+        let rejectStartup: (reason: Error) => void;
+        const blocked = new Promise<never>((_, reject) => { rejectStartup = reject; });
+        const check = () => {
+          if (slot.replay.dialogs.size) rejectStartup(Error("An extension needs input during startup. Open a regular chat to complete setup."));
+        };
+        slot.bridge.on("ui_request", check);
+        try {
+          check();
+          await Promise.race([slot.initializing, blocked]);
+          if (slot.startupError) throw slot.startupError;
+          return slot.bridge;
+        } catch (error) {
+          await slot.bridge.stop();
+          throw error;
+        } finally { slot.bridge.off("ui_request", check); }
+      },
+    });
+    return result;
+  } finally { owner.commands--; }
+}
+
+function scheduledProgress(parent: SdkBridge, task: Schedule) {
+  const child = [...slots.values()].find(slot => slot.bridge.session?.sessionId === task.child);
+  if (!child || !child.bridge.workerAccess || child.bridge.toolPolicy?.mode !== "readOnly" ||
+      child.deleting || child.startupError || child.queueFailure || slots.get(parent.key)?.bridge !== parent)
+    return "review";
+  if (busy(child) || waitingFor(child)) return "waiting";
+  const messages = child.bridge.session!.messages;
+  const last = messages.at(-1);
+  return last?.role === "assistant" && last.stopReason === "stop" &&
+    messages.filter(message => message.role === "user").length === 1 ? "done" : "review";
+}
+
+async function startScheduledTask(bridge: SdkBridge, task: Schedule) {
+  const owner = slots.get(bridge.key);
+  const session = bridge.session;
+  if (stopping || !owner || owner.bridge !== bridge || !session || session.sessionId !== task.session ||
+      session.model?.provider !== task.provider || session.model?.id !== task.model ||
+      !session.settingsManager.isProjectTrusted() || busy(owner) || waitingFor(owner) || bridge.offline ||
+      bridge.toolPolicy?.planning || bridge.workerAccess || owner.commands || owner.changingBranch) return;
+  const result = await manageWorkers({ key: bridge.key, sessionId: task.session, action: "start",
+    scope: "readOnly", prompt: task.prompt, modelId: task.model, provider: task.provider },
+    () => !stopping && bridge.session === session && session.model?.provider === task.provider &&
+      session.model?.id === task.model && !bridge.toolPolicy?.planning && !bridge.offline &&
+      session.settingsManager.isProjectTrusted() && currentClaim(task));
+  return result.started?.id;
+}
+
 async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<boolean> {
   const p = url.pathname;
   if (!p.startsWith("/api/")) return false;
 
   try {
+    if (p === "/api/shared-inbox" && req.method === "POST") {
+      json(res, 200, await sharedInbox(await readBody(req, 512 * 1024)));
+      return true;
+    }
+    if (p === "/api/storage-usage" && req.method === "GET") {
+      json(res, 200, await storageUsage());
+      return true;
+    }
+    if (p === "/api/backups" && req.method === "GET") {
+      json(res, 200, await listBackups());
+      return true;
+    }
+    if (p === "/api/backups" && req.method === "POST") {
+      const body = await readBody(req, 8 * 1024 * 1024);
+      if (["create", "restore"].includes(body.action) && [...slots.values()].some(busy))
+        throw Error("Wait for active work to finish before backing up or restoring chats.");
+      json(res, 200, await backupAction(body));
+      return true;
+    }
+    if (p === "/api/notebook" && req.method === "POST") {
+      const body = await readBody(req, 128 * 1024);
+      const slot = slots.get(body.key);
+      if (!slot || slot.deleting || slot.changingBranch) throw Error("Reopen the active conversation.");
+      json(res, 200, projectNotebook(slot.bridge, body));
+      return true;
+    }
+    if (p === "/api/activity" && req.method === "GET") {
+      json(res, 200, activityLog());
+      return true;
+    }
+    if (p === "/api/activity" && req.method === "POST") {
+      const body = await readBody(req, 65536);
+      const bridge = slots.get(body.key)?.bridge;
+      if ((body.action === "add" || body.action === "edit") && body.automatic === true) {
+        const state = await manageWorkers({ key: body.key, sessionId: body.session, action: "status" });
+        if (!state.canStart || !bridge || slots.get(body.key)?.bridge !== bridge) throw Error(state.reason || "Reopen this chat.");
+      }
+      json(res, 200, editActivity(body, bridge));
+      return true;
+    }
+    if (p === "/api/terminal" && req.method === "GET") {
+      const owners = [];
+      for (const [key, slot] of slots) {
+        const session = slot.bridge.session;
+        if (session && !slot.deleting && hasTerminal(slot)) {
+          owners.push({ key, sessionId: session.sessionId, name: session.sessionName,
+            cwd: slot.cwd, count: slot.terminal!.running });
+        }
+      }
+      json(res, 200, { owners });
+      return true;
+    }
+    if (p === "/api/terminal" && req.method === "POST") {
+      const body = await readBody(req, 512 * 1024);
+      const slot = slots.get(String(body?.key || ""));
+      const session = slot?.bridge.session;
+      if (!slot || !session || session.sessionId !== body.sessionId || slot.deleting ||
+          slot.initializing || slot.startupError || slot.changingBranch || slot.reloadingPackages) {
+        return json(res, 409, { error: "Wait for the active chat to finish loading." }), true;
+      }
+      const manager = slot.terminal ??= new TerminalManager();
+      slot.commands = (slot.commands ?? 0) + 1;
+      try {
+        const response = await manager.handle(session, () => slot.bridge.session === session ? slot.bridge.toolPolicy : null, body);
+        if (slot.bridge.session !== session || session.sessionId !== body.sessionId || slot.deleting) {
+          hasTerminal(slot);
+          return json(res, 409, { error: "The active chat changed." }), true;
+        }
+        json(res, 200, response);
+      } catch (error) {
+        json(res, 400, { error: (error as Error).message });
+      } finally { slot.commands--; }
+      return true;
+    }
     if (p === '/api/native/catalog' && req.method === 'GET') {
       const parts = (url.searchParams.get('path') || '').split('/').filter(Boolean);
       json(res, 200, await nativeDescriptor(parts)); return true;
@@ -425,22 +673,39 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       res.once("close", () => controller.abort());
       try {
         const body = await readBody(req, 9 * 1024 * 1024);
-        json(res, 200, await transcribeLocal(body, controller.signal));
+        if (body.action === "installed") json(res, 200, { installed: await speechInstalled() });
+        else if (body.action === "offline") json(res, 200, await transcribeOffline(body, controller.signal));
+        else if (body.action === "check") json(res, 200, await checkSpeechServer(body.port, controller.signal));
+        else json(res, 200, await transcribeLocal(body, controller.signal));
       } catch (error: any) {
         if (!res.destroyed) json(res, 400, { error: error.message });
       }
       return true;
     }
     if (p === "/api/workspace-review" && req.method === "POST") {
-      const body = await readBody(req, 16384);
+      const body = await readBody(req, 81920);
       const slot = slots.get(String(body.key));
       const session = slot?.bridge.session;
       if (!slot || !session || session.sessionId !== body.sessionId) throw Error("Reopen the active conversation.");
+      if (integrationActive(slot.cwd)) throw Error("Wait for subagent integration to finish.");
       if (!session.settingsManager.isProjectTrusted()) throw Error("Git review requires a trusted project.");
-      const project = projectForSession({ cwd: slot.cwd }, (await readControl()).projects);
-      if (!project || path.relative(project.path, slot.cwd)) throw Error("Open a registered project at its repository root.");
+      const parentRoot = slot.bridge.workerAccess?.projectCwd;
+      const project = projectForSession({ cwd: parentRoot ?? slot.cwd }, (await readControl()).projects);
+      if (!project || path.relative(project.path, parentRoot ?? slot.cwd)) throw Error("Open a registered project at its repository root.");
       try {
-        json(res, 200, await reviewWorkspace(slot.cwd, body));
+        if (parentRoot) {
+          if (body.maintenance || body.create || body.publish) throw Error("Manage worktrees and publish from the parent project.");
+          if (workspacePath(session.sessionManager.getCwd()) !== workspacePath(slot.cwd))
+            throw Error("Reopen the linked checkout.");
+          await verifyLinkedCheckout(project.path, slot.cwd);
+        }
+        if ((body.remoteInfo || body.publish) && slot.bridge.offline) throw Error("Remote review is unavailable offline.");
+        if (body.publish && (slot.changingBranch || slot.deleting || slot.bridge.session !== session))
+          throw Error("The current conversation changed. Reopen Git review.");
+        if ((body.create || body.action || body.maintenance || body.publish) &&
+            (slot.bridge.toolPolicy?.mode === "readOnly" || slot.bridge.toolPolicy?.planning))
+          throw Error("Git changes are disabled in read-only and plan modes.");
+        json(res, 200, await reviewWorkspace(slot.cwd, body, () => [...slots.values()].map(s => s.cwd)));
       } catch (error: any) {
         json(res, 400, { error: error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
           ? "This diff is too large to display here. Open it in your Git client." : error.message });
@@ -462,6 +727,14 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
         return true;
       }
       const snapshot=await readChatSnapshot(slot.bridge),roots=reportedFileRoots(slot.cwd,snapshot.messages),requested=path.resolve(slot.cwd,String(body.path||url.searchParams.get('path')||slot.cwd));
+      if (req.method === "PUT" && integrationActive(requested)) throw Error("Wait for subagent integration to finish.");
+      if (p === "/api/file" && req.method === "GET" && url.searchParams.get("preview") === "image") {
+        try {
+          res.setHeader("Cache-Control", "no-store");
+          json(res, 200, await previewEditorImage(roots, requested));
+        } catch (error: any) { json(res, 400, { error: error.message }); }
+        return true;
+      }
       try{const data=p==='/api/files'?await listEditorFiles(roots,requested,url.searchParams.get('q')||'',Number(url.searchParams.get('offset')||0)):req.method==='PUT'?await saveEditorFile(roots,requested,String(body.content??''),String(body.version||'')):await readEditorFile(roots,requested);json(res,200,{...data,roots});}
       catch(error:any){json(res,400,{error:error.message});}return true;
     }
@@ -501,6 +774,25 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       if(!match){json(res,200,{eligible:false,suggestions:[]});return true;}
       const model={provider:match[1],modelId:match[2],thinking:match[3]};
       json(res,200,await projectSuggestions(slot.cwd,context,mode,role,model));return true;
+    }
+    if (p === "/api/projects/chat-model" && req.method === "PUT") {
+      const { id, expected, model } = await readBody(req, 4096);
+      const config = await readControl();
+      const project = config.projects.find(p => p.id === id);
+      if (!project || (project.chatModel?.provider ?? null) !== (expected?.provider ?? null)
+          || (project.chatModel?.modelId ?? null) !== (expected?.modelId ?? null)) {
+        json(res, 409, { error: "Project defaults changed. Refresh the list before saving." });
+        return true;
+      }
+      if (model === null) delete project.chatModel;
+      else project.chatModel = { provider: model?.provider, modelId: model?.modelId };
+      const { projects } = await writeControl(config);
+      json(res, 200, { projects });
+      return true;
+    }
+    if (p === "/api/projects/check-mount" && req.method === "POST") {
+      json(res, 200, await checkMountedFolder((await readBody(req)).path));
+      return true;
     }
     if (p === "/api/projects") {
       json(res, 200, req.method === "POST" ? await createProject(await readBody(req)) : { projects: (await readControl()).projects });
@@ -610,7 +902,20 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       }
       return true;
     }
+    if (p === "/api/runtime/idle" && req.method === "POST") {
+      const { minutes } = await readBody(req, 256);
+      if (!idleOptions.includes(minutes)) throw Error("Choose one of the idle intervals.");
+      await idleReady;
+      await fs.mkdir(AGENT_DIR, { recursive: true });
+      const temp = idleFile + "." + crypto.randomUUID();
+      await fs.writeFile(temp, String(minutes), { flag: "wx", mode: 0o600 });
+      await fs.rename(temp, idleFile);
+      idleMinutes = minutes;
+      json(res, 200, { minutes });
+      return true;
+    }
     if (p === "/api/runtime") {
+      await idleReady;
       const selected = slots.get(url.searchParams.get("key") || "");
       const [runtime, providers, stats, state] = await Promise.all([
         runtimeInfo([...slots].map(([key, s]) => ({ key, cwd: s.cwd, alive: s.bridge.alive, startedAt: s.startedAt }))),
@@ -618,26 +923,32 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
         selected?.bridge.send({ type: "get_session_stats" }).catch(() => null),
         selected?.bridge.send({ type: "get_state" }).catch(() => null),
       ]);
-      json(res, 200, { ...runtime, providers, stats, state: state && { model: state.model, isStreaming: state.isStreaming, isSettled: state.isSettled, messageCount: state.messageCount, pendingMessageCount: state.pendingMessageCount, contextUsage: state.contextUsage }, lastRouting: selected?.lastRouting });
+      const memory = process.memoryUsage();
+      const diagnostics = {
+        runtime: process.version, pi: PI_SDK_VERSION, platform: process.platform, arch: process.arch,
+        uptimeMinutes: Math.floor(process.uptime() / 60),
+        serverRssMiB: Math.round(memory.rss / 1048576), heapUsedMiB: Math.round(memory.heapUsed / 1048576),
+        liveSessions: slots.size, busySessions: [...slots.values()].filter(busy).length,
+        waitingSessions: [...slots.values()].filter(waitingFor).length,
+        backgroundJobs: [...slots.values()].reduce((sum, slot) => sum + (Number(slot.state?.backgroundJobs) || 0), 0),
+      };
+      json(res, 200, { ...runtime, idleMinutes, idleOptions, diagnostics, providers, stats, state: state && { model: state.model, isStreaming: state.isStreaming, isSettled: state.isSettled, messageCount: state.messageCount, pendingMessageCount: state.pendingMessageCount, contextUsage: state.contextUsage }, lastRouting: selected?.lastRouting });
       return true;
     }
     if (p === "/api/usage") {
-      json(res, 200, await runtimeUsage(url.searchParams.get("tz") || "UTC",url.searchParams.get("published")==="1"));
+      json(res, 200, await runtimeUsage(url.searchParams.get("tz") || "UTC",url.searchParams.get("published")==="1",url.searchParams));
       return true;
     }
     if (p === "/api/usage/pricing" && req.method === "GET") {
-      const usage = await runtimeUsage(url.searchParams.get("tz") || "UTC");
+      const usage = await runtimeUsage(url.searchParams.get("tz") || "UTC", false, url.searchParams);
       res.setHeader("cache-control", "no-store");
       json(res, 200, await usagePricing(usage.byModel ?? []));
       return true;
     }
     if (p === "/api/plan-usage" && req.method === "GET") {
-      const [snapshot, inventory] = await Promise.all([
-        planUsage(),
-        listConnectedPlanAccounts(),
-      ]);
+      const snapshot = await planUsage();
       res.setHeader("cache-control", "no-store");
-      json(res, 200, includeConnectedPlanAccounts(snapshot, inventory));
+      json(res, 200, snapshot);
       return true;
     }
     if (p === "/api/routing/preview" && req.method === "POST") {
@@ -645,7 +956,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       const config = validateControl({ ...(await readControl()), routing: body.routing }).routing;
       const selected = slots.get(String(body.key));
       if (!selected) throw new Error("Open a session before testing the classifier");
-      json(res, 200, await classifyRequest(config, String(body.message || ""), selected.cwd));
+      json(res, 200, await classifyRequest(config, String(body.message || ""), selected.cwd, undefined, selected.bridge));
       return true;
     }
     if (p === "/api/capabilities") {
@@ -683,6 +994,21 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       json(res,200,{work:await overviewWork(sessions,live)});return true;
     }
 
+    if (p === "/api/sessions/excerpts" && req.method === "POST") {
+      const { key, source } = await readBody(req, 8192);
+      const slot = slots.get(key);
+      const target = (await listSessions()).find(row => row.path === source);
+      if (!slot?.bridge.session || !target || target.path === slot.bridge.session.sessionFile)
+        throw Error("Choose another saved conversation in this project.");
+      const projects = (await readControl()).projects;
+      const project = projectForSession({ cwd: slot.cwd }, projects);
+      if (project ? projectForSession(target, projects) !== project : workspacePath(target.cwd) !== workspacePath(slot.cwd))
+        throw Error("Choose a conversation from the same project.");
+      const messages = await chatExcerpts(target.path, () => res.destroyed);
+      res.setHeader("cache-control", "no-store");
+      if (!res.destroyed) json(res, 200, { messages });
+      return true;
+    }
     if (p === "/api/sessions/search" && req.method === "POST") {
       const body = await readBody(req, 2048);
       const query = typeof body.query === "string" ? body.query.trim() : "";
@@ -694,17 +1020,17 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     if (p === "/api/sessions/running" && req.method === "GET") {
       const paths = new Set<string>();
       const waiting: Record<string, string> = {};
-      const work: {id:string; cwd:string}[] = [];
+      const work: {id:string; cwd:string; files:string[]}[] = [];
       for (const slot of slots.values()) {
         const file = slot.bridge.session?.sessionFile;
         if (slot.bridge.alive && slot.bridge.session && (!slot.bridge.session.isIdle || slot.bridge.busy))
-          work.push({id:slot.bridge.session.sessionId, cwd:slot.cwd});
+          work.push({id:slot.bridge.session.sessionId, cwd:slot.cwd, files:slot.bridge.trackedFiles});
         if (!slot.bridge.alive || !file) continue;
         if (busy(slot)) paths.add(file);
         const kind = waitingFor(slot);
         if (kind) waiting[file] = kind;
       }
-      json(res, 200, { paths: [...paths], waiting, work });
+      json(res, 200, { paths: [...paths], waiting, work, outcomes: Object.fromEntries(outcomes) });
       return true;
     }
 
@@ -718,12 +1044,17 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       const file = url.searchParams.get("path");
       if (!file) return json(res, 400, { error: "path required" }), true;
       const active = [...slots.values()].filter(slot => slot.bridge.session?.sessionFile === file);
+      if (active.some(hasTerminal)) return json(res, 409, { error: "Close this chat’s terminal tabs before deleting it." }), true;
       if (active.some(slot => busy(slot) || slot.commands)) {
         return json(res, 409, { error: "Finish the running work before deleting this chat." }), true;
       }
       for (const slot of active) slot.deleting = true;
       try {
-        await deleteSession(file);
+        const removedId = await deleteSession(file);
+        outcomes.delete(file);
+        forgetTerminalProfiles(file);
+        forgetActivity(removedId);
+        forgetWorker(file);
         await Promise.all(active.map(slot => slot.bridge.stop()));
       } finally {
         for (const slot of active) slot.deleting = false;
@@ -748,6 +1079,12 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       }
     }
 
+    if (p === "/api/workers" && req.method === "POST") {
+      const body = await readBody(req, 160_000);
+      json(res, 200, await manageWorkers(body));
+      return true;
+    }
+
     if (p === "/api/bridge/retain" && req.method === "POST") {
       const { keys } = await readBody(req, 65536);
       for (const key of Array.isArray(keys) ? keys : []) {
@@ -762,12 +1099,19 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       const key = String(body.key || "");
       if (!key) return json(res, 400, { error: "key required" }), true;
       const cwd = String(body.cwd || process.cwd());
+      if (body.terminalOwner) {
+        const slot = slots.get(key);
+        if (!slot || slot.deleting || slot.bridge.session?.sessionId !== body.terminalOwner || !hasTerminal(slot))
+          return json(res, 409, { error: "This terminal is no longer running." }), true;
+        json(res, 200, { key, cwd: slot.cwd, state: slot.state, ready: slot.bridge.ready });
+        return true;
+      }
       // Pi fork/clone changes the session held by the original bridge. Keep
       // that branch alive when the user reopens the original file.
       const current = slots.get(key)?.bridge.session?.sessionFile;
       const availableKey = current && body.sessionPath && current !== body.sessionPath
         ? `open:${crypto.randomUUID()}` : key;
-      const slot = await ensureBridge(availableKey, cwd, body.sessionPath, body.args);
+      const slot = await ensureBridge(availableKey, cwd, body.sessionPath, body.args, body.projectChat === true);
       slot.detachedAt = Date.now();
       json(res, 200, { key: slot.bridge.key, cwd, state: slot.state, ready: slot.bridge.ready, stderr: slot.bridge.stderrTail.slice(-2000) });
       return true;
@@ -778,6 +1122,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       const slot = slots.get(key);
       const empty = !!slot && untouched(slot);
       if (slot) {
+        if (hasTerminal(slot)) return json(res, 409, { error: "Close the terminal tabs before restarting this chat." }), true;
         if (busy(slot) || slot.commands) return json(res, 409, { error: "Finish pending requests, decisions and background jobs before restarting." }), true;
         if (!slot.startupError && slot.bridge.session && !slot.bridge.session.sessionManager.isPersisted() && !untouched(slot)) {
           return json(res, 409, { error: "This conversation is temporary. Save it before restarting." }), true;
@@ -800,7 +1145,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
         connection: "keep-alive",
         "x-accel-buffering": "no",
       });
-      res.write(": connected\n\n");
+      res.write("retry: 1200\n: connected\n\n");
       slot.detachedAt = undefined;
       slot.subscribers.add(res);
       const ping = setInterval(() => {
@@ -819,7 +1164,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
         if (res.destroyed) return true;
         const snapshot = slot.bridge.snapshot();
         slot.state = snapshot.state;
-        writeEvent(res, `data: ${JSON.stringify({ type: "snapshot", ...snapshot, ready: slot.bridge.ready })}\n\n`, true);
+        writeEvent(res, `data: ${JSON.stringify({ type: "snapshot", ...snapshot, ready: slot.bridge.ready, dialogIds: [...slot.replay.dialogs.keys()] })}\n\n`, true);
       } catch (err: any) {
         if (!res.destroyed) res.write(`data: ${JSON.stringify({ type: "snapshot_error", message: String(err?.message ?? err) })}\n\n`);
       }
@@ -834,10 +1179,25 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-disposition': 'attachment; filename="omp-session.html"', 'content-length': data.length, 'cache-control': 'no-store' });
       res.end(data); return true;
     }
-    if (p === "/api/delivery" && req.method === "GET") {
-      const slot = slots.get(url.searchParams.get("key") ?? "");
-      const delivery = slot?.deliveries?.get(url.searchParams.get("id") ?? "");
-      json(res, 200, delivery ?? { status: "unknown" });
+    if (p === "/api/delivery" && (req.method === "GET" || req.method === "POST")) {
+      const batch = req.method === "POST" ? await readBody(req) : null;
+      const slot = slots.get(batch?.key ?? url.searchParams.get("key") ?? "");
+      const session = slot?.bridge.session;
+      const ids = batch ? batch.ids : [url.searchParams.get("id") ?? ""];
+      if (!Array.isArray(ids) || ids.length > 256 || ids.some(id => typeof id !== "string" || id.length > 128))
+        return json(res, 400, { error: "Invalid delivery request." }), true;
+      if (!session || (batch && batch.sessionId !== session.sessionId))
+        return json(res, 200, batch ? [] : { status: "unknown" }), true;
+      const saved = session.sessionManager.isPersisted() ? deliveryStatuses(AGENT_DIR, session.sessionId, ids) : null;
+      const results = ids.map(id => {
+        const live = slot?.deliveries?.get(id);
+        const prior = saved?.get(id);
+        const current = live?.sessionId === session.sessionId ? live.status : undefined;
+        // A live request can still finish. Clients must retry it with the same ID.
+        const status = prior === "accepted" ? prior : current === "pending" ? "submitting" : current ?? prior ?? "unknown";
+        return { id, status, sessionId: session.sessionId };
+      });
+      json(res, 200, batch ? results : results[0]);
       return true;
     }
     if (p === "/api/cmd" && req.method === "POST") {
@@ -847,8 +1207,10 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       const type = body.cmd?.type;
       const mutation = !String(type).startsWith("get_");
       const delivery = ["prompt", "steer", "follow_up"].includes(type);
-      const change = ["new_session", "switch_session", "fork", "clone", "navigate_tree", "compact"].includes(type);
+      const rewinding = type === "session_controls" && body.cmd.action === "undoTurn" && !!body.cmd.rewindLeaf;
+      const change = rewinding || ["new_session", "switch_session", "fork", "clone", "navigate_tree", "compact"].includes(type);
       const requestId = delivery && typeof body.cmd.requestId === "string" ? body.cmd.requestId : "";
+      if (requestId.length > 128) return json(res, 400, { error: "Invalid delivery ID." }), true;
       if (slot.deleting) return json(res, 409, { error: "Session is closing." }), true;
       if (requestId) {
         const ledger = slot.deliveries ??= new Map();
@@ -874,6 +1236,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       if (change) slot.changingBranch = true;
       if (delivery) slot.admitting = true;
       slot.commands = (slot.commands ?? 0) + 1;
+      let reserved = false;
       try {
         await slot.initializing;
         if (slot.startupError) throw slot.startupError;
@@ -882,6 +1245,20 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
         }
         if (body.cmd?.expectedSession && slot.bridge.session?.sessionId !== body.cmd.expectedSession) {
           throw new Error("The active conversation changed. Reopen session actions.");
+        }
+        const session = slot.bridge.session;
+        if (receipt && session?.sessionManager.isPersisted() && body.cmd.expectedSession === session.sessionId) {
+          const previous = reserveDelivery(AGENT_DIR, session.sessionId, requestId);
+          if (previous === "accepted") {
+            receipt.status = "accepted";
+            return json(res, 200, { ok: true, duplicate: true }), true;
+          }
+          if (previous === "pending") {
+            slot.deliveries?.delete(requestId);
+            return json(res, 200, { ok: false, staleDelivery: true,
+              error: "Delivery is uncertain. Check the original chat before sending a new copy." }), true;
+          }
+          reserved = true;
         }
         if (type === "steer" && !slot.bridge.session?.isStreaming) throw Error("The turn finished. Resume the queued message instead.");
         if (type === "prompt" && !body.cmd.streamingBehavior && slot.bridge.session &&
@@ -893,7 +1270,13 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
           return json(res, 200, { ok: false, error, queueWhenIdle: true }), true;
         }
         if (body.cmd?.type === "abort") slot.routingAbort?.abort(new Error("Request cancelled"));
-        if (body.cmd?.type === "prompt" && !String(body.cmd.message || "").startsWith("/")) {
+        const checkQueueFailure = () => {
+          if (body.cmd.queuedDraft && slot.queueFailure && slot.queueFailure.sessionId === session?.sessionId &&
+              body.cmd.reviewedFailure !== slot.queueFailure.id)
+            throw Error("The previous turn failed or stopped. Review the chat before resuming.");
+        };
+        checkQueueFailure();
+        if (!slot.bridge.workerAccess && body.cmd?.type === "prompt" && !String(body.cmd.message || "").startsWith("/")) {
           if (slot.routingAbort) throw new Error("A routing decision is already in progress");
           const controller = new AbortController();
           slot.routingAbort = controller;
@@ -908,26 +1291,39 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
             slot.routingAbort = undefined;
           }
         }
+        checkQueueFailure();
         const data = await slot.bridge.send(body.cmd, body.timeoutMs ?? 120_000);
+        if (type === "get_state" && slot.queueFailure && slot.queueFailure.sessionId === data.sessionId)
+          data.queueFailure = slot.queueFailure.id;
         if (receipt) receipt.status = "accepted";
         if (body.cmd?.type === 'export_html' && data.path) {
           const id = crypto.randomUUID();
           (slot.exports ??= new Map()).set(id, data.path);
           data.downloadUrl = `/api/session-export?key=${encodeURIComponent(String(body.key))}&id=${id}`;
         }
-        if (['new_session', 'switch_session', 'fork', 'clone', 'navigate_tree', 'compact'].includes(body.cmd?.type) && !data.cancelled && !data.aborted) {
+        if (change && !data.cancelled && !data.aborted) {
           const snapshot = slot.bridge.snapshot();
           slot.state = snapshot.state;
           broadcast(slot, { type: 'snapshot', ...snapshot });
-          if (!body.cmd.keepDraft && typeof (data.editorText ?? data.text) === 'string') broadcast(slot, slot.replay.accept({ type: 'extension_ui_request', method: 'set_editor_text', text: data.editorText ?? data.text }));
+          if (!rewinding && !body.cmd.keepDraft && typeof (data.editorText ?? data.text) === 'string') broadcast(slot, slot.replay.accept({ type: 'extension_ui_request', method: 'set_editor_text', text: data.editorText ?? data.text }));
         }
         if (body.cmd?.type === "get_state") slot.state = data;
         json(res, 200, { ok: true, data });
       } catch (err: any) {
+        if (rewinding && slot.bridge.session) {
+          const snapshot = slot.bridge.snapshot();
+          slot.state = snapshot.state;
+          broadcast(slot, { type: 'snapshot', ...snapshot });
+        }
         json(res, 200, { ok: false, error: String(err?.message ?? err), code: err.code });
       } finally {
         if (receipt?.status === "pending") receipt.status = "rejected";
+        if (reserved && receipt) {
+          try { settleDelivery(AGENT_DIR, requestId, receipt); }
+          catch { console.warn("Could not finalize the admission receipt. Review pending messages on restart."); }
+        }
         if (change) slot.changingBranch = false;
+        if (slot.terminal) hasTerminal(slot);
         if (delivery) slot.admitting = false;
         if (mutation) slot.mutating = (slot.mutating ?? 1) - 1;
         slot.commands--;
@@ -1057,6 +1453,37 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
 
     /* ---------------- built-in tools + plugins ---------------- */
 
+    if (p === "/api/providers/check" && req.method === "POST") {
+      const body = await readBody(req, 16384);
+      const selected = slots.get(body.key);
+      if (body.key && !selected) throw Error("Reopen the active conversation.");
+      if (selected?.reloadingPackages) throw Error("Pi is loading extensions. Try again in a moment.");
+      const runtime = selected?.bridge.session?.modelRuntime ?? await createModelRuntime();
+      const result = await checkProvider(runtime, String(body.provider || ""), selected?.bridge.offline ?? !!process.env.PI_OFFLINE);
+      json(res, 200, result);
+      return true;
+    }
+    if (p === "/api/providers/accounts" && req.method === "POST") {
+      const body = await readBody(req, 4096);
+      const provider = String(body.provider || "");
+      if (!["activate", "rename", "forget"].includes(body.action)) throw Error("Choose an account action.");
+      const selected = slots.get(body.key);
+      if (body.key && !selected) throw Error("Reopen the active conversation.");
+      const runtime = selected?.bridge.session?.modelRuntime ?? await createModelRuntime();
+      if (!runtime.getProvider(provider)) throw Error("Reload the provider list and try again.");
+      requireNoLogin(provider);
+      if (body.action === "activate") requireIdleProvider(provider);
+      await changeAccount(provider, body.expected, { action: body.action, id: body.id, name: body.name });
+      if (body.action === "activate") {
+        invalidatePlanUsage();
+        await runtime.refresh({ providers: [provider], allowNetwork: false, signal: AbortSignal.timeout(15_000) }).catch(() => {});
+        for (const slot of slots.values()) {
+          if (slot.bridge.session?.modelRuntime.getProvider(provider)) refreshCatalog(slot, provider);
+        }
+      }
+      json(res, 200, { ok: true });
+      return true;
+    }
     if (p === "/api/providers/login" && req.method === "POST") {
       res.setHeader("Cache-Control", "no-store");
       const body = await readBody(req, 16_384);
@@ -1069,13 +1496,18 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       const session = selected?.bridge.session;
       const runtime = session?.modelRuntime ?? await createModelRuntime();
       const provider = String(body.provider || "");
+      requireIdleProvider(provider);
       const state = beginLogin(runtime, provider, body.method,
         () => (session?.settingsManager ?? SettingsManager.create(process.cwd(), AGENT_DIR, { projectTrusted: false })).getOrCreateDeviceId(),
         changed => {
           if (selected) selected.authenticating = Math.max(0, (selected.authenticating ?? 1) - 1);
+          if (changed) invalidatePlanUsage();
           if (changed) for (const slot of slots.values()) {
             if (slot.bridge.session?.modelRuntime.getProvider(provider)) refreshCatalog(slot, provider);
           }
+        }, body.accountName === undefined ? undefined : {
+          name: body.accountName, expected: body.expected,
+          checkIdle: () => requireIdleProvider(provider, selected),
         });
       if (selected) selected.authenticating = (selected.authenticating ?? 0) + 1;
       json(res, 200, state);
@@ -1086,17 +1518,22 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
         const selected = slots.get(url.searchParams.get("key") || "");
         let providers: ProviderStatus[] | null = null;
         if (selected) providers = await selected.bridge.send({ type: "get_providers" }, 15_000).then((data: any) => data.providers).catch(() => null);
-        json(res, 200, { providers: providers ?? await listProviders() });
+        res.setHeader("Cache-Control", "no-store");
+        json(res, 200, { providers: await withProviderAccounts(providers ?? await listProviders()) });
         return true;
       }
       if (req.method === "POST") {
         const body = await readBody(req, 8192);
+        invalidatePlanUsage();
+        requireIdleProvider(body.provider);
         const result = await setProviderKey(String(body.provider || ""), String(body.key || ""));
         await Promise.all([...slots.values()].map(slot => slot.bridge.send({ type: "refresh_models" }, 20_000).catch(() => {})));
         json(res, 200, result);
         return true;
       }
       if (req.method === "DELETE") {
+        invalidatePlanUsage();
+        requireIdleProvider(url.searchParams.get("provider"));
         const result = await removeProviderKey(String(url.searchParams.get("provider") || ""));
         await Promise.all([...slots.values()].map(slot => slot.bridge.send({ type: "refresh_models" }, 20_000).catch(() => {})));
         json(res, 200, result);
@@ -1109,10 +1546,17 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       const key = url.searchParams.get("key");
       const slot = key ? slots.get(key) : undefined;
       if (req.method === "PUT") {
-        const body = await readBody(req, 1024);
+        const body = await readBody(req, 64 * 1024);
         if (!slot || slots.get(key!) !== slot) { json(res, 409, { error: "Session changed. Reopen permissions." }); return true; }
         try {
+          if (body.scope === "project") {
+            const toolPolicy = await slot.bridge.setProjectPolicy(body, [...slots.values()].map(s => s.bridge));
+            for (const live of slots.values()) if (live.terminal) hasTerminal(live);
+            json(res, 200, { toolPolicy });
+            return true;
+          }
           const toolPolicy = slot.bridge.setToolMode(body.mode, body.sessionId);
+          hasTerminal(slot);
           broadcast(slot, { type: "tool_policy_changed", sessionId: body.sessionId, toolPolicy });
           json(res, 200, { toolPolicy });
         } catch (error) { json(res, 409, { error: (error as Error).message }); }
@@ -1219,11 +1663,12 @@ const onRequest: http.RequestListener = (req, res) => {
   }
   if (process.env.OMP_DESKTOP_TOKEN && !process.env.OMP_INSTALLER_PAYLOAD && url.pathname === '/api/desktop/notifications') {
     void (async () => {
-      if (req.method === 'GET') return json(res, 200, await desktopNotificationStatus());
+      if (req.method === 'GET') return json(res, 200, { ...await desktopNotificationStatus(), options: await notificationPreferences() });
       if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed.' });
       const body = await readBody(req, 1024);
+      if (body.options) return json(res, 200, { options: await notificationPreferences(body.options) });
       if (typeof body?.enabled !== 'boolean') return json(res, 400, { error: 'Choose whether to enable notifications.' });
-      json(res, 200, await desktopNotificationStatus(body.enabled));
+      json(res, 200, { ...await desktopNotificationStatus(body.enabled), options: await notificationPreferences() });
     })().catch(error => json(res, 400, { error: error.message }));
     return;
   }
@@ -1246,7 +1691,7 @@ const onRequest: http.RequestListener = (req, res) => {
       if (req.method !== 'POST') return json(res,405,{error:'Method not allowed.'});
       const body = await readBody(req,1024);
       const running = () => piUpdate.running || folderChooserOpen() || activeMutations > 0 || startingBridges.size > 0 ||
-        [...slots.values()].some(busy) ||
+        [...slots.values()].some(slot => busy(slot) || hasTerminal(slot)) ||
         nativeJobs().some(job => job.status === 'running');
       json(res,200,await desktopUpdates.action(String(body.action),running,body.automatic === true));
     })().catch(error => json(res,409,{error:error.message}));
@@ -1266,8 +1711,23 @@ const onRequest: http.RequestListener = (req, res) => {
 export function startServer(existing?: http.Server) {
   server = existing ?? http.createServer();
   server.on("request", onRequest);
+  if (process.platform === "win32" && process.env.OMP_DESKTOP_TOKEN && !process.env.OMP_INSTALLER_PAYLOAD) {
+    const power = setInterval(() => {
+      if (!stopping && [...slots.values()].some(slot =>
+        (slot.bridge.session?.isStreaming && !waitingFor(slot)) || slot.state?.backgroundJobs
+      )) wakeWhileWorking();
+    }, 15_000);
+    power.unref();
+    server.once("close", () => clearInterval(power));
+  }
   const sweep = setInterval(() => void releaseInactive().catch(error => log(error.message)), 60_000);
   sweep.unref();
+  const schedules = setInterval(() => {
+    if (!stopping && ![...slots.values()].some(busy)) void runScheduledBackup();
+    if (!stopping) void dueTasks(startScheduledTask, scheduledProgress).catch(() => log("Could not read scheduled tasks."));
+  }, 15000);
+  schedules.unref();
+  server.once("close", () => clearInterval(schedules));
   server.once("close", () => clearInterval(sweep));
   if (existing) return onRequest;
   server.listen(PORT, HOST, () => {
@@ -1281,17 +1741,23 @@ export function startServer(existing?: http.Server) {
 if (import.meta.main) startServer();
 
 let stopping=false;
-async function shutdown() {
+async function shutdown(hostLost = false) {
   if(stopping)return;stopping=true;
   log("shutting down");
+  for (const slot of slots.values()) {
+    // A native host crash closes stdin without first requesting shutdown.
+    // Only that case leaves saved PTYs available for a short reconnection.
+    slot.terminal?.dispose(true, hostLost);
+    slot.terminal = undefined;
+  }
   await Promise.allSettled([...slots.values()].map((s) => s.bridge.stop(2500)));
   if(trayTimer)clearInterval(trayTimer);
   await stopNativeOperations();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 4000);
 }
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
+process.on("SIGINT", () => void shutdown());
+process.on("SIGTERM", () => void shutdown());
 
 if(process.env.OMP_DESKTOP_TOKEN){
   // Keep the native status current even before the popup has been opened.
@@ -1311,5 +1777,5 @@ if(process.env.OMP_DESKTOP_TOKEN){
     else if(line.startsWith('folder ')) { try { receiveDesktopFolder(JSON.parse(line.slice(7))); } catch {} }
     else if(line.startsWith('notification ')) { try { receiveDesktopNotification(JSON.parse(line.slice(13))); } catch {} }
   });
-  input.on('close',()=>void shutdown());
+  input.on('close',()=>void shutdown(true));
 }

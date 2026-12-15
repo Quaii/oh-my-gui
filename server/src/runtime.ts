@@ -29,13 +29,17 @@ export async function checkPiRelease() {
   return { installed: sdkVersion, latest, status, cli: cli ? { version: cli, status: compareStable(cli, latest) } : null };
 }
 
-let usageCache: { at: number; tz: string; dir?: string; value: any } | null = null;
-export async function runtimeUsage(timeZone = "UTC", published=false) {
+let usageCache: { at: number; tz: string; dir?: string; scope: string; value: any } | null = null;
+export async function runtimeUsage(timeZone = "UTC", published=false, filters?: URLSearchParams) {
   try { new Intl.DateTimeFormat("en", { timeZone }); } catch { timeZone = "UTC"; }
   const dir = customSessionDir();
-  if(published)return readUsageDetails(AGENT_DIR,timeZone,Date.now(),dir,true);
-  if (!usageCache || usageCache.tz !== timeZone || usageCache.dir !== dir || Date.now() - usageCache.at >= 20_000) {
-    usageCache = { at: Date.now(), tz: timeZone, dir, value: await readUsageDetails(AGENT_DIR, timeZone, Date.now(), dir) };
+  const provider = filters?.get("provider") ?? "";
+  const days = Number(filters?.get("days")) || 0;
+  const period = [1, 7, 30, 90].includes(days) ? days : 0;
+  const scope = JSON.stringify([provider, period]);
+  if(published)return readUsageDetails(AGENT_DIR,timeZone,Date.now(),dir,true,period,provider);
+  if (!usageCache || usageCache.scope !== scope || usageCache.tz !== timeZone || usageCache.dir !== dir || Date.now() - usageCache.at >= 20_000) {
+    usageCache = { at: Date.now(), tz: timeZone, dir, scope, value: await readUsageDetails(AGENT_DIR, timeZone, Date.now(), dir, false, period,provider) };
   }
   return usageCache.value;
 }

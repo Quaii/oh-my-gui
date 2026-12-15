@@ -1,3 +1,10 @@
+export interface ProviderAccount {
+  id: string;
+  name: string;
+  type: "oauth" | "api_key";
+  active: boolean;
+}
+
 export interface ProviderStatus {
   id: string;
   name: string;
@@ -10,6 +17,16 @@ export interface ProviderStatus {
   loginLabel: string;
   extension: boolean;
   modelCount: number;
+  protectedArchive?: boolean;
+  accounts?: ProviderAccount[];
+}
+
+export interface ProviderCheck {
+  models: number;
+  dynamic: boolean;
+  elapsedMs: number;
+  missingRates: number;
+  type: "oauth" | "api_key";
 }
 
 export type LoginMethod = "oauth" | "api_key" | "logout";

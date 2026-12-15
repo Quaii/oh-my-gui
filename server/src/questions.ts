@@ -54,13 +54,17 @@ function questionTool(name: "ask_user_question" | "ask_user", dialog: DesktopDia
         }
         return { ...q, id: String(index), multi: q.multiSelect === true };
       });
-      const result = await dialog({ method: "ask", blockedKind: "question", questions }, signal ?? ctx.signal);
+      const supportsImages = ctx.model?.input.includes("image") === true;
+      const result = await dialog({ method: "ask", blockedKind: "question", questions,
+        acceptsEvidence: supportsImages ? "image" : "text" }, signal ?? ctx.signal);
       if (result.cancelled) return {
         content: [{ type: "text", text: "The user dismissed the questions. No decision was made." }],
         details: { cancelled: true, answers: [] },
       };
       const replies = result.answers;
       if (!Array.isArray(replies) || replies.length !== questions.length) throw new Error("Incomplete answers.");
+      const images: { type: "image"; mimeType: string; data: string }[] = [];
+      let totalBytes = 0;
       const answers = questions.map((q, index) => {
         const answer = replies[index];
         const selected: unknown = answer?.selectedOptions;
@@ -71,11 +75,27 @@ function questionTool(name: "ask_user_question" | "ask_user", dialog: DesktopDia
             (!selected.length && !text) || (!q.multi && selected.length + Number(!!text) > 1)) {
           throw new Error("Invalid answer for question " + (index + 1));
         }
-        return { question: q.question, selectedOptions: selected, customInput: text || undefined };
+        const file = answer.evidence;
+        const response = { question: q.question, selectedOptions: selected, customInput: text || undefined };
+        if (!file) return response;
+        if (typeof file.label !== "string" || !file.label || file.label.length > 255) throw Error("Invalid attachment name.");
+        if (typeof file.text === "string" && file.text.trim() && Buffer.byteLength(file.text) <= 65536) {
+          totalBytes += Buffer.byteLength(file.text);
+          return { ...response, attachment: { name: file.label, text: file.text } };
+        }
+        if (!supportsImages || !["image/jpeg", "image/png", "image/webp"].includes(file.mimeType) ||
+            typeof file.data !== "string" || file.data.length > 5600000 || !/^[a-zA-Z0-9+/]+={0,2}$/.test(file.data)) {
+          throw Error("Unsupported question attachment.");
+        }
+        totalBytes += Buffer.byteLength(file.data, "base64");
+        images.push({ type: "image", data: file.data, mimeType: file.mimeType });
+        return { ...response, attachment: { name: file.label, imageNumber: images.length } };
       });
+      if (totalBytes > 4 * 1024 * 1024) throw Error("Question attachments exceed 4 MB.");
       return {
-        content: [{ type: "text", text: JSON.stringify(answers) }],
-        details: { cancelled: false, answers },
+        content: [{ type: "text", text: JSON.stringify(answers) }, ...images],
+        details: { cancelled: false, answers: answers.map(({ question, selectedOptions, customInput }) =>
+          ({ question, selectedOptions, customInput })) },
       };
     },
   });

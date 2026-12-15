@@ -1,35 +1,36 @@
 import { promises as fs } from "node:fs";
-import path from "node:path";
+import { createHash } from "node:crypto";
 import { CONFIG_PATH, AGENT_DIR } from "./sessions.ts";
+import { readSettingsText, replaceSettingsText, writeSetting } from "./settings.ts";
+
+function revision(text: string) {
+  return createHash("sha256").update(text).digest("hex");
+}
 
 export async function readConfig() {
-  let text = "";
-  try {
-    text = await fs.readFile(CONFIG_PATH, "utf8");
-  } catch {
-    text = "";
-  }
+  const text = await readSettingsText();
   let data: any = {};
   let parseError: string | null = null;
   try {
-    data = text.trim() ? JSON.parse(text) ?? {} : {};
+    data = text.trim() ? JSON.parse(text) : {};
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw Error("Expected an object");
   } catch (err: any) {
     parseError = String(err?.message ?? err);
   }
-  return { path: CONFIG_PATH, text, data, parseError };
+  return { path: CONFIG_PATH, text, data, parseError, revision: revision(text) };
 }
 
-export async function writeConfig(next: { text?: string; data?: any }) {
-  const text = next.text !== undefined ? next.text : JSON.stringify(next.data ?? {}, null, 2) + "\n";
-  // validate before writing
-  const parsed = JSON.parse(text);
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("settings.json must contain a JSON object");
-  await fs.mkdir(path.dirname(CONFIG_PATH), { recursive: true });
-  await fs.copyFile(CONFIG_PATH, CONFIG_PATH + ".bak").catch(() => {});
-  const tmp = CONFIG_PATH + ".tmp";
-  await fs.writeFile(tmp, text, "utf8");
-  await fs.rename(tmp, CONFIG_PATH);
-  return readConfig();
+export function writeConfig(next: { text?: string; data?: any; revision?: string }) {
+  return writeSetting(async () => {
+    const previous = await readSettingsText();
+    if (revision(previous) !== next.revision)
+      throw Error("Settings changed on disk. Copy your edits before reloading the file.");
+    const text = next.text ?? JSON.stringify(next.data, null, 2) + "\n";
+    const parsed = JSON.parse(text);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw Error("settings.json must contain a JSON object");
+    await replaceSettingsText(text, previous);
+    return readConfig();
+  });
 }
 
 export async function listAgentDir() {

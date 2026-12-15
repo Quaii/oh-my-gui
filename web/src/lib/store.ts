@@ -34,6 +34,8 @@ export interface DialogRequest {
   toolApproval?: boolean;
   approvalReason?: string;
   approvalTarget?: string;
+  approvalCwd?: string;
+  acceptsEvidence?: "text" | "image";
   approvalTool?: string;
   expandInput?: boolean;
   canRemember?: boolean;
@@ -178,8 +180,10 @@ export function chatReducer(s: ChatState, rec: AnyRec): ChatState {
     case "snapshot": {
       const st = rec.state ?? s.state;
       const changed = s.state?.sessionId && st?.sessionId && s.state.sessionId !== st.sessionId;
+      const activeIds = Array.isArray(rec.dialogIds) ? new Set(rec.dialogIds) : null;
       return {
         ...s,
+        dialogs: activeIds ? s.dialogs.filter(dialog => activeIds.has(dialog.id)) : changed ? [] : s.dialogs,
         loaded: true,
         state: st,
         messages: rec.messages ?? [],
@@ -195,6 +199,15 @@ export function chatReducer(s: ChatState, rec: AnyRec): ChatState {
       return { ...s, loaded: true, error: rec.message ?? "failed to load session" };
     case "bridge_exit":
       return { ...s, connected: false, running: false, error: `Pi session ended (code ${rec.code ?? "?"})` };
+    case "turn_interrupted":
+      if (!s.state || s.state.sessionId !== rec.sessionId || !rec.settled) return s;
+      return { ...s, running: false, live: null, tools: {}, state: {
+        ...s.state, isStreaming: false, isSettled: true, isRetrying: false,
+        isCompacting: false, interruptedTurn: rec.interruptedTurn,
+      } };
+    case "interruption_reviewed":
+      return s.state?.sessionId === rec.sessionId
+        ? { ...s, state: { ...s.state, interruptedTurn: undefined, interruptedJobs: 0 } } : s;
     case "agent_start":
       return { ...s, running: true, error: null, state: s.state && { ...s.state, interruptedTurn: undefined } };
     case "agent_end":
@@ -324,6 +337,8 @@ export function chatReducer(s: ChatState, rec: AnyRec): ChatState {
             toolApproval: rec.toolApproval,
             approvalReason: rec.approvalReason,
             approvalTarget: rec.approvalTarget,
+            approvalCwd: rec.approvalCwd,
+            acceptsEvidence: rec.acceptsEvidence,
             approvalTool: rec.approvalTool,
             expandInput: rec.expandInput,
             canRemember: rec.canRemember,

@@ -32,8 +32,6 @@ const controls:Record<string,Controls> = {
   "rb-antigravity": {colors: ["#5227FF","#FF9FFC","#B497CF"], waveSpeed: [0.4,0,1,0.01]},
   "rb-silk": {color: "#79678b",sheenColor: "#bd9f8a",speed: [0.5,0,1,0.01], scale: [1,0.1,2,0.01], glow: [0.3,0,1,0.01], noiseIntensity: [0.25,0,1,0.01]},
   "rb-floating-lines": {linesGradient: ["#9a91bd","#779eab","#d0b6bc"], animationSpeed: [1,0,2,0.01], amplitude: [1,0.1,2,0.01], glow: [1,0,2,0.01], lineWidth: [1.5,0.1,3,0.01]},
-  "rb-side-rays": {rayColor1: "#FFC46B",rayColor2: "#96c8ff",speed: [2.5,0,5,0.01], density: [5,0.1,10,0.01], glow: [1,0,2,0.01]},
-  "rb-light-rays": {raysColor: "#ffffff",raysSpeed: [1,0,2,0.01], glow: [0.6,0,1.2,0.01], intensity: [1,0.1,2,0.01]},
   "rb-pixel-blast": {color: "#B497CF",speed: [0.5,0,1,0.01], glow: [0.4,0,1,0.01], pixelSize: [3,1,6,1]},
   "rb-color-bends": {speed: [0.2,0,1,0.01], scale: [1,0.1,2,0.01], intensity: [1.5,0.1,3,0.01], colors: ["#ff6464","#58d89d","#586aff"]},
   "rb-line-waves": {color1: "#ffffff",color2: "#ffffff",color3: "#ffffff",speed: [0.3,0,1,0.01], glow: [0.6,0,1.2,0.01], lineWidth: [1.3,0.1,2.6,0.01]},

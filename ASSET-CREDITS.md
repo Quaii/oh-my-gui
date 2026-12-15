@@ -1,5 +1,8 @@
 # Asset and component credits
 
+- The integrated terminal uses [xterm.js](https://github.com/xtermjs/xterm.js) 6.0.0 with the fit and search add-ons,
+  and [node-pty](https://github.com/microsoft/node-pty) 1.1.0. The desktop runtime includes their MIT licenses.
+
 - Optional Pi packages bundled with the local server include [pi-web-access](https://github.com/nicobailon/pi-web-access) 0.48.0 (MIT)
   and [Modern Web Guidance](https://github.com/GoogleChrome/modern-web-guidance-src) 1.0.4 (Apache-2.0).
   The guidance package retains its third-party notices. Tool schemas use [TypeBox](https://github.com/sinclairzx81/typebox) 1.3.27 (MIT).
@@ -56,3 +59,9 @@
 ## Desktop fonts
 
 [Geist and Geist Mono](https://github.com/vercel/geist-font) by the Geist Project Authors are bundled locally via Fontsource under the SIL Open Font License 1.1. Desktop packages include both license files in the runtime licenses directory.
+
+### Windows offline dictation
+
+Windows packages include the [whisper.cpp v1.8.2 CPU CLI and ggml libraries](https://github.com/ggml-org/whisper.cpp/releases/tag/v1.8.2)
+and the [multilingual Whisper tiny model, quantized to Q5_1](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-tiny-q5_1.bin).
+The [MIT notices](scripts/whisper-LICENSE.txt) ship in runtime/licenses/whisper.txt.

@@ -1,6 +1,6 @@
 import { tr, localMessage } from "@/lib/language";
 import { useCallback, useEffect, useState } from "react";
-import { get } from "@/lib/api";
+import { api } from "@/lib/api";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ProviderIcon } from "../ProviderIcon";
 import { Button } from "@/components/ui/button";
@@ -14,10 +14,23 @@ export function useRemote<T = any>(url: string | null, retainWhileLoading=false)
   const [error, setError] = useState("");
   const [version, setVersion] = useState(0);
   useEffect(() => {
-    let active = true; setLoading(true); setError(""); if(!retainWhileLoading)setData(null);
-    if (!url) return () => { active = false; };
-    get<T>(url).then(value => { if (active) setData(value); }).catch(e => { if (active) setError(e.message); }).finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+    const request = new AbortController();
+    const { signal } = request;
+    setLoading(!!url);
+    setError("");
+    if (!url || !retainWhileLoading) setData(null);
+    if (!url) return;
+    const timeout = window.setTimeout(() => {
+      request.abort();
+      setError(tr("Loading timed out. Try again."));
+      setLoading(false);
+    }, 60000);
+    void api<T>(url, { signal }).then(value => {
+      if (!signal.aborted) { setData(value); setLoading(false); }
+    }).catch(error => {
+      if (!signal.aborted) { setError(localMessage(error.message || tr("This view couldn’t load"))); setLoading(false); }
+    }).finally(() => clearTimeout(timeout));
+    return () => { clearTimeout(timeout); request.abort(); };
   }, [url, version, retainWhileLoading]);
   const refresh = useCallback(() => setVersion(v => v + 1), []);
   return { data, setData, loading, error, refresh };

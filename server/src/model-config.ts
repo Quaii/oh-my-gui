@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { AGENT_DIR } from "./sessions.ts";
 
 export const modelsPath = (agentDir = AGENT_DIR) =>
@@ -50,7 +51,7 @@ export async function readModelConfig() {
         id, baseUrl: p.baseUrl ?? "", api: p.api ?? "openai-completions",
         auth: apiKeyConfigured ? "apiKey" : "none", discovery: "", apiKeyConfigured,
         models: (p.models ?? []).map((m: any) => ({
-          id: m.id, name: m.name ?? m.id, contextWindow: m.contextWindow,
+          id: m.id, name: m.name ?? m.id, cost: m.cost, contextWindow: m.contextWindow,
           maxTokens: m.maxTokens, reasoning: !!m.reasoning, input: m.input ?? ["text"],
         })),
       };
@@ -66,12 +67,16 @@ export function validateProvider(value: any) {
   if (typeof value.api !== "string" || (!APIS.includes(value.api) && !/^[a-z][a-z0-9-]{0,63}$/.test(value.api))) throw new Error("Choose a supported provider API");
   if (!["none", "apiKey"].includes(value.auth)) throw new Error("Choose API key or no authentication");
   if (value.discovery) throw new Error("Model discovery is not a Pi feature; list models explicitly or use a local-model extension.");
-  if (!Array.isArray(value.models) || value.models.length > 100 || !value.models.length) throw new Error("Add at least one model");
+  if (!Array.isArray(value.models) || !value.models.length) throw new Error("Add at least one model");
+  if (Buffer.byteLength(JSON.stringify(value.models)) > 8 * 1024 * 1024) throw Error("The selected models exceed 8 MB. Select a smaller set.");
   const ids=new Set<string>();
   for (const m of value.models) {
     if (typeof m.id !== "string" || !m.id.trim()) throw new Error("Each model needs an ID");
     if(ids.has(m.id.trim())) throw Error("Each model ID must be unique");
     ids.add(m.id.trim());
+    if (m.cost != null && ["input", "output", "cacheRead", "cacheWrite"].some(key =>
+      !Number.isFinite(m.cost[key]) || m.cost[key] < 0))
+      throw Error("Enter non-negative rates for all four price fields, or turn off custom pricing.");
     for (const key of ["contextWindow", "maxTokens"]) if (m[key] !== undefined && (!Number.isInteger(m[key]) || m[key] <= 0)) throw new Error(`${key} must be a positive integer`);
   }
   return value;
@@ -83,8 +88,11 @@ function updateConfig(update: (data: Record<string, any>) => boolean) {
     if (update(data)) {
       await fs.mkdir(path.dirname(file), { recursive: true });
       await fs.copyFile(file, file + ".bak").catch(error => { if (error.code !== "ENOENT") throw error; });
-      await fs.writeFile(file + ".tmp", JSON.stringify(data, null, 2) + "\n", "utf8");
-      await fs.rename(file + ".tmp", file);
+      const tmp = file + "." + randomUUID() + ".tmp";
+      try {
+        await fs.writeFile(tmp, JSON.stringify(data, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+        await fs.rename(tmp, file);
+      } finally { await fs.unlink(tmp).catch(() => {}); }
     }
     return readModelConfig();
   });
@@ -96,7 +104,12 @@ export async function saveProvider(input: unknown) {
   const value = validateProvider(input);
   return updateConfig(data => {
     const previous: any = data.providers?.[value.id] ?? {};
-    const models = value.models.map((m: any) => ({ ...(previous.models ?? []).find((existing: any) => existing.id === m.id), ...m }));
+    const byId = new Map<string, object>((previous.models ?? []).map((model: any) => [model.id, model]));
+    const models = value.models.map((m: any) => {
+      const model = { ...byId.get(m.id), ...m };
+      if (m.cost === null) delete model.cost;
+      return model;
+    });
     if(previous.baseUrl && previous.baseUrl!==value.baseUrl && value.auth==="apiKey" && !value.apiKey?.trim())throw Error("Enter the key for the new endpoint.");
     const next = { ...previous, baseUrl: value.baseUrl, api: value.api, models };
     delete next.auth;
@@ -193,5 +206,5 @@ export async function discoverProviderModels(input:any) {
       input:row.architecture?.input_modalities?.includes?.("image")?["text","image"]:["text"]});
   }
   if(!models.length)throw Error("No models found. Check the provider or add a model manually.");
-  return {models};
+  return { models, more: !!(body?.nextPageToken || body?.has_more || body?.hasMore) };
 }

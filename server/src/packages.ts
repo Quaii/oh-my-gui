@@ -1,11 +1,59 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
+import semver from "semver";
+import { VERSION } from "@earendil-works/pi-coding-agent";
 import { DefaultPackageManager, SettingsManager, ProjectTrustStore, type ProgressEvent } from "@earendil-works/pi-coding-agent";
 import { AGENT_DIR } from "./sessions.ts";
 import { invalidateSettings } from "./settings.ts";
 import { packageMatches, type GalleryPackage, type GalleryPage } from "../../shared/marketplace.ts";
-import { catalogRelease, verifyInstall } from "./marketplace.ts";
+import { availableVersions, packageDependencies, catalogRelease, verifyInstall } from "./marketplace.ts";
 import { invalidateSkills } from "./skills.ts";
+
+const sdkPeers = new Set(["@earendil-works/pi-coding-agent", "@earendil-works/pi-ai", "@earendil-works/pi-agent-core", "@earendil-works/pi-tui"]);
+type Deps = ReturnType<typeof packageDependencies>;
+
+function hostIssues(deps: Deps) {
+  return deps.filter(d => d.kind === "peerDependencies" && sdkPeers.has(d.name) &&
+    semver.validRange(d.range) && !semver.satisfies(VERSION, d.range))
+    .map(d => d.name + " requires " + d.range + " · bundled " + VERSION);
+}
+
+// Resolve metadata without importing or executing an extension.
+async function dependencyIssues(pkg: PackageInfo) {
+  if (!pkg.installedPath || !pkg.dependencies) return [];
+  const resolver = createRequire(path.resolve(pkg.installedPath, "package.json"));
+  const issues = hostIssues(pkg.dependencies);
+  for (const dep of pkg.dependencies) {
+    if (dep.optional || (dep.kind === "peerDependencies" && sdkPeers.has(dep.name))) continue;
+    if (!semver.validRange(dep.range)) continue;
+    let version: string | undefined;
+    for (const root of resolver.resolve.paths(dep.name) ?? []) {
+      try {
+        const manifest = JSON.parse(await fs.readFile(path.join(root,dep.name,"package.json"),"utf8"));
+        if (typeof manifest.version === "string") version = manifest.version;
+        break;
+      } catch { continue; }
+    }
+    if (!version || !semver.satisfies(version, dep.range))
+      issues.push(dep.name + " requires " + dep.range + " · " + (version || "unresolved"));
+  }
+  return issues;
+}
+
+function previousFile(cwd: string, scope: string, name: string) {
+  const identity = JSON.stringify([scope, scope === "project" ? path.resolve(cwd) : "", name]);
+  return path.join(AGENT_DIR, "gui-package-history", createHash("sha256").update(identity).digest("hex"));
+}
+async function remember(cwd: string, pkg: PackageInfo) {
+  if (!pkg.name || !pkg.version || !pkg.source.startsWith("npm:") || !catalogRelease(pkg.name,pkg.version)) return;
+  const file = previousFile(cwd,pkg.scope,pkg.name);
+  await fs.mkdir(path.dirname(file), { recursive:true, mode:0o700 });
+  const temp = file + "." + randomUUID();
+  await fs.writeFile(temp,pkg.version,{flag:"wx",mode:0o600});
+  await fs.rename(temp,file);
+}
 
 const trustStore = new ProjectTrustStore(AGENT_DIR);
 
@@ -26,6 +74,7 @@ export interface PackageInfo {
   description?: string;
   homepage?: string;
   repository?: string;
+  dependencies?: ReturnType<typeof packageDependencies>;
 }
 
 async function packageMeta(installedPath?: string) {
@@ -36,6 +85,7 @@ async function packageMeta(installedPath?: string) {
     const data = JSON.parse(manifest);
     const repository = typeof data.repository === "string" ? data.repository : data.repository?.url;
     return {
+      dependencies: packageDependencies(data),
       name: typeof data.name === "string" ? data.name : undefined,
       version: typeof data.version === "string" ? data.version : undefined,
       description: typeof data.description === "string" ? data.description : undefined,
@@ -86,13 +136,18 @@ export interface PackageActionResult {
   restartRequired: boolean;
   updates?: { source: string; displayName: string; type: string; scope: string }[];
   packages?: PackageInfo[];
+  versions?: string[];
+  previous?: string;
+  compatible?: string;
+  issues?: string[];
+  dependencies?: ReturnType<typeof packageDependencies>;
 }
 
 /** install/remove/update/check-updates/list through the SDK package manager. */
 export function packageAction(body: any, cwd: string): Promise<PackageActionResult> {
   const action = String(body?.action ?? "");
   const scope: "user" | "project" = body?.scope === "project" ? "project" : "user";
-  if (!["install", "remove", "uninstall", "update", "check-updates", "list"].includes(action))
+  if (!["install", "remove", "uninstall", "update", "check-updates", "list", "versions", "preview", "pin", "inspect"].includes(action))
     throw new Error("Unsupported package action");
   return serialized(async () => {
     const manager = managerFor(cwd, scope);
@@ -107,13 +162,52 @@ export function packageAction(body: any, cwd: string): Promise<PackageActionResu
       }
       if (action === "update") {
         const target = body.target ? validateSource(String(body.target)) : undefined;
+        const before = await listPackages(cwd);
         await manager.update(target);
+        const after = await listPackages(cwd);
+        for (const pkg of before) {
+          if (after.some(p => p.scope === pkg.scope && p.name === pkg.name && p.version && p.version !== pkg.version))
+            await remember(cwd, pkg);
+        }
         invalidateSettings(); invalidateSkills();
         return { ok: true, output: output() || "Packages updated.", events, restartRequired: true };
       }
       const source = validateSource(String(body.target ?? ""));
+      if (action === "inspect" || action === "versions" || action === "preview" || action === "pin") {
+        const find = async () => (await listPackages(cwd)).find(item => item.source === source && item.scope === scope);
+        const installed = await find();
+        if (action === "inspect" && installed)
+          return { ok:true, events, output:"", restartRequired:false, issues: await dependencyIssues(installed) };
+        if (!installed?.name || !installed.version || !catalogRelease(installed.name, installed.version) ||
+            !(source === "npm:" + installed.name || source.startsWith("npm:" + installed.name + "@"))) {
+          throw Error("Select an installed npm package.");
+        }
+        const { name, version } = installed;
+        if (action === "versions") {
+          const releases = await availableVersions(name, deps => !hostIssues(deps).length);
+          const previous = await fs.readFile(previousFile(cwd,scope,name),"utf8").catch(() => "");
+          return { ok: true, events, output: "", restartRequired: false, ...releases,
+            previous: previous !== version && releases.versions.includes(previous) ? previous : undefined };
+        }
+        if (!catalogRelease(name, body.version) || body.currentVersion !== version)
+          throw Error("The selected release changed. Refresh Installed packages.");
+        const pick = await verifyInstall("npm:" + name + "@" + body.version);
+        const issues = hostIssues(pick.dependencies);
+        if (action === "preview") return { issues, ok: true, events, output: "", restartRequired: false, dependencies: pick.dependencies };
+        if (issues.length) throw Error(issues.join("\n"));
+        if ((await find())?.version !== version) throw Error("Package changed during review. Refresh Installed packages.");
+        if (body.version !== version) await remember(cwd, installed);
+        await manager.installAndPersist(pick.source, { local: scope === "project" });
+        invalidateSettings(); invalidateSkills();
+        const actual = await packageMeta(manager.getInstalledPath(pick.source, scope));
+        if (actual.name !== name || actual.version !== body.version)
+          throw Error("Pi could not verify the installed version. Refresh Installed packages.");
+        return { ok: true, events, output: name + " " + version + " → " + actual.version, restartRequired: true };
+      }
       if (action === "install") {
         const pick = await verifyInstall(source);
+        const issues = hostIssues(pick.dependencies);
+        if (issues.length) throw Error(issues.join("\n"));
         const existing = (await listPackages(cwd)).some(pkg => pkg.scope === scope && (
           pkg.name === pick.name || pkg.source === "npm:" + pick.name || pkg.source.startsWith("npm:" + pick.name + "@")
         ));

@@ -1,4 +1,5 @@
 import { settingLiterals } from "../../shared/setting-literals.ts";
+import { randomUUID } from "node:crypto";
 import { promises as fs, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -48,7 +49,7 @@ function loadUiMeta(): Record<string, SettingUi & { type?: string }> {
 /** Flatten nested settings JSON into dotted leaf keys. Arrays stay leaves. */
 export function flattenSettings(value: unknown, prefix = ""): Record<string, unknown> {
   if (prefix === "modelThinkingLevels" || prefix === "compaction.modelOverrides") return { [prefix]: value };
-  const out: Record<string, unknown> = {};
+  const out: Record<string, unknown> = Object.create(null);
   if (value && typeof value === "object" && !Array.isArray(value)) {
     const entries = Object.entries(value as Record<string, unknown>);
     if (!entries.length && prefix) out[prefix] = value;
@@ -78,12 +79,13 @@ function removeNested(target: Record<string, any>, key: string): boolean {
   const parts = key.split(".");
   const chain: Record<string, any>[] = [target];
   for (const part of parts.slice(0, -1)) {
-    const next = chain[chain.length - 1]?.[part];
+    if (!Object.hasOwn(chain[chain.length - 1], part)) return false;
+    const next = chain[chain.length - 1][part];
     if (!next || typeof next !== "object" || Array.isArray(next)) return false;
     chain.push(next);
   }
   const leaf = parts[parts.length - 1];
-  if (!(leaf in chain[chain.length - 1])) return false;
+  if (!Object.hasOwn(chain[chain.length - 1], leaf)) return false;
   delete chain[chain.length - 1][leaf];
   // Prune parents left empty by the removal, never touching unrelated keys.
   for (let i = chain.length - 1; i > 0; i--) {
@@ -93,11 +95,14 @@ function removeNested(target: Record<string, any>, key: string): boolean {
   return true;
 }
 
-async function readGlobalFile(): Promise<Record<string, any>> {
-  const text = await fs.readFile(CONFIG_PATH, "utf8").catch(error => {
+export async function readSettingsText() {
+  return fs.readFile(CONFIG_PATH, "utf8").catch(error => {
     if (error.code === "ENOENT") return "";
     throw error;
   });
+}
+
+function parseGlobalFile(text: string): Record<string, any> {
   if (!text.trim()) return {};
   let data: any;
   try {
@@ -109,13 +114,22 @@ async function readGlobalFile(): Promise<Record<string, any>> {
   return data;
 }
 
-async function writeGlobalFile(data: Record<string, any>) {
+// The raw editor and individual controls use one serialized write path.
+export async function replaceSettingsText(text: string, previous: string) {
   await fs.mkdir(path.dirname(CONFIG_PATH), { recursive: true });
-  await fs.copyFile(CONFIG_PATH, CONFIG_PATH + ".bak").catch(() => {});
-  const tmp = CONFIG_PATH + ".tmp";
-  await fs.writeFile(tmp, JSON.stringify(data, null, 2) + "\n", "utf8");
-  await fs.rename(tmp, CONFIG_PATH);
-  invalidateSettings();
+  const temp = CONFIG_PATH + "." + randomUUID();
+  const backup = temp + ".bak";
+  try {
+    await fs.writeFile(temp, text, { flag: "wx", mode: 0o600 });
+    if (previous) await fs.writeFile(backup, previous, { flag: "wx", mode: 0o600 });
+    if (await readSettingsText() !== previous)
+      throw Error("Settings changed on disk. Reload before saving again.");
+    if (previous) await fs.rename(backup, CONFIG_PATH + ".bak");
+    await fs.rename(temp, CONFIG_PATH);
+    invalidateSettings();
+  } finally {
+    await Promise.all([temp, backup].map(file => fs.unlink(file).catch(() => {})));
+  }
 }
 
 const TAB_ORDER = ["model", "interaction", "tools", "context", "network", "resources", "shell", "appearance", "updates"];
@@ -128,7 +142,7 @@ export function invalidateSettings(): void {
 
 export async function readSettings(force = false): Promise<SettingsPayload> {
   if (!force && cache && Date.now() - cache.at < 20000) return cache.payload;
-  const stored = await readGlobalFile();
+  const stored = parseGlobalFile(await readSettingsText());
   const flat = flattenSettings(stored);
   const ui = loadUiMeta();
 
@@ -185,6 +199,11 @@ export async function readSettings(force = false): Promise<SettingsPayload> {
 }
 
 function validateValue(key: string, value: unknown, meta: (SettingUi & { type?: string }) | undefined) {
+  if (key === "skills" && (!Array.isArray(value) || value.some(item => typeof item !== "string")))
+    throw Error("Enter a list of skill paths.");
+  if (key === "ohMyGui.disabledSkills" && (!Array.isArray(value) || value.some(name => typeof name !== "string" || !name.trim()))) {
+    throw Error("Enter a list of skill names.");
+  }
   const literals = settingLiterals.get(key);
   if (literals) {
     if (!literals.some(option => option === value)) throw Error(`Invalid value for ${key}`);
@@ -218,7 +237,7 @@ function validateValue(key: string, value: unknown, meta: (SettingUi & { type?: 
 
 // Serialize read-modify-write operations, including resets, across windows.
 let pendingWrite = Promise.resolve();
-function writeSetting<T>(operation: () => Promise<T>): Promise<T> {
+export function writeSetting<T>(operation: () => Promise<T>): Promise<T> {
   const result = pendingWrite.then(operation);
   pendingWrite = result.then(() => undefined, () => undefined);
   return result;
@@ -228,16 +247,21 @@ export function setSetting(key: string, value: unknown) {
   return writeSetting(() => saveValue(key, value));
 }
 
-async function saveValue(key: string, value: unknown): Promise<{ ok: boolean; message: string }> {
+function validateKey(key: string) {
   if (!key || key.includes("\0") || key.split(".").some(part => !part || part === "__proto__" || part === "constructor" || part === "prototype")) {
     throw new Error("Invalid setting key");
   }
   if (key.startsWith("skills.")) throw new Error("Pi stores skill directories as a list. Reload Settings to continue.");
+}
+
+async function saveValue(key: string, value: unknown): Promise<{ ok: boolean; message: string }> {
+  validateKey(key);
   const meta = loadUiMeta()[key];
   validateValue(key, value, meta);
-  const data = await readGlobalFile();
+  const previous = await readSettingsText();
+  const data = parseGlobalFile(previous);
   setNested(data, key, value);
-  await writeGlobalFile(data);
+  await replaceSettingsText(JSON.stringify(data, null, 2) + "\n", previous);
   return { ok: true, message: `Saved ${key}. Running pi sessions pick up most changes on their next turn or reload.` };
 }
 
@@ -246,14 +270,16 @@ export function resetSetting(key: string) {
 }
 
 async function clearValue(key: string): Promise<{ ok: boolean; message: string }> {
-  const data = await readGlobalFile();
+  validateKey(key);
+  const previous = await readSettingsText();
+  const data = parseGlobalFile(previous);
   if (!removeNested(data, key)) return { ok: true, message: `${key} already uses its default.` };
-  await writeGlobalFile(data);
+  await replaceSettingsText(JSON.stringify(data, null, 2) + "\n", previous);
   return { ok: true, message: `Reset ${key} to its default.` };
 }
 
 export async function getSetting(key: string): Promise<unknown> {
-  const flat = flattenSettings(await readGlobalFile());
+  const flat = flattenSettings(parseGlobalFile(await readSettingsText()));
   if (key in flat) return flat[key];
   return loadUiMeta()[key]?.default;
 }

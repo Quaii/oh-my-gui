@@ -1,5 +1,5 @@
 import { localMessage, useLanguage, tr } from "@/lib/language";
-import {LanguagePicker} from "../components/LanguagePicker";
+import {LanguagePicker, ResponseLanguagePicker} from "../components/LanguagePicker";
 import {ShortcutSettings} from "../components/WorkspaceCommands";
 import {SurfaceSettings} from "../components/settings/AppearanceEditor";
 import { Notice } from "../components/ui/feedback";
@@ -23,7 +23,7 @@ import { AppearancePanel } from "../components/settings/AppearancePanel";
 import { SharedWorkspaceBackground } from "../components/SharedWorkspaceBackground";
 import { RuntimePanel } from "../components/settings/RuntimePanel";
 import UpdatesPanel, { AppVersion } from '../components/settings/UpdatesPanel';
-import { CustomProvidersPanel, ModelRolesPanel } from "../components/settings/ModelsPanel";
+import { CustomProvidersPanel, ModelRolesPanel, ProjectModels } from "../components/settings/ModelsPanel";
 import { ChatModelVisibility } from "../components/settings/ChatModelVisibility";
 import type { ChatPickerModel } from "../lib/model-visibility";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -32,6 +32,8 @@ import { api, get, post, put } from "../lib/api";
 import { fetchSettings, resetSetting, saveSetting, type Setting, type SettingsPayload } from "../lib/settings";
 import { Btn, Empty, Group } from "../components/settings/Controls";
 import { ConfigList } from "../components/settings/ConfigList";
+import { SettingsSearch, useSettingsDestination } from "../components/settings/SettingsSearch";
+import { BusyDeliverySetting } from "../components/QueuedMessages";
 import { Tooltip, TooltipTrigger, TooltipContent } from "../components/ui/tooltip";
 import { SettingsHeading } from "../components/settings/SettingsHeading";
 import { McpPanel } from "../components/settings/McpPanel";
@@ -131,14 +133,15 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
   useSmoothWheel(contentRef,undefined,panel);
   useEffect(() => {
     if (preview) return;
-    const selectSavedPanel = () => setPanel(savedSettingsPanel());
+    const selectSavedPanel = () => { setDestination(undefined); setQ(""); setPanel(savedSettingsPanel()); };
     window.addEventListener('omp:settings-panel', selectSavedPanel);
     return () => window.removeEventListener('omp:settings-panel', selectSavedPanel);
   }, [preview]);
-  useEffect(() => {if (!preview) localStorage.setItem("ompfe.settings.panel", panel);contentRef.current?.scrollTo({top:0,behavior:"instant"});}, [panel, preview]);
   const [payload, setPayload] = useState<SettingsPayload | null>(null);
   const [loading, setLoading] = useState(!preview);
   const [q, setQ] = useState("");
+  const [destination, setDestination] = useState<string>();
+  const [modifiedOnly, setModifiedOnly] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [providersLoading,setProvidersLoading]=useState(true);
@@ -160,9 +163,24 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
   const [savingCfg, setSavingCfg] = useState(false);
 
   useEffect(() => {
+    if (raw !== (cfg?.text ?? "")) return;
     setCfg(config);
     setRaw(config?.text ?? "");
   }, [config]);
+
+  useEffect(() => {
+    if (panel !== "config" || preview || raw !== (cfg?.text ?? "")) return;
+    const controller = new AbortController();
+    setSavingCfg(true);
+    void api("/api/config", { signal: controller.signal }).then(latest => {
+      if (!controller.signal.aborted) {
+        setCfg(latest);
+        setRaw(latest.text);
+      }
+    }).catch(error => { if (!controller.signal.aborted) setErr(error.message); })
+      .finally(() => { if (!controller.signal.aborted) setSavingCfg(false); });
+    return () => { controller.abort(); setSavingCfg(false); };
+  }, [panel, preview]);
 
   const [settingsRevision, setSettingsRevision] = useState(0);
   const [loadError, setLoadError] = useState("");
@@ -171,7 +189,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
     let active = true;
     setLoading(true);
     setLoadError("");
-    fetchSettings()
+    fetchSettings(true)
       .then(value => { if (active) setPayload(value); })
       .catch(e => { if (active) setLoadError(String(e?.message ?? e)); })
       .finally(() => { if (active) setLoading(false); });
@@ -230,12 +248,14 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
         setting.key === key ? { ...setting, value, explicit: true } : setting
       ) }));
       setNote(null);
+      return true;
     } catch (error) {
       setErr(error instanceof Error ? error.message : String(error));
       // Reset the local draft of just the failed control.
       setPayload(current => current && ({ ...current, settings: current.settings.map(setting =>
         setting.key === key ? { ...setting } : setting
       ) }));
+      return false;
     }
   }, []);
 
@@ -268,6 +288,11 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
       });
   }, [settings, tab]);
   const searching = !preview && q.trim().length > 0;
+  useEffect(() => {
+    if (!preview) localStorage.setItem("ompfe.settings.panel", panel);
+    contentRef.current?.scrollTo({ top: 0, behavior: "instant" });
+  }, [panel, preview, q]);
+  useSettingsDestination(contentRef, searching ? undefined : destination);
   const current = tr(ALL_ITEMS.find((i) => i.id === panel)?.label ?? "Settings");
   const pageDescription = searching ? undefined : tr(PAGE_DESCRIPTIONS[panel]||"");
   const [packageCount,setPackageCount]=useState<number>();
@@ -281,6 +306,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
             value={q}
             disabled={preview}
             onChange={(e) => setQ(e.target.value)}
+            onKeyDown={e => { if (q && e.key === "Escape") { e.stopPropagation(); setQ(""); } }}
             placeholder={tr("Search settings…")}
             aria-label={tr("Search settings")}
             className="h-9 rounded-xl border-0 bg-secondary/65 pl-8 text-[13px] shadow-none focus-visible:ring-2 focus-visible:ring-foreground/15"
@@ -288,7 +314,9 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
         </div>
 
   );
-  const selectPanel = (id: PanelId) => { if (!preview) transitionUpdate(() => { setPanel(id); setQ(""); }); };
+  const selectPanel = (id: PanelId, title?: string) => {
+    if (!preview) transitionUpdate(() => { setDestination(title); setPanel(id); setQ(""); });
+  };
 
   return (
     <div className="settings-layout relative isolate flex h-full min-h-0 min-w-0 flex-1">
@@ -335,6 +363,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
                   value={q}
                   disabled={preview}
                   onChange={(e) => setQ(e.target.value)}
+                  onKeyDown={e => { if (q && e.key === "Escape") { e.stopPropagation(); setQ(""); } }}
                   placeholder={tr("Search settings…")}
                   aria-label={tr("Search settings")}
                   className="h-8 pl-8 text-[12px]"
@@ -345,12 +374,13 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
             <Notice error={err} text={note || undefined}/>
             {!usagePage && pageHeading}
 
-            <SkeletonReveal loading={(loading && !payload && (searching || ["all", "interaction", "network", "shell", "context"].includes(panel))) || (!searching && !chat.loaded && !chat.error && (panel === "models" || panel === "commands"))} skeleton={<PanelSkeleton panel={searching?"all":panel}/>} label={tr("Loading settings")}>
-            <PageTransition id={searching?"search":panel} transition="fade" duration={160}>
+            {searching && <SettingsSearch settings={settings} query={q} clearSearch={() => setQ("")}
+              onSave={save} onReset={reset} onSelect={result => selectPanel(result.panel, result.title)} />}
+            <div hidden={searching}>
+            <SkeletonReveal loading={(loading && !payload && ["all", "interaction", "network", "shell", "context"].includes(panel)) || (!chat.loaded && !chat.error && (panel === "models" || panel === "commands"))} skeleton={<PanelSkeleton panel={panel}/>} label={tr("Loading settings")}>
+            <PageTransition id={panel} transition="fade" duration={160}>
             <ErrorBoundary key={panel}><Suspense fallback={<SettingsPanelFallback panel={panel} heading={usagePage ? pageHeading : undefined}/>}>
-            {searching ? (
-              !loadError && <ConfigList settings={settings} query={q} clearSearch={() => setQ("")} onSave={save} onReset={reset} />
-            ) : panel === "runtime" ? (<RuntimePanel chatKey={chat.loaded ? chat.key : null}><details className="settings-card"><summary className="cursor-pointer py-3 text-sm">{tr("Network & connections")}</summary>
+            {panel === "runtime" ? (<RuntimePanel chatKey={chat.loaded ? chat.key : null}><details className="settings-card"><summary className="cursor-pointer py-3 text-sm">{tr("Network & connections")}</summary>
             <p className="mb-3 text-sm text-muted-foreground">{tr("Proxy, transport and timeout settings for provider requests.")}</p>
             <ConfigList settings={settings.filter(s=>s.ui?.tab==="network" && !s.key.startsWith("retry"))} onSave={save} onReset={reset} hideAdvanced />
             </details><details className="settings-card"><summary className="cursor-pointer py-3 text-sm">{tr("Launch configuration")}</summary><FlagsPanel flagDraft={flagDraft} setFlagDraft={setFlagDraft} onSave={() => { try { setFlags(validateGuiLaunchArgs(parseLaunchArgs(flagDraft))); onRestart(); } catch (error:any) { setErr(error.message); } }} /></details></RuntimePanel>
@@ -358,15 +388,16 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
             ) : panel === "native" ? (<NativeManager cwd={info?.cwd || ''}/>
             ) : panel === "usage" ? (<UsagePanel title={current} description={pageDescription} />
             ) : panel === "routing" ? (<RoutingPanel chatKey={chat.loaded ? chat.key : null} />
-            ) : panel === "extensions" ? (<ExtensionsPanel onPresets={() => selectPanel("presets")} onCount={setPackageCount} cwd={info?.cwd || ""} projectPath={info?.projectPath} onRestart={onRestart} />
+            ) : panel === "extensions" ? (<ExtensionsPanel openInstalled={destination === "Installed packages" && !searching} onPresets={() => selectPanel("presets")} onCount={setPackageCount} cwd={info?.cwd || ""} projectPath={info?.projectPath} onRestart={onRestart} />
             ) : panel === "context-files" ? (<ContextFilesPanel flags={flags} setFlags={next=>{setFlags(next);setFlagDraft(formatLaunchArgs(next))}} cwd={info?.cwd || ""} onRestart={onRestart} chatKey={chat.loaded ? chat.key : null} />
             ) : panel === "capabilities" ? (<CapabilitiesPanel chatKey={chat.loaded ? chat.key : null} />
-            ) : panel === "models" ? (<div className="settings-stack"><ChatModelVisibility models={props.chatModels} providers={providers} connect={() => selectPanel("providers")} hidden={props.hiddenChatModels} onChange={props.onChatModelsVisibilityChange}/><ModelRolesPanel settingsLoading={loading && !payload} models={props.chatModels} settings={settings} onSave={save} /><ConfigList settings={tabSettings.filter(s=>s.key!=="modelRoles")} onSave={save} onReset={reset} /></div>
+            ) : panel === "models" ? (<div className="settings-stack"><ChatModelVisibility models={props.chatModels} providers={providers} connect={() => selectPanel("providers")} hidden={props.hiddenChatModels} onChange={props.onChatModelsVisibilityChange}/><ProjectModels models={props.chatModels} cwd={info?.projectPath}/><ModelRolesPanel settingsLoading={loading && !payload} models={props.chatModels} settings={settings} onSave={save} /><ConfigList settings={tabSettings.filter(s=>s.key!=="modelRoles")} onSave={save} onReset={reset} /></div>
             ) : panel === "notifications" ? (<div className="settings-stack">
               <section className="settings-card settings-card-row">
                 <label className="settings-heading-title" htmlFor="interface-language">{tr("Interface language")}</label>
                 <LanguagePicker/>
               </section>
+              <ResponseLanguagePicker/>
               <SurfaceSettings/>
               <ShortcutSettings/>
               {isDesktopHost() && <DesktopNotificationSettings/>}
@@ -398,7 +429,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
             ) : panel === "tools" ? (
               <ToolsPanel settingsLoading={loading && !payload} settings={settings} chatKey={chat.loaded ? chat.key : null} onSave={save} onReset={reset} />
             ) : panel === "skills" ? (
-              <SkillsPanel cwd={info?.cwd ?? ""} settingsLoading={loading && !payload} settings={settings} onSave={save} onReset={reset} />
+              <SkillsPanel cwd={info?.cwd ?? ""} chatKey={chat.loaded ? chat.key : null} settingsLoading={loading && !payload} settings={settings} onSave={save} onReset={reset} />
             ) : panel === "mcp" ? (
               <McpPanel key={chat.state?.sessionId ?? "pending"} chatKey={chat.key} sessionId={chat.state?.sessionId} cwd={info?.cwd ?? ""} projectPath={info?.projectPath} onRestart={onRestart} />
             ) : panel === "commands" ? (
@@ -413,7 +444,16 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
                 }}
               />
             ) : panel === "all" ? (
-              <ConfigList settings={settings} onSave={save} onReset={reset} />
+              <div className="settings-stack">
+                <div className="settings-card settings-card-row">
+                  <label htmlFor="modified-only">{tr("Show only settings saved in global settings.json")}</label>
+                  <Switch id="modified-only" checked={modifiedOnly} onCheckedChange={setModifiedOnly}/>
+                </div>
+                <PreferenceSources chatKey={chat.loaded ? chat.key : null} settings={settings} />
+                {modifiedOnly && !settings.some(s => s.explicit)
+                  ? <Empty title={tr("No global overrides")}>{tr("Turn off the filter to see defaults.")}</Empty>
+                  : <ConfigList settings={modifiedOnly ? settings.filter(s => s.explicit) : settings} onSave={save} onReset={reset} />}
+              </div>
             ) : panel === "config" ? (
               <RawConfigPanel
                 cfg={cfg}
@@ -422,7 +462,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
                 saving={savingCfg}
                 setCfg={setCfg}
                 setSaving={setSavingCfg}
-                onSaved={onConfigSaved}
+                onSaved={value => { onConfigSaved(value); setSettingsRevision(count => count + 1); }}
                 onErr={setErr}
               />
             ) : panel === "about" ? (
@@ -430,6 +470,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
             ) : tab ? (
               <div className="settings-stack">
                 {panel === "appearance" && <AppearancePanel />}
+                {panel === "interaction" && <BusyDeliverySetting />}
                 {panel === "shell" && <section className="settings-card settings-card-stack command-execution">
                   <h2 className="settings-heading-title">{tr("How commands run")}</h2>
                   <p className="text-sm text-muted-foreground">{tr("Commands run in the project folder as your user. Leave the shell path empty to use the system shell. The prefix runs before every agent command.")}</p>
@@ -450,6 +491,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
             )}
             </Suspense></ErrorBoundary></PageTransition>
             </SkeletonReveal>
+            </div>
           </div>
         </ScrollArea>
       </main>
@@ -458,6 +500,43 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
 }
 
 /* ------------------------------------------------------------------ */
+
+type PreferenceSource = { key: string; project?: string | boolean; current?: string | boolean };
+
+function PreferenceSources({ chatKey, settings }: { chatKey?: string | null; settings: Setting[] }) {
+  const [values, setValues] = useState<PreferenceSource[]>([]);
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    setValues([]);
+    setMessage("");
+    if (!chatKey) return;
+    let active = true;
+    post("/api/cmd", { key: chatKey, cmd: { type: "get_session_preferences" } })
+      .then(result => {
+        if (!active) return;
+        if (result.ok) setValues(result.data);
+        else setMessage(result.error || tr("Couldn’t load session settings."));
+      })
+      .catch(error => { if (active) setMessage(error.message); });
+    return () => { active = false; };
+  }, [chatKey]);
+  return <details className="settings-card">
+    <summary className="cursor-pointer text-sm font-medium">{tr("Compare active settings")}</summary>
+    <p className="setting-description my-3">{tr("These global defaults can be overridden by trusted projects or a session. Restart the session to apply startup changes. A dash means no value was reported.")}</p>
+    {message && <Notice error={message}/>}
+    {!chatKey && <p className="setting-description">{tr("Open a chat to compare its model and behavior settings.")}</p>}
+    {!!values.length && <div className="overflow-auto"><table className="w-full text-left text-xs">
+      <thead><tr>{["Setting", "Global", "Project", "Active"].map(name => <th className="p-2" key={name}>{tr(name)}</th>)}</tr></thead>
+      <tbody>{values.map(row => {
+        const setting = settings.find(s => s.key === row.key);
+        return <tr key={row.key}><td className="p-2">{tr(setting?.ui?.label ?? row.key)}</td>
+          <td className="p-2">{setting?.explicit ? String(setting.value) : tr("Default")}</td>
+          <td className="p-2">{String(row.project ?? "—")}</td><td className="p-2">{String(row.current ?? "—")}</td>
+        </tr>;
+      })}</tbody>
+    </table></div>}
+  </details>;
+}
 
 function PresetSettings({onApplied,pending}:{onApplied:()=>void;pending:boolean}){
   const state=usePiPresets(onApplied);
@@ -524,9 +603,12 @@ function ProvidersPanel({
   onReset: (key: string) => void;
 }) {
   const [filter,setFilter]=useState("");
-  const visible = providers.filter(p => `${p.name} ${p.id} ${p.oauth ? p.loginLabel : ""}`.toLowerCase().includes(filter.trim().toLowerCase()));
+  const visible = providers.filter(p => `${p.name} ${p.id} ${p.oauth ? p.loginLabel : ""} ${p.extension ? "extension" : ""} ${p.authenticated ? "configured" : ""} ${p.accounts?.map(account => account.name).join(" ") ?? ""}`.toLowerCase().includes(filter.trim().toLowerCase()));
   return (
-    <div className="settings-card-stack"><SettingsHeading title={tr("Provider accounts")}/><div className="settings-toolbar"><SettingsFilter value={filter} onChange={e=>setFilter(e.target.value)} aria-label={tr("Filter providers")} placeholder={tr("Find a provider…")}/></div>
+    <div className="settings-card-stack"><SettingsHeading title={tr("Provider accounts")}/><div className="settings-toolbar"><SettingsFilter value={filter} onChange={e=>setFilter(e.target.value)} aria-label={tr("Filter providers")} placeholder={tr("Find a provider…")}/>
+      <Button variant="outline" size="sm" disabled={loading} onClick={onCredentialsChanged}><RotateCcw className="size-4"/>{tr("Refresh accounts")}</Button>
+      </div>
+      <p className="setting-description">{tr("Pi reports configured credentials and registered models. Refresh reads this local state without sending a model request.")}</p>
       <SkeletonReveal loading={loading} skeleton={<ProviderSkeleton/>} label={tr("Loading provider accounts")}><div className={filter.trim()?"provider-results":"provider-grid"}>
         {visible.map((p) => (
           <ProviderAccounts key={p.id} provider={p} chatKey={chatKey} onCredentialsChanged={onCredentialsChanged} />
@@ -537,7 +619,7 @@ function ProvidersPanel({
           <Empty title={tr("No provider accounts yet")}>{tr("Add a custom API provider below or install a provider extension.")}</Empty>)}
       </div></SkeletonReveal>
       <p className="text-xs text-muted-foreground">
-        {tr("Provider auth lives in")} <span className="font-mono">{tr("~/.pi/agent/auth.json")}</span>. {tr("Keep this file private. Environment credentials are managed outside Oh My GUI.")}
+        {tr("Pi keeps active credentials in")} <span className="font-mono">auth.json</span>. {tr("Saved inactive accounts live alongside it in")} <span className="font-mono">gui-provider-accounts.json</span>. {tr("Keep both files private. Environment credentials are managed outside Oh My GUI.")}
       </p>
       <ConfigList settings={settings} onSave={onSave} onReset={onReset} hideAdvanced />
     </div>
@@ -563,12 +645,19 @@ function RawConfigPanel({
   onSaved: (c: any) => void;
   onErr: (e: string | null) => void;
 }) {
-  const [mode, setMode] = useState<"form" | "yaml">("form");
+  const [mode, setMode] = useState<"form" | "json">("form");
+  const [discard, setDiscard] = useState(false);
+  useEffect(() => setDiscard(false), [raw]);
+  let draft: any;
+  try {
+    draft = raw.trim() ? JSON.parse(raw) : {};
+    if (!draft || Array.isArray(draft) || typeof draft !== "object") draft = null;
+  } catch { draft = null; }
   async function saveConfig(next: { text?: string; data?: any }) {
     setSaving(true);
     onErr(null);
     try {
-      const res = await put("/api/config", next);
+      const res = await put("/api/config", { ...next, revision: cfg?.revision });
       onSaved(res);
       setCfg(res);
       setRaw(res.text);
@@ -585,7 +674,7 @@ function RawConfigPanel({
         <ToggleGroup
           type="single"
           value={mode}
-          onValueChange={(v) => v && setMode(v as "form" | "yaml")}
+          onValueChange={(v) => v && setMode(v as "form" | "json")}
           variant="outline"
           size="sm"
           className="ml-auto"
@@ -593,35 +682,48 @@ function RawConfigPanel({
           <ToggleGroupItem value="form" className="px-2 text-xs">
             {tr("form")}
           </ToggleGroupItem>
-          <ToggleGroupItem value="yaml" className="px-2 text-xs">
-            {tr("yaml")}
+          <ToggleGroupItem value="json" className="px-2 text-xs">
+            {tr("JSON")}
           </ToggleGroupItem>
         </ToggleGroup>
       </div>
-      {mode === "yaml" ? (
+      {mode === "json" || !draft ? (
         <>
           <Textarea
             value={raw}
+            disabled={saving}
             onChange={(e) => setRaw(e.target.value)}
             rows={22}
             spellCheck={false}
             className="resize-y font-mono text-[12.5px] leading-relaxed"
           />
           <div className="flex gap-2">
-            <Btn tone="primary" onClick={() => saveConfig({ text: raw })} disabled={saving}>
-              {saving ? tr("saving…") : tr("save yaml")}
+            <Btn tone="primary" onClick={() => saveConfig({ text: raw })} disabled={saving || !cfg?.revision}>
+              {saving ? tr("saving…") : tr("Save JSON")}
             </Btn>
-            <Btn onClick={() => setRaw(cfg?.text ?? "")}>{tr("revert")}</Btn>
+            <Btn disabled={saving} onClick={() => setRaw(cfg?.text ?? "")}>{tr("revert")}</Btn>
           </div>
         </>
       ) : (
         <>
-          <ConfigTree value={cfg?.data ?? {}} onChange={(data) => setCfg({ ...cfg, data })} />
-          <Btn tone="primary" onClick={() => saveConfig({ data: cfg?.data ?? {} })} disabled={saving}>
+          <fieldset disabled={saving}><ConfigTree value={draft} onChange={(data) => setRaw(JSON.stringify(data, null, 2) + "\n")} /></fieldset>
+          <Btn tone="primary" onClick={() => saveConfig({ data: draft })} disabled={saving || !cfg?.revision}>
             {saving ? tr("saving…") : tr("save settings")}
           </Btn>
         </>
       )}
+      <Btn disabled={saving} onClick={async () => {
+        if (raw !== cfg?.text && !discard) { setDiscard(true); return; }
+        setDiscard(false);
+        try {
+          setSaving(true);
+          const fresh = await get("/api/config");
+          setCfg(fresh);
+          setRaw(fresh.text);
+          onErr(null);
+        } catch (error) { onErr((error as Error).message); }
+        finally { setSaving(false); }
+      }}>{tr(discard ? "Discard edits and reload" : "Reload from disk")}</Btn>
       <p className="text-xs text-muted-foreground">
         {tr("This is the raw")} <span className="font-mono">settings.json</span> {tr("file. The typed settings above write to the same file.")}
       </p>

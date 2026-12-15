@@ -274,6 +274,7 @@ async function install(closeRunningApp: boolean): Promise<InstallResult> {
       "runtime/node.exe",
       "runtime/server/src/index.mjs",
       "runtime/server/src/backend.mjs",
+      "runtime/server/src/terminal-host.mjs",
       "runtime/pi-lock.json",
       "runtime/pi-imports.mjs",
       "runtime/web/dist/index.html",

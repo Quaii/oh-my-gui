@@ -90,6 +90,7 @@ export function FilesChanged(props: ReportProps) {
   const label = files.length + " " + tr(files.length === 1 ? "file" : "files") + " " + tr("changed");
   return <TurnReport className="files-changed-card mt-3" icon={<Files className="size-4" />}
     label={label} totals={<ChangeTotals files={files} />}>
+    <p className="mb-2 text-xs text-muted-foreground">{tr("Includes tracked file tools. Shell and extension changes may be missing.")}</p>
     <FileReport {...props} />
   </TurnReport>;
 }

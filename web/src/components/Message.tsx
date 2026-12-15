@@ -13,7 +13,8 @@ import { StreamingResponse } from "@/components/ui/streaming-response";
 import { GridReveal } from "@/components/ui/grid-reveal";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { Check, ChevronRight, CircleDollarSign, Copy, Pencil, SquarePen, RefreshCw, Brain, FoldVertical, NotebookText, ListChecks, Undo2 } from "lucide-react";
+import { toast } from "sonner";
+import { Volume2, Square, Check, ChevronRight, CircleDollarSign, Copy, Pencil, SquarePen, RefreshCw, Brain, FoldVertical, NotebookText, ListChecks, Undo2 } from "lucide-react";
 
 // Route GFM tables through the same renderer as soon as the separator
 // arrives, including tables without leading or trailing pipes.
@@ -70,6 +71,59 @@ function ActionButton({
       <TooltipContent side="bottom" sideOffset={6}>{label}</TooltipContent>
     </Tooltip>
   );
+}
+
+let stopReading: (() => void) | undefined;
+
+function ReadResponse({ text }: { text: string }) {
+  const [reading, setReading] = useState(false);
+  const own = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => own.current?.(), [text]);
+  if (!("speechSynthesis" in window)) return null;
+
+  function toggle() {
+    if (own.current) return own.current();
+    const speech = window.speechSynthesis;
+    const voices = speech.getVoices().filter(v => v.localService);
+    const voice = voices.find(v => v.lang === navigator.language) ??
+      voices.find(v => v.lang.split("-")[0] === navigator.language.split("-")[0]) ?? voices[0];
+    if (!voice) {
+      toast.info(tr("No local voice available. Install a system speech voice and try again."));
+      return;
+    }
+    stopReading?.();
+    const stop = () => {
+      if (own.current !== stop) return;
+      own.current = stopReading = undefined;
+      setReading(false);
+      speech.cancel();
+    };
+    own.current = stopReading = stop;
+    setReading(true);
+    let remaining = text.trim();
+    const next = () => {
+      if (own.current !== stop) return;
+      if (!remaining) return stop();
+      const cut = remaining.length <= 240 ? remaining.length : remaining.lastIndexOf(" ", 240);
+      const part = remaining.slice(0, cut > 0 ? cut : 240);
+      remaining = remaining.slice(part.length).trimStart();
+      const utterance = new SpeechSynthesisUtterance(part);
+      utterance.voice = voice;
+      utterance.lang = voice.lang;
+      utterance.onend = next;
+      utterance.onerror = () => {
+        if (own.current !== stop) return;
+        stop();
+        toast.error(tr("Could not read the response aloud."));
+      };
+      speech.speak(utterance);
+    };
+    next();
+  }
+
+  return <ActionButton label={tr(reading ? "Stop reading" : "Read aloud")} onClick={toggle}>
+    {reading ? <Square className="size-3"/> : <Volume2 className="size-3"/>}
+  </ActionButton>;
 }
 
 function ActionBar({ children, inline=false }: { children: React.ReactNode; inline?:boolean }) {
@@ -264,6 +318,7 @@ export function AssistantMessage({ message, tools, results, streaming, running, 
               <Copy className="size-3" />
             </ActionButton>
           )}
+          <ReadResponse text={plain}/>
           <RestoreAction actions={actions} />
           {actions?.onRegenerate && (
             <ActionButton label={tr("Regenerate response")} onClick={actions.onRegenerate}>
@@ -303,12 +358,16 @@ export function activitySummary(activity: any[], tools: AssistantViewProps["tool
   }
   const countLabel = (count: number, word: string, plural = word + "s") =>
     count ? `${count} ${tr(count === 1 ? word : plural)}` : "";
+  const steps = calls.size + notes;
   const details = [
     countLabel(counts.change, "edit"), countLabel(counts.command, "command"),
     countLabel(counts.search, "web search", "web searches"), countLabel(counts.inspect, "workspace check"),
     countLabel(counts.other, "tool call"), countLabel(notes, "note"),
   ].filter(Boolean).join(" · ");
-  return { details, failures };
+  return { details, failures, steps, current: [...calls.values()].findLast(call => {
+    const tool = tools[call.id];
+    return tool && isToolRunning(tool);
+  }) };
 }
 
 type ActivityProps = Pick<AssistantViewProps, "tools" | "results" | "running" | "streaming"> & { activity: any[] };
@@ -399,16 +458,28 @@ function LiveActivity(props: ActivityProps) {
   </div>;
 }
 
+function ActivityTime({ start }: { start: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const seconds = Math.floor((now - start) / 1000);
+  if (seconds < 3) return null;
+  return <span className="shrink-0 tabular-nums">{seconds >= 60 ? Math.floor(seconds/60) + "m " : ""}{seconds % 60}s</span>;
+}
+
 export function AssistantTurn({ message, ...props }: AssistantViewProps) {
   const messages = message.turnMessages ?? [message];
   const active = !!(props.running || props.streaming);
   const { activity, reply } = splitAssistantTurn(messages);
   const thinking = active && !reply;
-  const [choice, setChoice] = useState<{ active: boolean; open: boolean }>();
-  const open = choice?.active === active ? choice.open : thinking && activity.length > 0;
+  const [open, setOpen] = useState(false);
   const summary = activitySummary(activity, props.tools, props.results);
-  const { failures } = summary;
-  const details = open ? "" : summary.details;
+  const { failures, current, steps } = summary;
+  const currentRun = thinking && current ? props.tools[current.id] : undefined;
+  const details = open ? "" : currentRun ? activityToolTitle(currentRun, true)
+    : steps > 4 ? steps + " " + tr("steps") : summary.details;
 
   return (
     <div className="assistant-turn">
@@ -416,13 +487,13 @@ export function AssistantTurn({ message, ...props }: AssistantViewProps) {
         <Brain className="size-3.5 shrink-0" /><span className="shimmer motion-reduce:shimmer-none">{tr("Thinking")}</span>
       </div>}
       {activity.length > 0 && (
-        <Collapsible open={open} onOpenChange={expanded => setChoice({ active, open: expanded })} className="turn-activity">
-          <CollapsibleTrigger className="turn-activity-trigger">
+        <Collapsible open={open} onOpenChange={setOpen} className="turn-activity">
+          <CollapsibleTrigger className="turn-activity-trigger" title={summary.details || undefined}>
             {thinking ? <Brain className="size-3.5 shrink-0" /> : <ListChecks className="size-3.5 shrink-0" />}
-            <span className={thinking ? "shimmer motion-reduce:shimmer-none" : undefined} aria-live="polite">{tr(thinking ? "Thinking" : "Agent activity")}</span>
-            {(details||failures>0) && <span className="turn-activity-summary">{details}
-              {failures>0 && <>{details && " · "}<span className="text-destructive">{failures} {failures===1?tr("failed call"):tr("failed calls")}</span></>}
-            </span>}
+            <span className={thinking ? "shrink-0 shimmer motion-reduce:shimmer-none" : "shrink-0"} aria-live="polite">{tr(thinking ? "Thinking" : "Agent activity")}</span>
+            {details && <span className="turn-activity-summary">{details}</span>}
+            {thinking && Number.isFinite(activity[0]?.timestamp) && <ActivityTime start={activity[0].timestamp}/>}
+            {failures>0 && <span className="shrink-0 text-destructive">{failures} {failures===1?tr("failed call"):tr("failed calls")}</span>}
             <ChevronRight className="turn-activity-chevron size-3.5 shrink-0" />
           </CollapsibleTrigger>
           <CollapsibleContent className="turn-activity-content">

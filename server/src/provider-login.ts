@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { createModels } from "@earendil-works/pi-ai";
+import { AccountConflict, accountName, changeAccount } from "./provider-accounts.ts";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { LoginMethod, LoginState } from "../../shared/provider-login.ts";
 
@@ -11,15 +13,21 @@ type Attempt = {
 const attempts = new Map<string, Attempt>();
 const active = new Set<string>();
 
+export function requireNoLogin(provider: string) {
+  if (active.has(provider)) throw Error("A sign-in is already in progress for this provider.");
+}
+
 // Only present Pi's interaction events to the window. Pi owns credentials and callback handling.
 export function beginLogin(runtime: ModelRuntime, provider: string, method: LoginMethod,
-  getDeviceId: () => string, finished: (changed: boolean) => void): LoginState {
+  getDeviceId: () => string, finished: (changed: boolean) => void,
+  account?: { name: string; expected: string; checkIdle: () => void }): LoginState {
   const auth = runtime.getProvider(provider)?.auth;
   if (!auth || !(method === "oauth" ? auth.oauth?.login : method === "api_key" ? auth.apiKey?.login :
       method === "logout" && runtime.getProviderAuthStatus(provider).source === "stored")) {
     throw Error("This sign-in option is unavailable. Refresh Providers and try again.");
   }
-  if (active.has(provider)) throw Error("A sign-in is already in progress for this provider.");
+  requireNoLogin(provider);
+  const name = account && accountName(account.name);
   const controller = new AbortController();
   const id = randomUUID();
   const state: LoginState = { id, status: "pending" };
@@ -72,11 +80,20 @@ export function beginLogin(runtime: ModelRuntime, provider: string, method: Logi
   void (async () => {
     try {
       if (method === "logout") await runtime.logout(provider, { signal: controller.signal });
-      else await runtime.login(provider, method, interaction, { getDeviceId });
+      else if (account && name) {
+        // Complete Pi's interaction in memory. Cancellation leaves the existing login intact.
+        const models = createModels();
+        models.setProvider(runtime.getProvider(provider)!);
+        const credential = await models.login(provider, method, interaction, { getDeviceId });
+        account.checkIdle();
+        await changeAccount(provider, account.expected, { action: "add", name, credential }, controller.signal);
+        await runtime.refresh({ providers: [provider], allowNetwork: false, signal: AbortSignal.timeout(15_000) }).catch(() => {});
+      } else await runtime.login(provider, method, interaction, { getDeviceId });
       attempt.state = { id, status: "done" };
-    } catch {
+    } catch (error) {
       attempt.state = { id, status: "error", message: controller.signal.aborted
         ? "Sign-in expired. Start again to get a new link."
+        : error instanceof AccountConflict ? error.message
         : method === "logout" ? "Could not remove the saved connection."
         : "Pi couldn’t complete the connection. Check your details and try again." };
     } finally {

@@ -369,6 +369,86 @@ fn sync_window_state(window: &tauri::WebviewWindow) {
     }
 }
 
+fn preview_url_allowed(url: &tauri::Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+        && url.username().is_empty()
+        && url.password().is_none()
+        && !matches!(url.port(), Some(4319 | 4320))
+        && !url.host_str().unwrap_or_default().trim_end_matches('.').ends_with(".localhost")
+}
+
+fn require_preview_controller(window: &tauri::WebviewWindow) -> Result<(), String> {
+    let origin = window.url().map_err(|_| "Preview unavailable")?;
+    if window.label() != "main" || origin.origin().ascii_serialization() != "http://127.0.0.1:4319" {
+        return Err("Preview unavailable".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn preview_sessions(window: tauri::WebviewWindow) -> Result<Vec<(String, String)>, String> {
+    require_preview_controller(&window)?;
+    let mut sessions = Vec::new();
+    for (id, page) in window.app_handle().webview_windows() {
+        if !id.starts_with("preview-") { continue; }
+        let mut address = String::new();
+        if let Ok(mut url) = page.url() {
+            if preview_url_allowed(&url) {
+                url.set_query(None);
+                url.set_fragment(None);
+                address = url.to_string();
+            }
+        }
+        sessions.push((id, address));
+    }
+    sessions.sort();
+    Ok(sessions)
+}
+
+#[tauri::command]
+async fn preview_control(window: tauri::WebviewWindow, id: String, action: String, address: Option<String>) -> Result<(), String> {
+    require_preview_controller(&window)?;
+    if !id.starts_with("preview-") { return Err("Invalid preview".into()); }
+    let page = window.app_handle().get_webview_window(&id).ok_or("Preview closed")?;
+    // Only fixed history actions. No page content, scripts or IPC handles cross the boundary.
+    match action.as_str() {
+        "close" => page.close(),
+        "focus" => page.unminimize().and_then(|_| page.set_focus()),
+        "reload" => page.reload(),
+        "back" => page.eval("history.back()"),
+        "forward" => page.eval("history.forward()"),
+        "navigate" => {
+            let url = tauri::Url::parse(address.as_deref().unwrap_or_default()).map_err(|_| "Invalid address")?;
+            if !preview_url_allowed(&url) { return Err("Preview unavailable".into()); }
+            page.navigate(url).and_then(|_| page.set_focus())
+        }
+        _ => return Err("Invalid preview action".into()),
+    }.map_err(|_| "Preview unavailable".into())
+}
+
+#[tauri::command]
+async fn preview_page(window: tauri::WebviewWindow, address: String) -> Result<String, String> {
+    require_preview_controller(&window)?;
+    let url = tauri::Url::parse(&address).map_err(|_| "Invalid address")?;
+    if !preview_url_allowed(&url) {
+        return Err("Preview unavailable".into());
+    }
+    let id = format!("preview-{}", uuid::Uuid::new_v4());
+    WebviewWindowBuilder::new(
+        window.app_handle(),
+        id.clone(),
+        WebviewUrl::External(url),
+    )
+    .title("Private web preview")
+    .incognito(true)
+    .inner_size(1024.0, 740.0)
+    .on_navigation(preview_url_allowed)
+    .on_new_window(|_, _| NewWindowResponse::Deny)
+    .build()
+    .map_err(|_| "Preview unavailable")?;
+    Ok(id)
+}
+
 fn external(url: &tauri::Url) {
     if matches!(url.scheme(), "https" | "http") {
         let _ = open::that_detached(url.as_str());
@@ -629,7 +709,12 @@ fn main() {
         std::process::exit(1);
     }
     let installer = cfg!(windows) && matches!(std::env::args().nth(1).as_deref(), Some("--installer" | "--uninstaller"));
-    let builder = tauri::Builder::default().invoke_handler(tauri::generate_handler![notifications::set_interface_language]);
+    let builder = tauri::Builder::default().invoke_handler(tauri::generate_handler![
+        notifications::set_interface_language,
+        preview_page,
+        preview_control,
+        preview_sessions
+    ]);
     #[cfg(windows)]
     let builder = if installer && std::env::args().nth(1).as_deref() == Some("--uninstaller") {
         builder.invoke_handler(tauri::generate_handler![removal::removal_action, notifications::set_interface_language])

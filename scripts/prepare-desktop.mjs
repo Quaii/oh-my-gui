@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { isBuiltin } from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';
 import {build} from 'esbuild';
@@ -17,25 +18,48 @@ const windows = process.platform === 'win32';
 const compile = (source, output) => build({
   entryPoints: [path.join(root, 'server/src', source)],
   outfile: path.join(runtime, 'server/src', output),
-  bundle: true, platform: 'node', format: 'esm', target: 'node24', packages: 'external',
+  metafile: windows, bundle: true, platform: 'node', format: 'esm', target: 'node24', packages: 'external',
 });
-await compile('index.ts', windows ? 'backend.mjs' : 'index.mjs');
+const backendBuild = await compile('index.ts', windows ? 'backend.mjs' : 'index.mjs');
+const terminalBuild = await compile('terminal-host.ts', 'terminal-host.mjs');
 await fs.cp(path.join(root, 'server/data'), path.join(runtime, 'server/data'), { recursive: true });
 const destModules = path.join(runtime, 'node_modules');
 await fs.rm(destModules, { recursive: true, force: true });
 if (windows) {
   const { desktopPiLock } = await import('./desktop-pi-lock.mjs');
-  await fs.writeFile(path.join(runtime, 'pi-lock.json'), await desktopPiLock(root));
-  // Link exactly the SDK imports used by this build in an isolated Node process
-  // before making a downloaded runtime active. Do not start a second backend.
+  const lock = await desktopPiLock(root);
+  await fs.writeFile(path.join(runtime, 'pi-lock.json'), lock);
+  // Setup checks every static backend package import against the managed
+  // runtime before activation, without starting a second backend.
+  const dependencies = Object.keys(JSON.parse(lock).packages[''].dependencies);
+  // Inspect the emitted graph too. Static imports alone miss re-exports,
+  // dynamic imports and external CommonJS calls in the managed Windows runtime.
+  function validateRuntime(result, packages, entry) {
+    for (const output of Object.values(result.metafile.outputs)) {
+      for (const item of output.imports) {
+        if (!item.external || isBuiltin(item.path)) continue;
+        if (item.kind === 'require-call' || !packages.some(name => item.path === name || item.path.startsWith(name + '/'))) {
+          throw Error(entry + ' cannot load external dependency ' + item.path + ' via ' + item.kind);
+        }
+      }
+    }
+  }
+  validateRuntime(backendBuild, dependencies, 'Pi backend');
+  validateRuntime(terminalBuild, [], 'Terminal helper');
   const { default: ts } = await import('typescript');
   const code = await fs.readFile(path.join(runtime, 'server/src/backend.mjs'), 'utf8');
   const backend = ts.createSourceFile('backend.mjs', code, ts.ScriptTarget.Latest);
   const imports = backend.statements.filter(node => ts.isImportDeclaration(node) &&
-    node.moduleSpecifier.text.startsWith('@earendil-works/pi-'));
-  if (!imports.length) throw Error('Could not determine Pi imports for this build.');
+    !isBuiltin(node.moduleSpecifier.text));
+  if (!imports.some(node => node.moduleSpecifier.text === '@earendil-works/pi-coding-agent'))
+    throw Error('Could not determine Pi imports for this build.');
+  for (const node of imports) {
+    const specifier = node.moduleSpecifier.text;
+    if (!dependencies.some(name => specifier === name || specifier.startsWith(name + '/')))
+      throw Error('Backend dependency missing from the Windows runtime lock: ' + specifier);
+  }
   await fs.writeFile(path.join(runtime, 'pi-imports.mjs'), imports.map(node => node.getText(backend)).join('\n'));
-  await compile('desktop-bootstrap.ts', 'index.mjs');
+  validateRuntime(await compile('desktop-bootstrap.ts', 'index.mjs'), [], 'Setup and repair');
 } else {
   // Ship the real production node_modules. The Pi SDK resolves native/wasm assets
   // (quickjs-wasi, photon), loads .ts extensions through jiti and reads files via
@@ -77,6 +101,14 @@ if (process.platform === 'darwin') {
   await fs.chmod(sidecar, 0o755);
 }
 await fs.mkdir(path.join(runtime,'licenses'),{recursive:true});
+if (windows) {
+  const { prepareSpeech } = await import('./prepare-speech.mjs');
+  await prepareSpeech(root, runtime);
+}
+for (const pkg of ['node-pty', '@xterm/xterm', '@xterm/addon-fit', '@xterm/addon-search']) {
+  await fs.copyFile(path.join(root, 'node_modules', pkg, 'LICENSE'),
+    path.join(runtime, 'licenses', path.basename(pkg) + '.txt'));
+}
 for (const family of ['geist', 'geist-mono']) {
   await fs.copyFile(path.join(root, 'node_modules/@fontsource-variable', family, 'LICENSE'),
     path.join(runtime, 'licenses', family + '.txt'));

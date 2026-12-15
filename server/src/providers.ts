@@ -2,16 +2,13 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { AGENT_DIR } from "./sessions.ts";
+import { editProviderAuth } from "./provider-accounts.ts";
 import { KEYLESS_PLACEHOLDER, legacyLocalProviders, modelsPath } from "./model-config.ts";
 
-import type { ProviderStatus } from "../../shared/provider-login.ts";
+import type { ProviderCheck, ProviderStatus } from "../../shared/provider-login.ts";
 export type { ProviderStatus } from "../../shared/provider-login.ts";
 
 const localProviders = new WeakMap<ModelRuntime, Set<string>>();
-const authPath = () => path.join(AGENT_DIR, "auth.json");
-const PROVIDER_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
-
-let pendingWrite = Promise.resolve();
 
 export async function createModelRuntime(agentDir = AGENT_DIR) {
   const file = modelsPath(agentDir);
@@ -56,59 +53,54 @@ export function providerStatuses(runtime: ModelRuntime): ProviderStatus[] {
     || Number(b.oauth) - Number(a.oauth) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
+// Run Pi's own provider-specific credential and catalog checks on explicit request.
+// Credential values, SDK error bodies and auth source details stay in the local process.
+export async function checkProvider(runtime: ModelRuntime, provider: string, offline: boolean): Promise<ProviderCheck> {
+  if (offline) throw Error("Provider checks are unavailable in offline mode.");
+  const item = runtime.getProvider(provider);
+  if (!item) throw Error("Reload the provider list and try again.");
+  const started = Date.now();
+  const signal = AbortSignal.timeout(15000);
+  const dynamic = !!item.refreshModels;
+  const result = await runtime.refresh({ providers: [provider], force: dynamic, allowNetwork: dynamic, signal })
+    .catch(() => undefined);
+  if (signal.aborted) throw Error("Provider catalog timed out after 15 seconds. Check connectivity and proxy settings.");
+  if (!result || result.aborted || result.errors.has(provider))
+    throw Error("Pi could not refresh this provider. Check the connection and credentials.");
+  const checked = await runtime.checkAuth(provider, { signal }).catch(() => undefined);
+  if (signal.aborted) throw Error("Authentication check timed out. Check connectivity and try again.");
+  if (!checked) throw Error("Pi could not resolve the credentials for this provider.");
+  const available = runtime.getAvailableSnapshot().filter(model => model.provider === provider);
+  const missingRates = available.filter(model => !model.cost?.input && !model.cost?.output).length;
+  return { type: checked.type, dynamic, models: available.length, missingRates, elapsedMs: Date.now() - started };
+}
+
 export async function listProviders(): Promise<ProviderStatus[]> {
   return providerStatuses(await createModelRuntime());
 }
 
-async function readAuth(): Promise<Record<string, any>> {
-  const text = await fs.readFile(authPath(), "utf8").catch(error => {
-    if (error.code === "ENOENT") return "";
-    throw error;
-  });
-  if (!text.trim()) return {};
-  let data: any;
-  try {
-    data = JSON.parse(text);
-  } catch (error: any) {
-    throw new Error(`auth.json is not valid JSON; repair it before editing credentials (${error.message})`);
-  }
-  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("auth.json must contain a JSON object");
-  return data;
-}
-
-async function writeAuth(data: Record<string, any>) {
-  await fs.mkdir(path.dirname(authPath()), { recursive: true });
-  await fs.copyFile(authPath(), authPath() + ".bak").catch(() => {});
-  const tmp = authPath() + ".tmp";
+async function writeAuth(file: string, data: object) {
+  await fs.copyFile(file, file + ".bak").catch(() => {});
+  const tmp = file + ".tmp";
   await fs.writeFile(tmp, JSON.stringify(data, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
-  await fs.rename(tmp, authPath());
+  await fs.rename(tmp, file);
 }
 
 /** Store an API key (literal, $ENV interpolation or !command, as Pi supports). */
 export function setProviderKey(provider: string, key: string) {
-  if (!PROVIDER_ID.test(provider)) throw new Error("Choose a valid provider");
   if (typeof key !== "string" || !key.trim() || key.length > 4000) throw new Error("Enter an API key, $ENV name or !command");
-  const result = pendingWrite.then(async () => {
-    const data = await readAuth();
+  return editProviderAuth(provider, async (data, file) => {
     const previous = data[provider];
     // Preserve unrelated credential fields (e.g. env) and other providers.
-    data[provider] = { ...(previous && typeof previous === "object" ? previous : {}), type: "api_key", key: key.trim() };
-    await writeAuth(data);
-    return { ok: true };
-  });
-  pendingWrite = result.then(() => {}, () => {});
-  return result;
+    data[provider] = { ...(previous?.type === "api_key" ? previous : {}), type: "api_key", key: key.trim() };
+    await writeAuth(file, data);
+  }).then(() => ({ ok: true }));
 }
 
 export function removeProviderKey(provider: string) {
-  if (!PROVIDER_ID.test(provider)) throw new Error("Choose a valid provider");
-  const result = pendingWrite.then(async () => {
-    const data = await readAuth();
-    if (!(provider in data)) return { ok: true };
+  return editProviderAuth(provider, async (data, file) => {
+    if (!(provider in data)) return;
     delete data[provider];
-    await writeAuth(data);
-    return { ok: true };
-  });
-  pendingWrite = result.then(() => {}, () => {});
-  return result;
+    await writeAuth(file, data);
+  }).then(() => ({ ok: true }));
 }

@@ -40,11 +40,54 @@ export function includeConnectedPlanAccounts(
   return { ...snapshot, accounts };
 }
 
-/** Pi has no plan/quota report API; the snapshot is always unavailable. */
-export function planUsage(): Promise<PlanUsageSnapshot> {
-  return Promise.resolve({ accounts: [] as PlanUsageAccount[], unavailable: true });
+// Keep only numeric readings from the most recent response, never raw headers.
+const readings = new Map<string, PlanUsageAccount>();
+const lifetime = 15 * 60_000;
+export function recordLimits(id: string | undefined, headers: Record<string, string>) {
+  const provider = providerId(id);
+  if (!provider || !headers) return;
+  const fetchedAt = Date.now();
+  const values = new Map(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]));
+  function number(name: string) {
+    const value = values.get(name)?.trim();
+    return value ? Number(value) : NaN;
+  }
+  const windows: PlanUsageAccount["windows"] = [];
+  if (provider === "openai-codex" || provider === "openai-codex-device") {
+    for (const kind of ["primary", "secondary"]) {
+      const prefix = "x-codex-" + kind;
+      const used = number(prefix + "-used-percent");
+      if (!Number.isFinite(used) || used < 0) continue;
+      const minutes = number(prefix + "-window-minutes");
+      const reset = number(prefix + "-reset-at") * 1000;
+      const duration = Number.isSafeInteger(minutes) && minutes > 0 && minutes <= 525600 ? minutes : undefined;
+      const label = !duration ? (kind === "primary" ? "Primary" : "Secondary")
+        : duration % 1440 === 0 ? duration / 1440 + " days" : duration % 60 === 0 ? duration / 60 + "h" : duration + " min";
+      windows.push({ label, remaining: Math.max(0, 100 - used), durationMs: duration && duration * 60_000,
+        resetsAt: Number.isFinite(new Date(reset).getTime()) ? reset : undefined });
+    }
+  }
+  for (const resource of ["requests", "tokens"]) {
+    const total = number("anthropic-ratelimit-" + resource + "-limit");
+    const left = number("anthropic-ratelimit-" + resource + "-remaining");
+    const reset = Date.parse(values.get("anthropic-ratelimit-" + resource + "-reset") ?? "");
+    if (total > 0 && Number.isFinite(total) && left >= 0 && left <= total && reset > fetchedAt)
+      windows.push({ label: resource === "requests" ? "Request rate" : "Token rate", remaining: 100 * left / total, resetsAt: reset });
+  }
+  if (windows.length) readings.set(provider, { provider, fetchedAt, windows });
+}
+
+export async function planUsage(): Promise<PlanUsageSnapshot> {
+  const now = Date.now();
+  const accounts: PlanUsageAccount[] = [];
+  for (const [provider, account] of readings) {
+    const windows = account.windows.filter(w => !w.resetsAt || w.resetsAt > now);
+    if (!windows.length || now - account.fetchedAt! >= lifetime) readings.delete(provider);
+    else accounts.push({ ...account, windows });
+  }
+  return { accounts, unavailable: !accounts.length };
 }
 
 export function invalidatePlanUsage() {
-  // No cached quota readings exist for the Pi runtime.
+  readings.clear();
 }

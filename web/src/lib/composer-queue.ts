@@ -5,7 +5,19 @@ export type QueuedDraft = {
   text: string;
   images: DraftImage[];
   missingImages?: boolean;
+  reviewedFailure?: string;
+  uncertain?: boolean;
 };
+
+export class StaleDelivery extends Error {}
+
+export class QueueFailure extends Error {
+  id: string;
+  constructor(id: string) {
+    super("The previous turn failed or stopped. Review the chat before resuming.");
+    this.id = id;
+  }
+}
 
 export function queueOwner(bridge: string | null, state?: { sessionId?: string; sessionFile?: string } | null) {
   if (state?.sessionId) return `session:${state.sessionId}`;
@@ -41,7 +53,8 @@ export async function deliverComposerDraft({
     ok: boolean;
     error?: string;
     queueWhenIdle?: boolean;
-    data?: { interruptedTurn?: unknown; sessionId?: string; sessionFile?: string; isStreaming?: boolean; isSettled?: boolean; isCompacting?: boolean; pendingMessageCount?: number; toolPolicy?: {proposal?: unknown}; pendingInteraction?: boolean };
+    staleDelivery?: boolean;
+    data?: { queueFailure?: string; interruptedTurn?: unknown; interruptedJobs?: number; sessionId?: string; sessionFile?: string; isStreaming?: boolean; isSettled?: boolean; isCompacting?: boolean; pendingMessageCount?: number; toolPolicy?: {proposal?: unknown}; pendingInteraction?: boolean };
   }>;
 }): Promise<"sent" | "wait"> {
   if (!canSend()) return "wait";
@@ -51,14 +64,17 @@ export async function deliverComposerDraft({
   if (!canSend()) return "wait";
   const state = status.data;
   if (queueOwner(bridge, state) !== owner) throw Error("The queued message belongs to a different chat.");
-  if (state.interruptedTurn) throw Error("The previous turn was interrupted. Review this chat before resuming.");
+  if (state.interruptedTurn || state.interruptedJobs) throw Error("Review the interrupted work in this chat before resuming.");
   if (state.toolPolicy?.proposal || state.pendingInteraction) return "wait";
   if (!interrupt && (state.isSettled === false || state.isStreaming || state.isCompacting || (state.pendingMessageCount ?? 0) > 0)) return "wait";
+  if (state.queueFailure && state.queueFailure !== draft.reviewedFailure) throw new QueueFailure(state.queueFailure);
   const images = draft.images.map(({ data, mimeType }) => ({ type: "image", data, mimeType }));
   if (interrupt && !state.isStreaming) throw Error("The agent finished. Resume to send as a new turn.");
   const response = await call({ type: interrupt ? "steer" : "prompt", message: draft.text,
-    queuedDraft: true, expectedSession: state.sessionId, ...(images.length ? { images } : {}) });
+    queuedDraft: true, expectedSession: state.sessionId, ...(draft.reviewedFailure ? { reviewedFailure: draft.reviewedFailure } : {}),
+    ...(images.length ? { images } : {}) });
   if (!response.ok && !interrupt && response.queueWhenIdle) return "wait";
+  if (!response.ok && response.staleDelivery) throw new StaleDelivery(response.error);
   if (!response.ok) throw Error(response.error || "Pi did not accept the queued message.");
   return "sent";
 }

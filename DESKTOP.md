@@ -32,9 +32,12 @@ The shell launches its own Node executable and ESM backend. Windows packages car
 lockfile and a small setup server. After the user selects Install or Update, setup verifies a pinned
 npm download, extracts it with Windows tar and runs `npm ci` with lifecycle scripts disabled.
 Pi, its CLI and the server dependencies live in `%LOCALAPPDATA%/io.github.quaii.omp/pi/<lock-hash>`.
+The Windows bootstrap resolves the backend's static package imports from this managed directory.
+Use ESM imports for server dependencies, including CommonJS packages with a default export.
+A require call relative to the installed backend can miss the managed directory.
 Setup checks npm's latest stable release on every install, repair or reinstall. It updates the Pi pair
-in a separate lock, checks package integrity and verifies the backend's SDK imports before switching
-the selected lock for the next launch. If unavailable, setup reports a fallback to a working copy or
+in a separate lock, checks package integrity and verifies all static backend package imports before
+activating the selected runtime. If unavailable, setup reports a fallback to a working copy or
 the shipped pins. In-app updates use the same path without replacing the running backend. Quit the
 app fully (including the tray) and reopen it to switch versions. Direct launches and updates that lack the required version offer Install Pi before startup.
 The app leaves the system CLI, global npm packages and the user's Pi agent directory in place.

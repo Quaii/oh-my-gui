@@ -58,6 +58,20 @@ export async function readEditorFile(roots:string[],requested:string){
  const content=data.toString('utf8');if(!Buffer.from(content,'utf8').equals(data))throw new Error('This file is not UTF-8 text.');
  return {path:file,content,version:hash(data),size:data.length};
 }
+// Only serve recognized raster images as inert data to the existing, scoped editor.
+export async function previewEditorImage(roots: string[], requested: string) {
+  const file = await resolveEditorPath(roots, requested);
+  const stat = await fs.stat(file);
+  if (!stat.isFile() || stat.size > 6 * 1024 * 1024) throw Error("Image previews support files up to 6 MB.");
+  const data = await fs.readFile(file);
+  if (data.length > 6 * 1024 * 1024) throw Error("Image changed during preview.");
+  const mime = data.subarray(0, 8).toString("hex") === "89504e470d0a1a0a" ? "image/png" :
+    data.subarray(0, 3).toString("hex") === "ffd8ff" ? "image/jpeg" :
+    /^GIF8[79]a$/.test(data.subarray(0, 6).toString("ascii")) ? "image/gif" :
+    data.subarray(0, 4).toString("ascii") === "RIFF" && data.subarray(8, 12).toString("ascii") === "WEBP" ? "image/webp" : null;
+  if (!mime) throw Error("Choose a PNG, JPEG, GIF or WebP image to preview.");
+  return { path: file, data: "data:" + mime + ";base64," + data.toString("base64"), size: data.length };
+}
 export async function saveEditorFile(roots:string[],requested:string,content:string,version:string){
  if(content.includes('\0'))throw new Error('Binary content cannot be saved by the text editor.');
  if(Buffer.byteLength(content,'utf8')>MAX_BYTES)throw new Error('This editor supports text files up to 2 MB.');

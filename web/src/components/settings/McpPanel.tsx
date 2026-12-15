@@ -55,21 +55,57 @@ export function McpPanel({ chatKey, sessionId, cwd, projectPath, onRestart }: { 
   const [probes, setProbes] = useState<Record<string, ProbeResult | "running">>({});
   const [live, setLive] = useState<Record<string, { status: string; detail: string }> | null>(null);
   const [liveBusy, setLiveBusy] = useState(false);
+  const [operation, setOperation] = useState<{name: string; action: string}>();
+  const [message, setMessage] = useState("");
+  const [signOut, setSignOut] = useState("");
+  const liveVersion = useRef(0);
   const [busy, setBusy] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const revision = useRef(0);
 
   const refreshLive = useCallback(async () => {
-    if (!chatKey || !sessionId) return;
+    const version = ++liveVersion.current;
+    if (!chatKey || !sessionId) { setLive(null); setLiveBusy(false); return; }
     setLiveBusy(true);
     try {
       const result = await post("/api/cmd", { key: chatKey, cmd: { type: "get_mcp_status", expectedSession: sessionId }, timeoutMs: 12000 });
-      setLive(result.ok ? result.data.servers : null);
-    } catch { setLive(null); }
-    finally { setLiveBusy(false); }
+      if (liveVersion.current === version) setLive(result.ok ? result.data.servers : null);
+    } catch { if (liveVersion.current === version) setLive(null); }
+    finally { if (liveVersion.current === version) setLiveBusy(false); }
   }, [chatKey, sessionId]);
 
-  useEffect(() => { void refreshLive(); }, [refreshLive]);
+  const chatVersion = useRef(0);
+  useEffect(() => {
+    chatVersion.current++;
+    setOperation(undefined);
+    setSignOut("");
+    setMessage("");
+    setLive(null);
+    void refreshLive();
+    return () => { liveVersion.current++; chatVersion.current++; };
+  }, [refreshLive]);
+
+  async function manage(name: string, action: "login" | "logout" | "reconnect" | "cancel") {
+    const version = chatVersion.current;
+    if (!chatKey || !sessionId || (operation && action !== "cancel")) return;
+    if (action !== "cancel") setOperation({ name, action });
+    setSignOut("");
+    setErr(null);
+    setMessage("");
+    try {
+      const result = await post("/api/cmd", { key: chatKey, cmd: { type: "mcp_action", expectedSession: sessionId, server: name, action } });
+      if (action === "cancel" || version !== chatVersion.current) return;
+      if (!result.ok) throw Error(result.error);
+      setMessage(name + " · " + tr(result.data.message));
+    } catch (e) {
+      if (version === chatVersion.current) setErr((e as Error).message);
+    } finally {
+      if (action !== "cancel" && version === chatVersion.current) {
+        setOperation(undefined);
+        void refreshLive();
+      }
+    }
+  }
 
   const load = useCallback(async (selected:"user"|"project") => {
     const request = ++revision.current;
@@ -339,15 +375,32 @@ export function McpPanel({ chatKey, sessionId, cwd, projectPath, onRestart }: { 
         </Group>
       )}
 
-      {Object.keys(live ?? {}).some(name => !names.includes(name)) && <Group title={tr("Also discovered by Pi")}>
-        {Object.entries(live ?? {}).filter(([name]) => !names.includes(name)).map(([name, server]) => (
-          <div key={name} className="min-w-0 border-b border-border py-3 last:border-0">
-            <div className="break-words text-sm font-medium">{name}</div>
-            <div className="break-words text-xs text-muted-foreground">
-              {server.detail}
+      {!!live && Object.keys(live).length > 0 && <Group title={tr("Live connections")}
+        hint={tr("These actions use the current chat’s loaded servers. Restart the session after editing configuration.")}>
+        {message && <p role="status" className="text-sm">{message}</p>}
+        {Object.entries(live).map(([name, server]) => {
+          const pending = operation?.name === name;
+          const disabled = dirty || busy || liveBusy || !!operation || server.status === "disabled";
+          return <div key={name} className="flex flex-wrap items-center gap-2 border-b border-border py-3 last:border-0">
+            <div className="min-w-36 flex-1">
+              <div className="break-all text-sm font-medium">{name}</div>
+              <div className="break-words text-xs text-muted-foreground">{server.detail}</div>
             </div>
-          </div>
-        ))}
+            {pending ? operation.action === "login" ? <>
+              <span role="status" className="text-xs">{tr("Finish signing in in your browser.")}</span>
+              <Btn onClick={() => void manage(name, "cancel")}>{tr("Cancel")}</Btn>
+            </> : <span role="status" className="text-xs">{tr("Working…")}</span> :
+            signOut === name ? <>
+              <span className="text-xs">{tr("Remove this server’s saved OAuth login?")}</span>
+              <Btn onClick={() => setSignOut("")}>{tr("Cancel")}</Btn>
+              <Btn disabled={disabled} onClick={() => void manage(name, "logout")}>{tr("Sign out")}</Btn>
+            </> : <>
+              {server.status === "needs sign-in" && <Btn tone="primary" disabled={disabled} onClick={() => void manage(name, "login")}>{tr("Sign in")}</Btn>}
+              {server.status !== "needs sign-in" && servers[name]?.url && <Btn disabled={disabled} onClick={() => setSignOut(name)}>{tr("Sign out")}</Btn>}
+              <Btn disabled={disabled} onClick={() => void manage(name, "reconnect")}>{tr("Reconnect")}</Btn>
+            </>}
+          </div>;
+        })}
       </Group>}
 
       <McpDiscoveryPanel key={`${configCwd}:${scope}`} cwd={cwd} scope={scope} dirty={dirty}

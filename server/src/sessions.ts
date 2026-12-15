@@ -3,6 +3,7 @@ import path from "node:path";
 import { getAgentDir, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { forgetSearch } from "./chat-search.ts";
 import { forgetFileHistory } from "./file-history.ts";
+import { forgetDeliveries } from "./delivery-receipts.ts";
 
 export const AGENT_DIR = getAgentDir();
 export const SESSIONS_DIR = path.join(AGENT_DIR, "sessions");
@@ -194,7 +195,7 @@ export function normalize(p: string): string {
   return p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 }
 
-export async function deleteSession(file: string): Promise<void> {
+export async function deleteSession(file: string): Promise<string> {
   const custom = customSessionDir();
   const root = await fs.realpath(custom ?? SESSIONS_DIR);
   const resolved = path.join(await fs.realpath(path.dirname(file)), path.basename(file));
@@ -208,5 +209,7 @@ export async function deleteSession(file: string): Promise<void> {
   if (!session) throw new Error("Refusing to delete a file outside the active Pi session list");
   forgetSearch(AGENT_DIR, resolved);
   forgetFileHistory(AGENT_DIR, session.id);
+  forgetDeliveries(AGENT_DIR, session.id);
   await fs.unlink(resolved);
+  return session.id;
 }

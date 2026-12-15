@@ -1,3 +1,5 @@
+import { sandboxCommand } from "./sandbox-command.ts";
+import { readControl } from "./control.ts";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import path from "node:path";
@@ -6,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
 import type { ExtensionFactory, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { bundledPackages, type Feature } from "../../shared/presets.ts";
-import type { ToolPolicy } from "../../shared/permissions.ts";
+import type { ApprovalEvent, ToolPolicy } from "../../shared/permissions.ts";
 import type { BackgroundJobs } from "./background.ts";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { FileHistory } from "./file-history.ts";
@@ -55,17 +57,32 @@ export function stopDelegate(policy: ToolPolicy, id: string) {
 }
 type Decision = { id: string; tool: string; target: string };
 const approvals = new WeakMap<ToolPolicy, Map<string, Decision>>();
+// Record decisions while this session is live. Avoid copying paths, commands or feedback into the log.
+const recentDecisions = new WeakMap<ToolPolicy, ApprovalEvent[]>();
+function recordDecision(policy: ToolPolicy, tool: string, outcome: ApprovalEvent["outcome"], reason?: string) {
+  const entries = recentDecisions.get(policy) ?? [];
+  entries.unshift({ at: Date.now(), mode: policy.mode, tool: tool.slice(0, 100), outcome, reason });
+  if (entries.length > 50) entries.length = 50;
+  recentDecisions.set(policy, entries);
+}
+export function approvalHistory(policy: ToolPolicy) {
+  return recentDecisions.get(policy) ?? [];
+}
 export function approvalList(policy: ToolPolicy, revoke?: string) {
   const saved = approvals.get(policy);
   if (!saved) return [];
   if (revoke) {
-    for (const [key, item] of saved) if (item.id === revoke) saved.delete(key);
+    for (const [key, item] of saved) if (item.id === revoke) {
+      saved.delete(key);
+      recordDecision(policy, item.tool, "Revoked");
+    }
     policy.rememberedCount = saved.size;
   }
   return [...saved.values()];
 }
 
 export function forgetApprovals(policy: ToolPolicy) {
+  for (const item of approvals.get(policy)?.values() ?? []) recordDecision(policy, item.tool, "Revoked");
   approvals.get(policy)?.clear();
   delete policy.rememberedCount;
 }
@@ -73,9 +90,23 @@ export function forgetApprovals(policy: ToolPolicy) {
 export function workspaceTools(enabled: Feature[], policy: ToolPolicy, history: FileHistory,
   context: { removed: number; reduced: number }, settings: SettingsManager, bundledPaths: string[],
   desktopQuestions: boolean, dialog: DesktopDialog,
-  activeJobs?: () => { session: AgentSession; jobs: BackgroundJobs }): ExtensionFactory {
+  activeJobs?: () => { session: AgentSession; jobs: BackgroundJobs },
+  guardSpend?: () => void): ExtensionFactory {
   return pi => {
     if (desktopQuestions) installQuestions(pi, dialog);
+    pi.registerTool({
+      name: "sandbox_shell", label: "Isolated shell", defaultActive: false,
+      description: "Run an offline Alpine sh command against a filtered, read-only snapshot of this project. Only /tmp is writable and is discarded after each call.",
+      parameters: Type.Object({ command: Type.String({ minLength: 1, maxLength: 16000 }) }),
+      async execute(_id, args, signal, _update, ctx) {
+        const project = policy.project;
+        if (!project?.sandboxShell || !ctx.isProjectTrusted() || policy.planning || policy.mode === "readOnly" ||
+            project.blockedTools.some(tool => tool === "bash" || tool === "sandbox_shell"))
+          throw Error("Isolated commands are unavailable in this project.");
+        const text = await sandboxCommand(ctx.cwd, args.command, signal);
+        return { content: [{ type: "text", text }], details: {} };
+      },
+    });
     if (enabled.includes("background") && activeJobs) {
       pi.registerTool({
         name: "background_job", label: "Background job",
@@ -147,7 +178,13 @@ export function workspaceTools(enabled: Feature[], policy: ToolPolicy, history: 
 
     if (enabled.includes("planning")) installPlan(pi, policy);
 
-    pi.on("before_agent_start", (event, ctx) => {
+    pi.on("before_agent_start", async (event, ctx) => {
+      const language = await readControl().then(config => config.responseLanguage, () => undefined);
+      if (language && language !== "Automatic") {
+        const options = event.systemPromptOptions;
+        options.appendSystemPrompt = [options.appendSystemPrompt,
+          "Prefer " + language + " for conversational replies unless the user asks otherwise. Preserve code, identifiers, quotations and required output formats."].filter(Boolean).join("\n");
+      }
       if (ctx.model?.provider === "freebuff") {
         const desktopTools = new Set(pi.getAllTools()
           .filter(tool => desktopSources.has(tool.sourceInfo.path))
@@ -159,6 +196,17 @@ export function workspaceTools(enabled: Feature[], policy: ToolPolicy, history: 
           return false;
         });
       }
+      if (policy.project?.sandboxShell) {
+        const options = event.systemPromptOptions;
+        const shellAllowed = (options.selectedTools.includes("bash") || options.selectedTools.includes("sandbox_shell")) && !policy.project.blockedTools.includes("bash")
+          && !policy.project.blockedTools.includes("sandbox_shell") && !policy.planning && policy.mode !== "readOnly";
+        options.selectedTools = options.selectedTools.filter(name =>
+          !["bash", "powershell", "background_job", "sandbox_shell"].includes(name));
+        if (shellAllowed) options.selectedTools.push("sandbox_shell");
+        options.appendSystemPrompt = [options.appendSystemPrompt,
+          "Project shell isolation is enabled. Commands run in a disposable offline Alpine container with a filtered read-only project snapshot. Use sandbox_shell or the provided run_terminal_command adapter. Host shell, background commands and external tools are unavailable. File edits made through Pi file tools still affect the real project."
+        ].filter(Boolean).join("\n");
+      }
       if (policy.planning || policy.mode === "readOnly") return {
         systemPrompt: event.systemPrompt + "\nRead only. Use built-in file inspection and tool search, bundled local guidance and clarifying questions only. " +
           (policy.planning ? "Investigate and propose a plan. Use submit_plan to present your proposed steps for review. Wait for explicit approval." : "Do not make changes."),
@@ -168,21 +216,44 @@ export function workspaceTools(enabled: Feature[], policy: ToolPolicy, history: 
       const name = event.toolName;
       const source = pi.getAllTools().find(tool => tool.name === name)?.sourceInfo.path;
       const local = source === "<inline:workspace>";
+      const blocked = policy.project?.blockedTools;
+      const isolated = name === "sandbox_shell" && local;
+      const alias = isolated ? "bash" : workspaceAlias(name, source);
+      if (policy.project?.sandboxShell) {
+        const nativeFile = source === "builtin:" + name && ["read", "find", "ls", "grep", "write", "edit"].includes(name);
+        const localUi = local && ["ask_user_question", "submit_plan", "recall_output"].includes(name);
+        const question = name === "ask_user" && source === "<sdk:ask_user>";
+        if (!(nativeFile || alias || localUi || question) || (alias === "bash" && !ctx.isProjectTrusted())) {
+          const reason = "This project isolates commands. Use sandbox_shell for offline checks. Host shells and external tools are unavailable.";
+          recordDecision(policy, name, "Denied", reason);
+          return { block: true, reason };
+        }
+      }
+      if (blocked?.includes(name) || (alias && blocked?.includes(alias))) {
+        const reason = "This tool is disabled in Project limits.";
+        recordDecision(policy, name, "Denied", reason);
+        return { block: true, terminate: true, reason };
+      }
       // Only our SDK dialog is a question by construction. A same-named
       // third-party tool still goes through the normal permission policy.
       if (name === "ask_user" && source === "<sdk:ask_user>") return;
       if (name === "ask_user_question" && (source === questions || (desktopQuestions && local))) return;
       if (name === "submit_plan" && local && policy.planning) return;
-      const nativeName = source === "builtin:" + name ? name : workspaceAlias(name, source);
+      const nativeName = source === "builtin:" + name ? name : alias;
       const inspection = !!nativeName && inspections.has(nativeName);
       const args: Record<string, unknown> = event.input;
-      const inspectionReason = inspection && policy.mode === "ask" && !policy.planning
+      const inspectionReason = inspection && (policy.mode !== "default" || policy.planning)
         ? await inspectionReviewReason(ctx.cwd, args) : undefined;
+      if (inspection && !inspectionReason && (policy.mode === "ask" || policy.planning || policy.mode === "readOnly")) {
+        recordDecision(policy, name, "Automatic", "Project file inspection");
+      }
       if ((policy.mode !== "request" || policy.planning) && ((inspection && !inspectionReason) ||
           (name === "tool_search" && source === "builtin:tool-search") ||
           ((name === "web_guidance" || name === "recall_output") && local))) return;
       if (policy.planning || policy.mode === "readOnly") {
-        return { block: true, terminate: true, reason: policy.planning ? "Plan mode is read-only." : "This session is read-only." };
+        const reason = inspectionReason || (policy.planning ? "Plan mode is read-only." : "This session is read-only.");
+        recordDecision(policy, name, "Denied", reason);
+        return { block: true, terminate: true, reason };
       }
       // The bundled delegate asks separately with its target model and request count.
       if ((name === "delegate_task" && local) || (name === "todo" && source === tasks && policy.mode !== "request")) return;
@@ -190,7 +261,7 @@ export function workspaceTools(enabled: Feature[], policy: ToolPolicy, history: 
       const search = enabled.includes("search") && (source === web || /[\\/]pi-web-access[\\/]/.test(source ?? ""));
       // Continue through the checkpoint hook even when a routine edit needs no prompt.
       let approvalReason: string | undefined;
-      if (policy.mode === "ask" && !search) {
+      if (policy.mode === "ask" && !search && !(policy.project?.sandboxShell && alias === "bash")) {
         if (name === "background_job" && local) approvalReason = args.action === "stop"
           ? "This stops a background process." : "This process may keep running after the turn ends.";
         else if (inspectionReason) approvalReason = inspectionReason;
@@ -199,12 +270,14 @@ export function workspaceTools(enabled: Feature[], policy: ToolPolicy, history: 
           approvalReason = args.replacements.some(change => !change || change.allowMultiple)
             ? "This replacement can change multiple matches."
             : await autoReviewReason(settings, ctx.cwd, "edit", { path: args.path, edits: targetedEdits(args.replacements) });
-        } else if (name === "run_terminal_command" && (args.process_type === "BACKGROUND" ||
+        } else if (name === "run_terminal_command" && (String(args.process_type).trim().toUpperCase() === "BACKGROUND" ||
           (typeof args.cwd === "string" && path.resolve(ctx.cwd, args.cwd) !== path.resolve(ctx.cwd)))) {
           approvalReason = "This command requests background execution or a different working directory.";
         } else approvalReason = await autoReviewReason(settings, ctx.cwd, nativeName, args);
       }
       if (search || policy.mode === "request" || approvalReason) {
+        approvalReason ??= search ? "Web requests may share data with external services and incur charges." :
+          inspectionReason ?? "Your current mode asks before running this tool.";
         const title = name === "background_job" && local
           ? args.action === "start" ? "Start a background command?" : args.action === "stop" ? "Stop a background command?" : "Read background output?"
           : search ? "Allow web access? External services and summary models may charge fees."
@@ -223,9 +296,10 @@ export function workspaceTools(enabled: Feature[], policy: ToolPolicy, history: 
         if (!key || !remembered.has(key)) {
           const result = ctx.hasUI ? await dialog({
             method: "confirm", blockedKind: "permission", toolApproval: true, title, message: input, approvalReason, approvalTarget: target.slice(0, 4096), expandInput,
-            approvalTool: nativeName, canRemember: !!key && remembered.size < 100,
+            approvalTool: nativeName, approvalCwd: ctx.cwd, canRemember: !!key && remembered.size < 100,
           }, ctx.signal).catch(() => null) : null;
           if (!result || result.cancelled || result.confirmed !== true || ctx.signal?.aborted) {
+            recordDecision(policy, name, !result || result.cancelled || ctx.signal?.aborted ? "Cancelled" : "Denied", approvalReason);
             const feedback = typeof result?.feedback === "string" ? result.feedback.trim().slice(0, 1000) : "";
             return { block: true, terminate: !feedback, reason: "The user did not approve this tool call." +
               (feedback ? "\nUser feedback: " + feedback : "") };
@@ -233,8 +307,12 @@ export function workspaceTools(enabled: Feature[], policy: ToolPolicy, history: 
           if (key && result.remember === true && remembered.size < 100) {
             remembered.set(key, { id: randomUUID(), tool: name, target });
             policy.rememberedCount = remembered.size;
-          }
-        }
+            recordDecision(policy, name, "Allowed for chat", approvalReason);
+          } else recordDecision(policy, name, "Allowed once", approvalReason);
+        } else recordDecision(policy, name, "Remembered", approvalReason);
+      } else if (policy.mode === "ask") {
+        recordDecision(policy, name, "Automatic", nativeName === "edit" || nativeName === "write"
+          ? "Routine change in a trusted project" : "Recognized project check");
       }
       if ((nativeName === "write" || nativeName === "edit") && typeof args.path === "string") {
         if (!history.claim(args.path)) {
@@ -287,9 +365,13 @@ export function workspaceTools(enabled: Feature[], policy: ToolPolicy, history: 
         const detail = tasks.length + " extra model request(s), up to 1,024 output tokens each. Provider fees may apply.\n\n" + tasks.join("\n\n——\n\n");
         if (!await ctx.ui.confirm(title, detail, { signal: signal ?? ctx.signal })) throw new Error("Delegation declined.");
         signal?.throwIfAborted();
+        guardSpend?.();
+        if ((policy.project?.chatBudget || policy.project?.dailyBudget) && tasks.length > 1)
+          throw Error("Delegate one request at a time when a chat budget is active.");
         const requests = delegates.get(policy) ?? new Map<string, AbortController>();
         delegates.set(policy, requests);
-        const progress = tasks.map(() => ({ id: randomUUID(), status: "running", started: Date.now(), ended: 0 }));
+        const progress = tasks.map(() => ({ id: randomUUID(), status: "running", started: Date.now(), ended: 0,
+          model: model.provider + "/" + model.id, tokens: undefined as number | undefined, cost: undefined as number | undefined }));
         const notify = () => _update?.({
           content: [], details: { tasks: tasks.length, progress: progress.map(item => ({...item})) },
         });
@@ -306,6 +388,9 @@ export function workspaceTools(enabled: Feature[], policy: ToolPolicy, history: 
             messages: [{ role: "user", content, timestamp: Date.now() }],
           }, { maxTokens: 1024, maxRetries: 0, signal: combined });
           pi.appendUsage({ kind: "delegate", provider: answer.provider, model: answer.model, usage: answer.usage });
+          item.model = answer.provider + "/" + answer.model;
+          item.tokens = answer.usage.totalTokens;
+          item.cost = answer.usage.cost?.total;
           if (answer.stopReason === "error" || answer.stopReason === "aborted") throw new Error(answer.errorMessage || answer.stopReason);
           item.status = "completed";
           return answer.content.flatMap(block => block.type === "text" ? [block.text] : []).join("\n");

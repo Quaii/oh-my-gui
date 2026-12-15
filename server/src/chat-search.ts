@@ -28,26 +28,9 @@ async function update(db: DatabaseSync, file: string, cancelled: () => boolean) 
   if (!stat.isFile()) return;
   const version = [stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join("/");
   if (db.prepare("SELECT version FROM indexed WHERE path=?").get(file)?.version === version) return;
-  const handle = await fs.open(file, "r");
-  const entries = new Map<string, {parent?: string; text?: string; stamp?: number}>();
-  let leaf: string | undefined;
-  try {
-    for await (const line of handle.readLines()) {
-      if (cancelled()) return;
-      let entry;
-      try { entry = JSON.parse(line); } catch { continue; }
-      if (!entry?.id || entry.type === "session") continue;
-      const message = entry.type === "message" && entry.message;
-      let text: string | undefined;
-      if (message && !message.synthetic && ["user","assistant"].includes(message.role)) {
-        const content = message.content;
-        text = typeof content === "string" ? content : Array.isArray(content)
-          ? content.filter(block => block?.type === "text").map(block => block.text).join("") : "";
-      }
-      entries.set(entry.id, { parent: entry.parentId, text, stamp: message?.timestamp });
-      leaf = entry.id;
-    }
-  } finally { await handle.close(); }
+  const branch = await readBranch(file, cancelled);
+  if (!branch) return;
+  let { entries, leaf } = branch;
   if (cancelled()) return;
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -84,4 +67,50 @@ export async function searchChats(dir: string, sessions: SessionSummary[], query
     const hits = db.prepare("SELECT path,stamp,snippet(bodies,2,'','','…',48) AS snippet FROM bodies WHERE bodies MATCH ? ORDER BY stamp DESC LIMIT 20");
     return hits.all(phrase);
   } finally { db.close(); }
+}
+
+async function readBranch(file: string, cancelled: () => boolean) {
+  const handle = await fs.open(file, "r");
+  const entries = new Map<string, {parent?: string; text?: string; stamp?: number; role?: string}>();
+  let leaf: string | undefined;
+  try {
+    for await (const line of handle.readLines()) {
+      if (cancelled()) return;
+      let entry;
+      try { entry = JSON.parse(line); } catch { continue; }
+      if (!entry?.id || entry.type === "session") continue;
+      const message = entry.type === "message" && entry.message;
+      let text: string | undefined;
+      if (message && !message.synthetic && ["user","assistant"].includes(message.role)) {
+        const content = message.content;
+        text = typeof content === "string" ? content : Array.isArray(content)
+          ? content.filter(block => block?.type === "text").map(block => block.text).join("") : "";
+      }
+      entries.set(entry.id, { parent: entry.parentId, text, stamp: message?.timestamp, role: message?.role });
+      leaf = entry.id;
+    }
+  } finally { await handle.close(); }
+  return { entries, leaf };
+}
+
+// Read the selected chat on demand. Never add tool output or hidden reasoning.
+export async function chatExcerpts(file: string, cancelled: () => boolean) {
+  const stat = await fs.lstat(file);
+  if (!stat.isFile() || stat.size > 64 * 1024 * 1024) throw Error("Open this conversation and select an excerpt directly.");
+  const branch = await readBranch(file, cancelled);
+  if (!branch) return [];
+  let { entries, leaf } = branch;
+  const messages = [];
+  let budget = 180000;
+  while (leaf && entries.has(leaf) && messages.length < 60 && budget > 0) {
+    const row = entries.get(leaf)!;
+    entries.delete(leaf);
+    if (row.text?.trim()) {
+      const text = row.text.slice(0, Math.min(32000, budget));
+      messages.push({ role: row.role, text, truncated: row.text.length > text.length });
+      budget -= text.length;
+    }
+    leaf = row.parent;
+  }
+  return messages;
 }

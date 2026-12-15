@@ -22,23 +22,27 @@ export function PlanUsageMenu({provider}: {provider: string}) {
 
   useEffect(() => {
     const lifetime = new AbortController();
+    let latest = 0;
     const refresh = async () => {
+      const current = ++latest;
       try {
         const next = await api<PlanUsageSnapshot>("/api/plan-usage", {
           signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(30_000)]),
         });
-        if (!lifetime.signal.aborted) {
-          setSnapshot(next);
-          if (next.unavailable) window.clearInterval(timer);
-        }
+        if (!lifetime.signal.aborted && latest === current) setSnapshot(next);
       } catch {
-        if (!lifetime.signal.aborted) setSnapshot(undefined);
+        if (!lifetime.signal.aborted && latest === current) setSnapshot(undefined);
       }
     };
-    const timer = window.setInterval(refresh, 5 * 60_000);
+    const visibleRefresh = () => { if (!document.hidden) void refresh(); };
+    const timer = window.setInterval(visibleRefresh, open ? 15_000 : 60_000);
+    document.addEventListener("visibilitychange", visibleRefresh);
+    window.addEventListener("omp:limits-changed", visibleRefresh);
     void refresh();
     return () => {
       lifetime.abort();
+      document.removeEventListener("visibilitychange", visibleRefresh);
+      window.removeEventListener("omp:limits-changed", visibleRefresh);
       window.clearInterval(timer);
     };
   }, [open]);
@@ -59,7 +63,7 @@ export function PlanUsageMenu({provider}: {provider: string}) {
             <Button
               variant="ghost"
               size="sm"
-              aria-label={summary ? `Plan usage, ${summary} left in the five-hour window` : tr("Plan usage")}
+              aria-label={summary ? `Provider limits, ${summary} left in the five-hour window` : tr("Provider limits")}
               className="floating-toolbar-button h-9 min-w-9 shrink-0 gap-1.5 px-2.5 text-xs text-muted-foreground"
             >
               <ChartNoAxesCombined className="size-4" />
@@ -67,15 +71,15 @@ export function PlanUsageMenu({provider}: {provider: string}) {
             </Button>
           </PopoverTrigger>
         </TooltipTrigger>
-        <TooltipContent sideOffset={6}>{tr("Plan usage")}</TooltipContent>
+        <TooltipContent sideOffset={6}>{tr("Provider limits")}</TooltipContent>
       </Tooltip>
       <PopoverContent
         align="start"
         sideOffset={8}
-        aria-label={tr("Plan usage")}
+        aria-label={tr("Provider limits")}
         className="w-80 overflow-y-auto max-h-[min(460px,var(--radix-popover-content-available-height))]"
       >
-        <h2 className="text-sm font-semibold">{tr("Plan usage")}</h2>
+        <h2 className="text-sm font-semibold">{tr("Provider limits")}</h2>
         {currentAccounts.map((account, index) => {
           const ordinal = index + 1;
           const multiple = currentAccounts.length > 1;
@@ -107,7 +111,7 @@ export function PlanUsageMenu({provider}: {provider: string}) {
                 );
               })}
               {account.fetchedAt !== undefined && (
-                <p className="text-xs text-muted-foreground">{tr("Checked")} {resetTime.format(account.fetchedAt)}</p>
+                <p className="text-xs text-muted-foreground">{tr("Last reported")} {resetTime.format(account.fetchedAt)}</p>
               )}
             </section>
           );

@@ -1,5 +1,6 @@
 import { createPortal } from "react-dom";
 import { ComposerRequest } from "./ComposerRequest";
+import { clearRequestDraft } from "@/lib/request-drafts";
 import { ComposerPanel } from "./ComposerPanel";
 import { tr } from "@/lib/language";
 import { useEffect, useRef, useState } from "react";
@@ -27,11 +28,15 @@ function inComposer(d: DialogRequest) {
 
 export function DialogHost({
   dialogs,
+  sessionId,
+  persistent = false,
   anchor,
   authLinks = [],
   onRespond,
 }: {
   dialogs: DialogRequest[];
+  sessionId?: string;
+  persistent?: boolean;
   anchor: HTMLDivElement | null;
   authLinks?: ChatState["authLinks"];
   onRespond: (d: DialogRequest, response: any) => unknown;
@@ -53,6 +58,8 @@ export function DialogHost({
     {dialogs.map(d => (d === current || inComposer(d)) && (
       <NativeDialog
         key={d.id}
+        sessionId={sessionId}
+        persistent={persistent}
         anchor={d === current ? anchor : null}
         d={d}
         authLink={d.authProvider ? authLinks.find(link => link.authProvider === d.authProvider) : undefined}
@@ -63,11 +70,15 @@ export function DialogHost({
 }
 function NativeDialog({
   d,
+  sessionId,
+  persistent,
   anchor,
   authLink,
   onRespond,
 }: {
   d: DialogRequest;
+  sessionId?: string;
+  persistent: boolean;
   anchor: HTMLDivElement | null;
   authLink?: ChatState["authLinks"][number];
   onRespond: (d: DialogRequest, response: any) => unknown;
@@ -94,7 +105,7 @@ function NativeDialog({
       setDeliveryError(tr("Reply not delivered. Try again."));
     }
     void Promise.resolve().then(() => responder.current(d, response))
-      .then(accepted => { if (accepted === false) failed(); })
+      .then(accepted => { if (accepted === false) failed(); else clearRequestDraft(d.id); })
       .catch(failed);
   };
   useEffect(() => {
@@ -109,7 +120,7 @@ function NativeDialog({
   const cancel = () => respond({ cancelled: true });
   const checkbox = d.selectionMarker === "checkbox";
   if (docked && (d.method === "confirm" || d.method === "ask")) {
-    return <ComposerRequest request={d} anchor={anchor} pending={pending}
+    return <ComposerRequest key={sessionId} sessionId={sessionId} persistent={persistent} request={d} anchor={anchor} pending={pending}
       error={deliveryError} respond={respond} />;
   }
   const submit = () => respond(d.method === "confirm" ? { confirmed: true } :

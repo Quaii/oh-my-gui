@@ -56,6 +56,11 @@ export function DelegatedWork({ run, running, compact, text }: {
                 {error ? tr("Failed") : tr("Completed")}</span>}
             </div>
             <p className="max-h-32 select-text overflow-auto whitespace-pre-wrap break-words text-muted-foreground">{task}</p>
+            {typeof live?.model === "string" && <div className="text-xs text-muted-foreground">
+              {live.model}
+              {Number.isFinite(live.tokens) && " · " + live.tokens.toLocaleString() + " " + tr("tokens")}
+              {Number.isFinite(live.cost) && live.cost > 0 && " · ≈ $" + live.cost.toFixed(4)}
+            </div>}
             {output !== undefined && <CodeBlock code={output || tr("No output")} language="text" showLineNumbers={false} className="max-h-80 overflow-auto"/>}
           </section>;
         })}

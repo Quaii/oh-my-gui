@@ -16,7 +16,8 @@ pub fn language_script(app: &AppHandle) -> String {
 }
 
 #[tauri::command]
-pub fn set_interface_language(app: AppHandle, language: String) -> Result<(), String> {
+pub fn set_interface_language(window: tauri::WebviewWindow, app: AppHandle, language: String) -> Result<(), String> {
+    if window.label() != "main" { return Err("Main window required".into()); }
     if !LOCALES.contains(&language.as_str()) { return Err("Unsupported language".into()); }
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     fs::create_dir_all(&dir).and_then(|_| fs::write(dir.join("interface-language"), language))
@@ -46,6 +47,14 @@ fn reply(app: &AppHandle, data: Value) {
 }
 
 pub fn dispatch(app: &AppHandle, value: Value) {
+    #[cfg(windows)]
+    if value["kind"] == "working" {
+        #[link(name = "kernel32")]
+        extern "system" { fn SetThreadExecutionState(flags: u32) -> u32; }
+        // ES_SYSTEM_REQUIRED resets only the idle sleep timer, leaving the display alone.
+        unsafe { SetThreadExecutionState(1); }
+        return;
+    }
     let Ok(path) = app
         .path()
         .app_data_dir()
@@ -112,9 +121,9 @@ pub fn dispatch(app: &AppHandle, value: Value) {
             && window.is_focused().unwrap_or(false)
     });
     if path.is_file() && (!focused || value["backgroundChat"] == true) {
-        platform::show(app, body);
+        platform::show(app, body, value["sound"] == true);
         #[cfg(windows)]
-        if !focused {
+        if !focused && value["taskbar"] != false {
             if let Some(window) = app.get_webview_window("main") {
                 if window.is_visible().unwrap_or(false) {
                     let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
@@ -133,14 +142,16 @@ mod platform {
         done("granted");
     }
 
-    pub fn show(app: &AppHandle, body: &str) {
-        if let Err(error) = app
+    pub fn show(app: &AppHandle, body: &str, sound: bool) {
+        let mut notification = app
             .notification()
             .builder()
             .title("Oh My GUI")
-            .body(body)
-            .show()
-        {
+            .body(body);
+        if sound {
+            notification = notification.sound(if cfg!(windows) { "Default" } else { "message-new-instant" });
+        }
+        if let Err(error) = notification.show() {
             eprintln!("Could not send desktop notification: {error}");
         }
     }
@@ -154,7 +165,7 @@ mod platform {
     use objc2_foundation::{NSBundle, NSString};
     use objc2_user_notifications::{
         UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent,
-        UNNotificationRequest, UNUserNotificationCenter,
+        UNNotificationRequest, UNNotificationSound, UNUserNotificationCenter,
     };
 
     pub fn permission(request: bool, done: impl Fn(&'static str) + 'static) {
@@ -176,7 +187,7 @@ mod platform {
                 },
             );
             center.requestAuthorizationWithOptions_completionHandler(
-                UNAuthorizationOptions::Alert,
+                UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
                 &callback,
             );
         } else {
@@ -198,7 +209,7 @@ mod platform {
         }
     }
 
-    pub fn show(_app: &AppHandle, body: &'static str) {
+    pub fn show(_app: &AppHandle, body: &'static str, sound: bool) {
         permission(false, move |permission| {
             if permission != "granted" {
                 return;
@@ -206,6 +217,9 @@ mod platform {
             let content = UNMutableNotificationContent::new();
             content.setTitle(&NSString::from_str("Oh My GUI"));
             content.setBody(&NSString::from_str(body));
+            if sound {
+                content.setSound(Some(&UNNotificationSound::defaultSound()));
+            }
             let id = NSString::from_str(&uuid::Uuid::new_v4().to_string());
             let request =
                 UNNotificationRequest::requestWithIdentifier_content_trigger(&id, &content, None);

@@ -11,7 +11,7 @@ import { House as PhHouse, FolderOpen as PhFolder, MagnifyingGlass, GearSix, Cha
 import { Button } from "@/components/ui/button";
 import { Select, SelectTrigger, SelectContent, SelectItem, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { getAppearance, saveAppearance, DEFAULT_APPEARANCE, validateAppearance, type CustomAppearance, type AppearanceColor } from "@/lib/appearance";
+import { getAppearance, saveAppearance, TEXT_SIZES, DEFAULT_APPEARANCE, validateAppearance, type CustomAppearance, type AppearanceColor } from "@/lib/appearance";
 import { getTheme, applyTheme, resolveTheme, APP_THEMES } from "@/lib/theme";
 import { getAmbience, importedBackground } from "../Appearance";
 import { Notice } from "./ManagementShared";
@@ -90,19 +90,26 @@ export function AppearanceEditor() {
   </div></section>
   <section><h3 className="mb-3 flex items-center gap-2 text-sm font-semibold"><Shapes className="size-4 text-muted-foreground"/>{tr("Editor icons")}</h3><p className="mb-3 text-xs text-muted-foreground">{tr("File icons in the explorer, editor tabs, and changed files. Independent of workspace icons.")}</p><div className="grid gap-3 sm:grid-cols-3" role="group" aria-label={tr("Editor icon theme")}>{FILE_ICON_THEMES.map(theme=><button key={theme.value} aria-pressed={a.fileIcons===theme.value} onClick={()=>update({fileIcons:theme.value})} className="icon-theme-card"><span className="mb-4 flex items-center gap-5" aria-hidden="true">{['index.tsx','README.md','package.json'].map(path=><FileIcon key={path} path={path} theme={theme.value}/>)}</span><span className="flex items-center justify-between text-sm font-medium">{theme.label}{a.fileIcons===theme.value&&<Check className="size-4 text-primary"/>}</span><span className="mt-1 block text-xs text-muted-foreground">{localMessage(theme.description)}</span></button>)}</div></section>
   </div></div>
+  <Section title={tr("Typography")} icon={<Type className="size-4 text-muted-foreground"/>}>
+   <Row label={tr("UI font")}><Choice label={tr("UI font")} value={a.uiFont} options={[["geist","Geist"],["system","System"],["humanist","Humanist"]]} onChange={v=>update({uiFont:v as CustomAppearance["uiFont"]})}/></Row>
+   {([["syntaxDark","Dark editor syntax"],["syntaxLight","Light editor syntax"]] as const).map(([key,label])=>
+    <Row key={key} label={tr(label)}><Choice label={tr(label)} value={a[key]??"classic"} options={[["classic","Classic"],["ocean","Ocean"],["amber","Amber"]]} onChange={v=>update({[key]:v})}/></Row>)}
+   <Row label={tr("Code font")}><Choice label={tr("Code font")} value={a.codeFont} options={[["geist","Geist Mono"],["system","System monospace"]]} onChange={v=>update({codeFont:v as CustomAppearance["codeFont"]})}/></Row>
+   {([["headingFont","Heading font"],["sidebarFont","Sidebar font"],["chatFont","Chat font"],["promptFont","Composer font"]] as const).map(([key,label])=>
+    <Row key={key} label={tr(label)}><Choice label={tr(label)} value={a[key]} options={[["inherit","Same as interface"],["geist","Geist"],["system","System"],["humanist","Humanist"],["serif","Serif"]]} onChange={v=>update({[key]:v})}/></Row>
+   )}
+   <Row label={tr("Heading scale")}><Choice label={tr("Heading scale")} value={a.headingScale} options={[85,90,100,110,120,130].map(v=>[v,v+"%"])} onChange={v=>update({headingScale:Number(v)})}/></Row>
+   {([["sidebarSize","Sidebar text size"],["chatSize","Chat text size"],["promptSize","Composer text size"],["codeSize","Chat code size"]] as const).map(([key,label])=>
+    <Row key={key} label={tr(label)}><Choice label={tr(label)} value={a[key]} options={TEXT_SIZES.map(v=>[v,v+" px"])} onChange={v=>update({[key]:Number(v)})}/></Row>
+   )}
+   <Row label={tr("Chat line height")}><Choice label={tr("Chat line height")} value={a.lineHeight} options={[1.4,1.5,1.6,1.7,1.8,2].map(v=>[v,`${v}×`])} onChange={v=>update({lineHeight:Number(v)})}/></Row>
+  </Section>
   <details className="appearance-fold"><summary>{tr("Advanced")}</summary><div className="settings-stack">
   <SettingsHeading title={tr("Customize this theme")} description={tr("Changes apply across this workspace and are saved on this device.")} action={<Button variant="ghost" size="sm" onClick={()=>saveAppearance(DEFAULT_APPEARANCE)}>{tr("Reset")}</Button>} />
   <Notice error={error}/>
   <Section title={tr("Colors")} icon={<Palette className="size-4 text-muted-foreground"/>}>
    {colors.map(c=><Row key={c.key} label={tr(c.label)} hint={tr(c.hint)}><label className="appearance-color-control"><span className="font-mono text-xs text-muted-foreground">{(a[c.key]||c.fallback).toUpperCase()}</span><ColorPicker label={`${tr(c.label)} color`} value={a[c.key]||c.fallback} onChange={value=>update({[c.key]:value})}/></label></Row>)}
    <Row label={tr("Contrast")} hint={tr("Increase text and divider definition")}><Choice label={tr("Contrast")} value={a.contrast} options={[["standard","Standard"],["high","High"]]} onChange={contrast=>update({contrast:contrast as CustomAppearance["contrast"]})}/></Row>
-  </Section>
-  <Section title={tr("Typography")} icon={<Type className="size-4 text-muted-foreground"/>}>
-   <Row label={tr("UI font")}><Choice label={tr("UI font")} value={a.uiFont} options={[["geist","Geist"],["system","System"],["humanist","Humanist"]]} onChange={v=>update({uiFont:v as CustomAppearance["uiFont"]})}/></Row>
-   <Row label={tr("Code font")}><Choice label={tr("Code font")} value={a.codeFont} options={[["geist","Geist Mono"],["system","System monospace"]]} onChange={v=>update({codeFont:v as CustomAppearance["codeFont"]})}/></Row>
-   <Row label={tr("Heading font")}><Choice label={tr("Heading font")} value={a.headingFont} options={[["inherit","Same as interface"],["system","System"],["serif","Serif"]]} onChange={v=>update({headingFont:v as CustomAppearance["headingFont"]})}/></Row>
-   <Row label={tr("Chat text size")}><Choice label={tr("Chat text size")} value={a.chatSize} options={[12,13,14,15,16,18].map(v=>[v,`${v} px`])} onChange={v=>update({chatSize:Number(v)})}/></Row>
-   <Row label={tr("Chat line height")}><Choice label={tr("Chat line height")} value={a.lineHeight} options={[1.4,1.5,1.6,1.7,1.8,2].map(v=>[v,`${v}×`])} onChange={v=>update({lineHeight:Number(v)})}/></Row>
   </Section>
   <Section title={tr("Background image")} icon={<ImageIcon className="size-4 text-muted-foreground"/>}><Row label={tr("Custom image")} hint={tr("PNG, JPEG, or WebP up to 2 MB, stored on this device")}><div className="flex justify-end gap-2"><Button variant="outline" size="sm" onClick={()=>image.current?.click()}>{tr("Choose image")}</Button>{a.image&&<Button variant="ghost" size="sm" onClick={()=>update({image:""})}>{tr("Remove")}</Button>}</div></Row>{a.image&&<img src={a.image} alt={tr("Selected workspace background")} className="m-4 h-32 w-[calc(100%-32px)] rounded-xl object-cover"/>}</Section>
   <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={()=>{const blob=new Blob([JSON.stringify({version:2,theme:getTheme(),background:getAmbience(),animated:localStorage.getItem("ompfe.ambience.motion")!=="0",appearance:a},null,2)],{type:"application/json"});const url=URL.createObjectURL(blob);const el=document.createElement("a");el.href=url;el.download="omp-theme.json";el.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}><Download className="size-4"/>{tr("Export theme")}</Button><Button variant="outline" onClick={()=>file.current?.click()}><Upload className="size-4"/>{tr("Import theme")}</Button></div>

@@ -10,7 +10,6 @@ import { Btn, Empty } from "./Controls";
 import { ConfigList } from "./ConfigList";
 import { getPalettePrefs, setPalettePrefs, subscribePalette, type Setting } from "../../lib/settings";
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -26,22 +25,45 @@ interface SkillInfo {
   filePath?: string;
   source?: string;
   removal?: "local" | "package";
+  packageSource?: string;
 }
+
+const disabledKey = "ohMyGui.disabledSkills";
 
 export function SkillsPanel({
   settings,
   cwd,
+  chatKey,
   settingsLoading=false,
   onSave,
   onReset,
 }: {
   settings: Setting[];
   cwd: string;
+  chatKey?: string | null;
   settingsLoading?:boolean;
-  onSave: (key: string, value: unknown) => void;
+  onSave: (key: string, value: unknown) => Promise<boolean>;
   onReset: (key: string) => void;
 }) {
-  const [skills, setSkills] = useState<SkillInfo[]>([]);
+  const [scanned, setScanned] = useState<SkillInfo[]>([]);
+  const [loaded, setLoaded] = useState<SkillInfo[] | null>(null);
+  const [loadWarning, setLoadWarning] = useState("");
+  const [saving, setSaving] = useState(false);
+  const preference = settings.find(setting => setting.key === disabledKey);
+  const excluded = useMemo(() => new Set<string>(
+    Array.isArray(preference?.value) ? preference.value.filter(item => typeof item === "string") : []
+  ), [preference]);
+  // The live loader sees package skills and chooses the winning source on name collisions.
+  const skills = useMemo(() => {
+    const available = new Map(scanned.map(skill => [skill.name, skill]));
+    for (const skill of loaded ?? []) {
+      if (available.get(skill.name)?.filePath !== skill.filePath) available.set(skill.name, skill);
+    }
+    // Keep an undo path for excluded package skills after a reload.
+    for (const name of excluded) if (!available.has(name)) available.set(name, { name, source: "excluded" });
+    return [...available.values()];
+  }, [scanned, loaded, excluded]);
+  const active = useMemo(() => new Set(loaded?.map(skill => skill.name)), [loaded]);
   const [palette, setPalette] = useState(getPalettePrefs);
   useEffect(() => subscribePalette(() => setPalette(getPalettePrefs())), []);
   const ignored = useMemo(() => skills.filter(skill =>
@@ -65,22 +87,34 @@ export function SkillsPanel({
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]);
+    const live = chatKey && api<{ ok: boolean; data?: { skills?: SkillInfo[] } }>("/api/cmd", {
+      method: "POST", body: JSON.stringify({ key: chatKey, cmd: { type: "get_context_catalog" } }), signal,
+    }).then(result => result.ok ? result.data?.skills : null).catch(() => null);
     try {
       const r = await api<{ skills: SkillInfo[] }>(`/api/skills?${query}${refresh ? "&refresh=1&scan="+Date.now() : ""}`, {
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]),
+        signal,
       });
+      const current = live ? await live : null;
       if (controller.signal.aborted) return;
-      setSkills(r.skills);
-      if(refresh&&report)toast.success(`Scan complete · ${r.skills.length} skills found`,{position:"top-center",duration:2600});
+      setScanned(r.skills);
+      setLoaded(current ?? null);
+      setLoadWarning(chatKey && !current ? tr("Couldn’t check which skills are loaded in this session. Showing local files.") : "");
+      if (refresh && report) {
+        const found = new Set([...r.skills, ...(current ?? [])].map(skill => skill.name));
+        toast.success(`Scan complete · ${found.size} skills found`,{position:"top-center",duration:2600});
+      }
       setErr(null);
     } catch (e: any) {
       if (!controller.signal.aborted) setErr(e?.name === "TimeoutError" ? "The scan took longer than 45 seconds. Check that the skill folders are accessible, then rescan." : String(e?.message ?? e));
     } finally {
       if (!controller.signal.aborted) setBusy(false);
     }
-  }, [query]);
+  }, [query, chatKey]);
 
   useEffect(() => {
+    setLoaded(null);
+    setScanned([]);
     void load();
     return () => request.current?.abort();
   }, [load]);
@@ -88,17 +122,35 @@ export function SkillsPanel({
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
     const list = needle
-      ? skills.filter((s) => `${s.name} ${s.description ?? ""} ${s.source ?? ""}`.toLowerCase().includes(needle))
+      ? skills.filter((s) => `${s.name} ${s.description ?? ""} ${s.source ?? ""} ${s.packageSource ?? ""} ${s.filePath ?? ""}`.toLowerCase().includes(needle))
       : skills;
-    return [...list].filter(s=>(source==="all" || (s.source || "unknown")===source) && (visibility==="all" || (visibility==="hidden")===ignored.includes(s.name))).sort((a, b) => a.name.localeCompare(b.name));
-  }, [skills, q, source, visibility, ignored]);
+    return [...list].filter(s => (source === "all" || (s.source || "unknown") === source) &&
+      (visibility === "all" || (visibility === "loaded" ? active.has(s.name) : visibility === stateOf(s.name))))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [skills, q, source, visibility, ignored, excluded, active]);
 
-  const disabled = new Set(ignored);
+  function stateOf(name: string) {
+    return excluded.has(name) ? "disabled" : ignored.includes(name) ? "hidden" : "visible";
+  }
 
-  function toggle(skill: SkillInfo) {
+  async function changeMode(skill: SkillInfo, mode: string) {
+    if (saving || !preference || stateOf(skill.name) === mode) return;
+    if (excluded.has(skill.name) !== (mode === "disabled")) {
+      const next = new Set(excluded);
+      if (mode === "disabled") next.add(skill.name);
+      else next.delete(skill.name);
+      setSaving(true);
+      try {
+        if (!await onSave(disabledKey, [...next])) return;
+        setStatus(tr("Skill loading changed for all projects in Oh My GUI. Restart open sessions to apply."));
+      } finally {
+        setSaving(false);
+      }
+      if (mode === "disabled") return;
+    }
     const overrides = { ...getPalettePrefs().overrides };
     const key = `skill:${skill.name}`;
-    if (disabled.has(skill.name)) delete overrides[key];
+    if (mode === "visible") delete overrides[key];
     else overrides[key] = false;
     setPalettePrefs({ overrides });
   }
@@ -137,7 +189,8 @@ export function SkillsPanel({
   return (
     <div className="settings-stack">
       <div className="flex flex-col gap-2">
-        <p className="setting-description">{tr("Switches show or hide skills in the command menu. Pi can still use hidden skills.")}</p>
+        <p className="setting-description">{tr("Hidden skills stay available to Pi. Disabling a skill excludes its name from all Oh My GUI projects after a session restart. The Pi CLI keeps its own behavior.")}</p>
+        {settings.some(s => s.key === "enableSkillCommands" && s.value === false) && <p className="settings-status">{tr("Skill commands are off in Pi’s global settings. Menu preferences apply when skill commands are enabled.")}</p>}
         <div className="settings-toolbar">
           <SettingsFilter value={q} onChange={event=>setQ(event.target.value)} placeholder={tr("Search skills")} aria-label={tr("Search skills")}/>
           {(source!=="all" || new Set(skills.map(s=>s.source)).size>1) && <Select value={source} onValueChange={setSource}>
@@ -153,14 +206,16 @@ export function SkillsPanel({
               <SelectItem value="all">{tr("All skills")}</SelectItem>
               <SelectItem value="visible">{tr("Visible")}</SelectItem>
               <SelectItem value="hidden">{tr("Hidden")}</SelectItem>
+              <SelectItem value="disabled">{tr("Disabled")}</SelectItem>
+              {loaded && <SelectItem value="loaded">{tr("Loaded in chat")}</SelectItem>}
             </SelectContent>
           </Select>
-          <span className="settings-status">{skills.length} {tr("skills ·")} {disabled.size} {tr("hidden")}</span>
+          <span className="settings-status">{skills.length} {tr("skills ·")} {excluded.size} {tr("disabled")}</span>
           <Button size="icon" title={tr("Rescan skills")} aria-label={tr("Rescan skills")} onClick={()=>load(true)} disabled={busy}><RefreshCw className={busy?"animate-spin":""}/></Button>
         </div>
       </div>
       <Notice title={tr("Couldn’t scan for skills")} error={err} retry={() => load(true)}/>
-      <Notice error={folderError} text={status} />
+      <Notice error={folderError || loadWarning} text={status} />
 
       <SkeletonReveal loading={busy && !skills.length} skeleton={<PanelSkeleton panel="skills"/>} label={tr("Discovering installed skills")}>
       {filtered.length === 0 ? (
@@ -173,10 +228,13 @@ export function SkillsPanel({
             <div key={s.name + (s.filePath ?? "")} className="skill-row settings-card settings-card-row">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-x-2">
-                  <span className={`setting-label min-w-0 wrap-anywhere ${disabled.has(s.name) ? "text-muted-foreground" : "text-foreground"}`}>{s.name}</span>
+                  <span title={s.filePath} className={`setting-label min-w-0 wrap-anywhere ${excluded.has(s.name) ? "text-muted-foreground" : "text-foreground"}`}>{s.name}</span>
+                  {loaded && <span className="text-xs text-muted-foreground">{active.has(s.name)
+                    ? (excluded.has(s.name) ? tr("Loaded until restart") : tr("Loaded in chat"))
+                    : tr("Not loaded in chat")}</span>}
                   <div className="flex min-w-0 items-center gap-1">
-                    {s.source && !/(^|:)user$/i.test(s.source) && <Badge variant="secondary" className="min-w-0 text-xs font-normal"><span className="truncate">{s.source}</span></Badge>}
-                    {s.filePath && (
+                    {s.source && s.source !== "excluded" && <Badge variant="secondary" className="min-w-0 text-xs font-normal"><span className="truncate">{s.packageSource || s.source}</span></Badge>}
+                    {s.filePath && scanned.some(item => item.filePath === s.filePath) && (
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <Button
@@ -207,7 +265,14 @@ export function SkillsPanel({
                   </TooltipTrigger>
                   <TooltipContent>{tr("Remove skill")}</TooltipContent>
                 </Tooltip>}
-                <Switch checked={!disabled.has(s.name)} onCheckedChange={() => toggle(s)} aria-label={`Show ${s.name} in the command menu`} />
+                <Select value={stateOf(s.name)} disabled={saving || mutating || !preference} onValueChange={mode => void changeMode(s,mode)}>
+                  <SelectTrigger aria-label={tr("Skill mode") + " · " + s.name} size="sm"><SelectValue/></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="visible">{tr("Show in menu")}</SelectItem>
+                    <SelectItem value="hidden">{tr("Hide from menu")}</SelectItem>
+                    <SelectItem value="disabled">{tr("Disabled")}</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             </div>
           ))}

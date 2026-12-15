@@ -19,7 +19,9 @@ import { useRemote, Notice } from "./ManagementShared";
 import { ConfigList } from "./ConfigList";
 import { fetchSettings, saveSetting, resetSetting, type Setting } from "@/lib/settings";
 
-type PackageInfo = { source: string; scope: "user" | "project"; filtered: boolean; installedPath?: string; name?: string; version?: string; description?: string; homepage?: string; repository?: string };
+import { PackageReleases, type Dependency } from "./PackageReleases";
+
+type PackageInfo = { dependencies?: Dependency[]; source: string; scope: "user" | "project"; filtered: boolean; installedPath?: string; name?: string; version?: string; description?: string; homepage?: string; repository?: string };
 type Pending = { action: "install" | "remove"; target: string; label: string };
 type Scope = "user" | "project";
 type ConfigDraft = { source: string; scope: Scope; path: string | null; text: string; exists: boolean };
@@ -53,12 +55,14 @@ function PackageArtwork({ pkg }: { pkg: GalleryPackage }) {
   </a>;
 }
 
-export default function ExtensionsPanel({ cwd, projectPath, onRestart, onCount, onPresets }: { onPresets: () => void; onCount?:(count?:number)=>void; cwd: string; projectPath?: string; onRestart: () => void }) {
+export default function ExtensionsPanel({ cwd, projectPath, onRestart, onCount, onPresets, openInstalled }: { openInstalled?: boolean; onPresets: () => void; onCount?:(count?:number)=>void; cwd: string; projectPath?: string; onRestart: () => void }) {
   const locale=useLanguage();
   const relative=useMemo(()=>new Intl.RelativeTimeFormat(locale,{numeric:"auto",style:"short"}),[locale]);
   const monthly=useMemo(()=>new Intl.NumberFormat(locale,{notation:"compact",maximumFractionDigits:1}),[locale]);
   const pageSize=50;
-  const [view,setView]=useState("browse");
+  const [release, setRelease] = useState<PackageInfo>();
+  const [view,setView]=useState(openInstalled ? "installed" : "browse");
+  useEffect(() => { if (openInstalled) setView("installed"); }, [openInstalled]);
   const [sort, setSort] = useState("relevance");
   const [days, setDays] = useState("0");
   const [downloads, setDownloads] = useState("0");
@@ -180,12 +184,12 @@ export default function ExtensionsPanel({ cwd, projectPath, onRestart, onCount, 
     }
   }
 
-  async function run(action: string, target = "", actionScope: Scope = "user") {
+  async function run(action: string, target = "", actionScope: Scope = "user", version?: string) {
     setBusy(true);
     setFailure("");
     setNotice("");
     try {
-      const result = await post("/api/plugins/action", { action, target, scope: actionScope, cwd: actionScope === "project" ? projectPath : cwd });
+      const result = await post("/api/plugins/action", { action, target, version, currentVersion: release?.version, scope: actionScope, cwd: actionScope === "project" ? projectPath : cwd });
       installedList.refresh();
       if (action === "check-updates") {
         setUpdates(result.updates ?? []);
@@ -195,6 +199,7 @@ export default function ExtensionsPanel({ cwd, projectPath, onRestart, onCount, 
         setNotice(`${result.output || "Done."}${result.scheduled ? " Pi reloads extensions automatically when chats are idle." : result.restartRequired ? " Available in your next session." : ""}`);
       }
       setPending(null);
+      setRelease(undefined);
     } catch (error) {
       setFailure(error instanceof Error ? error.message : "Pi could not complete the action.");
     } finally {
@@ -291,7 +296,7 @@ export default function ExtensionsPanel({ cwd, projectPath, onRestart, onCount, 
       </Button>
     </div>
     <div id="package-library" className="settings-stack">
-    <Notice error={pending || config ? undefined : failure} text={notice}/>
+    <Notice error={pending || config || release ? undefined : failure} text={notice}/>
     {view==="browse"?<>
 
       <Notice title={tr("Couldn’t load installed packages")} error={installedList.error} retry={installedList.refresh}/>
@@ -325,6 +330,7 @@ export default function ExtensionsPanel({ cwd, projectPath, onRestart, onCount, 
     </>:<>
     <section className="settings-card settings-card-stack">
       <SettingsHeading title={tr("Installed packages")} action={<div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" disabled={busy || !packages.length} onClick={() => void run("check-updates")}>{tr("Check updates")}</Button><Button variant="outline" size="sm" disabled={busy || !packages.length} onClick={() => void run("update")}>{tr("Update all")}</Button><Button variant="outline" size="sm" onClick={onRestart}>{tr("Reload session")}</Button></div>} />
+      <p className="setting-description">{tr("Installed packages can be filtered by Pi settings or launch flags. Check Runtime capabilities for loaded tools and commands. Custom terminal screens require the Pi CLI.")}</p>
       <Notice title={tr("Couldn’t load installed packages")} error={installedList.error} retry={installedList.refresh}/>
       {updates && updates.length > 0 && <p className="text-xs text-muted-foreground" role="status">{tr("Updates available:")} {updates.map(update => `${update.displayName} (${update.scope})`).join(", ")}</p>}
       <SkeletonReveal loading={installedList.loading} skeleton={<InstalledSkeleton/>} label={tr("Loading installed packages")}>
@@ -346,7 +352,10 @@ export default function ExtensionsPanel({ cwd, projectPath, onRestart, onCount, 
             <Badge variant="secondary">{pkg.scope === "project" ? tr("Project") : tr("User")}</Badge>
             {pkg.filtered && <Badge variant="outline">{tr("Filtered")}</Badge>}
             <Button variant="ghost" size="sm" disabled={busy || configBusy} onClick={() => void openConfig(pkg)}>{tr("Settings")}</Button>
-            <Button variant="ghost" size="sm" disabled={busy} onClick={() => void run("update", pkg.source, pkg.scope)}>{tr("Update")}</Button>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setRelease(pkg); setFailure(""); }}>
+              {tr(pkg.source.startsWith("npm:") ? "Versions" : "Dependencies")}
+            </Button>
+            {!pkg.source.startsWith("npm:") && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void run("update", pkg.source, pkg.scope)}>{tr("Update")}</Button>}
             <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setScope(pkg.scope); setFailure(""); setPending({ action: "remove", target: pkg.source, label: pkg.name || pkg.source }); }}>{tr("Remove")}</Button>
           </div>)}
           {installedList.data && !installedCount && (
@@ -361,11 +370,14 @@ export default function ExtensionsPanel({ cwd, projectPath, onRestart, onCount, 
     </section>}
     </>}
     </div>
+    {release && <PackageReleases pkg={release} cwd={release.scope === "project" ? projectPath ?? cwd : cwd} busy={busy} failure={failure}
+      onClose={() => { setRelease(undefined); setFailure(""); }}
+      onInstall={version => void run("pin", release.source, release.scope, version)}/>}
     <Dialog open={!!pending} onOpenChange={open => { if (!open && !busy) { setPending(null); setFailure(""); } }}>
       <DialogContent>
         <DialogHeader><DialogTitle>{isInstall ? tr("Install package?") : tr("Remove package?")}</DialogTitle><DialogDescription className="break-all">{pending?.label}</DialogDescription></DialogHeader>
         <Notice error={failure} />
-        {isInstall && <code className="select-text break-all text-xs">{tr("pi install npm:")}{pending?.label}{scope === "project" ? " -l" : ""}</code>}
+        {isInstall && <code className="select-text break-all text-xs">{tr("pi install ")}{pending?.target}{scope === "project" ? " -l" : ""}</code>}
         {isInstall && <p className="text-xs text-muted-foreground">{tr("Only install packages you trust. Install scripts and extensions can run code on this device. It also affects the Pi CLI in the chosen scope.")}</p>}
         {isInstall && projectPath && <fieldset className="space-y-2 text-sm">
           <legend className="mb-2 text-xs text-muted-foreground">{tr("Install scope")}</legend>

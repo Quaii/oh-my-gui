@@ -78,7 +78,7 @@ export type PromptBoxProps = Omit<React.ComponentProps<'div'>, 'onSubmit' | 'chi
     onValueChange?: (value: string) => void
     onSubmit?: (prompt: string, effort: PromptEffort) => void
     status?: PromptBoxStatus
-    submitMode?: "send" | "queue" | "save" | "resend"
+    submitMode?: "send" | "queue" | "steer" | "save" | "resend"
     onStop?: () => void
     efforts?: PromptEffort[]
     placeholder?: string | string[]
@@ -130,7 +130,7 @@ function PromptBox({
     const value = valueProp ?? inner
     const streaming = status === 'streaming'
     const buttonLabel = streaming ? tr("Stop") : submitMode === "queue" ? tr("Queue message")
-        : submitMode === "save" ? tr("Save queued message") : submitMode === "resend" ? tr("Resend edited message")
+        : submitMode === "steer" ? tr("Steer the current turn") : submitMode === "save" ? tr("Save queued message") : submitMode === "resend" ? tr("Resend edited message")
         : top ? tr("Send, hold to think harder") : tr("Send")
     const canSend = !disabled && !streaming && (value.trim().length > 0 || hasContent)
 

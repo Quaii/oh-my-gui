@@ -1,5 +1,5 @@
 import { localMessage, tr } from "@/lib/language";
-import { draftImagesFor, rememberImages } from "../lib/use-composer-queue";
+import { deletedDraft, draftImagesFor, rememberImages, useSteeringDefault } from "../lib/use-composer-queue";
 import { PermissionControl } from "./PermissionControl";
 import { ComposerAnchor } from "./ComposerMenu";
 import { PlanReview } from "./PlanReview";
@@ -7,17 +7,19 @@ import { QueuedMessages } from "./QueuedMessages";
 
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@/components/ui/dropdown-menu";
 import { ContextUsage } from "./ContextUsage";
+import { AttachmentMenu } from "./WebPageAttachment";
 import { VoiceInput } from "./VoiceInput";
 import { useComposerContext, readDocument, textFileTypes } from "./ComposerContext";
-import { useComposerSuggestions, type SessionRef } from "./ComposerMentions";
+import { localPanel, useComposerSuggestions, type SessionRef } from "./ComposerMentions";
 import { ComposerAttachments, readImage } from "./ComposerAttachments";
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type SetStateAction } from "react";
 import { PromptBox } from "@/components/ui/prompt-box";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import type { ChatState } from "../lib/store";
-import { Brain, ChevronDown, Pencil, Square, Paperclip, X } from "lucide-react";
+import { Brain, ChevronDown, Pencil, Square, X } from "lucide-react";
 import type { DraftImage } from "../lib/composer-queue";
+import { WorkflowLibrary } from "./WorkflowLibrary";
 import type { ComposerQueue } from "../lib/use-composer-queue";
 import { ComposerStatus, type ComposerReports } from "./ComposerStatus";
 import { ChatModelPicker, type ChatModelOption } from "./ChatModelPicker";
@@ -57,6 +59,17 @@ export interface ComposerProps {
 
 const MAX_IMAGES = 6;
 const MAX_BYTES = 8 * 1024 * 1024;
+// Temporary sessions may switch views but never write drafts to disk.
+const temporaryDrafts = new Map<string, string>();
+const temporaryStorage = {
+  getItem: (key: string) => temporaryDrafts.get(key) ?? null,
+  removeItem: (key: string) => temporaryDrafts.delete(key),
+  setItem(key: string, value: string) {
+    temporaryDrafts.delete(key);
+    temporaryDrafts.set(key, value);
+    if (temporaryDrafts.size > 24) temporaryDrafts.delete(temporaryDrafts.keys().next().value!);
+  },
+};
 const DRAFT_PREFIX = "ompfe.draft.";
 
 function draftKey(key: string | null | undefined) {
@@ -100,15 +113,21 @@ export function Composer(props: ComposerProps) {
   const st = chat.state;
   const running = !!st?.isStreaming || chat.running || st?.isSettled === false;
   const blocked = !!(chat.dialogs.length || st?.toolPolicy?.proposal);
-  const busy = running || submitting || !!st?.isCompacting || !!st?.pendingMessageCount || blocked ||
+  const busy = running || submitting || !!st?.interruptedTurn || !!st?.interruptedJobs || !!st?.isCompacting || !!st?.pendingMessageCount || blocked ||
     !!queue.sendingId || queue.items.length > 0;
   const enqueue = !editId && busy;
+  const [steeringDefault] = useSteeringDefault();
+  const canSteer = !!(enqueue && st?.isStreaming && !blocked && !submitting && !queue.paused &&
+    !queue.sendingId && !/^\s*\/[^\s/]+(?:\s|$)/.test(text));
+  const steer = canSteer && steeringDefault;
   const model = st?.model;
   const key = draftKey(chat.state?.sessionId ? "session:" + chat.state.sessionId : chat.key);
   const legacyKey = draftKey(chat.key);
+  const temporary = st?.persistent === false || !st?.sessionId;
+  const draftStorage = () => temporary ? temporaryStorage : localStorage;
   const context = useComposerContext(key, chat.loaded && st?.sessionId ? chat.key : null, !!editId, setNotice, () => taRef.current?.focus());
   const suggestions = useComposerSuggestions(props, taRef, text, setText, context.review, !!editId);
-  const disabled = compacting || permissionsPending || !chat.loaded || !st?.sessionId || (!!historyEdit && submitting);
+  const disabled = queue.restoring || compacting || permissionsPending || !chat.loaded || !st?.sessionId || (!!historyEdit && submitting);
   const hasDraft = !!text.trim() || !!images.length || context.hasContext;
   const showStop = running && !hasDraft && !editId;
   useEffect(() => { if (key) rememberImages(key, draftImages); }, [draftImages, key]);
@@ -117,40 +136,50 @@ export function Composer(props: ComposerProps) {
   useEffect(() => {
     if (!key) return;
     try {
-      const saved = localStorage.getItem(key) ?? (legacyKey && localStorage.getItem(legacyKey)) ?? "";
+      const saved = draftStorage().getItem(key) ?? (legacyKey && draftStorage().getItem(legacyKey)) ?? "";
       latestDraft.current = saved;
       setDraftText(saved);
-      if (legacyKey && key !== legacyKey && saved && !localStorage.getItem(key)) {
-        localStorage.setItem(key, saved);
-        localStorage.removeItem(legacyKey);
+      if (legacyKey && key !== legacyKey && saved && !draftStorage().getItem(key)) {
+        draftStorage().setItem(key, saved);
+        draftStorage().removeItem(legacyKey);
       }
     } catch {
       setDraftText("");
     }
     setExtensionBackup(null);
     suggestions.close();
-    return () => {
+    function flush() {
       if (saveTimer.current) window.clearTimeout(saveTimer.current);
+      if (!key || deletedDraft(key)) return;
       try {
-        if (latestDraft.current) localStorage.setItem(key, latestDraft.current);
-        else localStorage.removeItem(key);
+        if (latestDraft.current) draftStorage().setItem(key, latestDraft.current);
+        else draftStorage().removeItem(key);
       } catch {}
+    }
+    const saveHidden = () => { if (document.hidden) flush(); };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", saveHidden);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", saveHidden);
+      flush();
     };
-  }, [key]);
+  }, [key, temporary]);
 
   useEffect(() => {
     if (!key) return;
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => {
+      if (deletedDraft(key)) return;
       try {
-        if (draftText) localStorage.setItem(key, draftText);
-        else localStorage.removeItem(key);
+        if (draftText) draftStorage().setItem(key, draftText);
+        else draftStorage().removeItem(key);
       } catch {}
     }, 400);
     return () => {
       if (saveTimer.current) window.clearTimeout(saveTimer.current);
     };
-  }, [draftText, key]);
+  }, [draftText, key, temporary]);
 
   useEffect(() => {
     if (editId) taRef.current?.focus();
@@ -192,10 +221,19 @@ export function Composer(props: ComposerProps) {
   }, [notice]);
 
   const submit = useCallback(
-    (value?: string) => {
+    (value?: string, alternate = false) => {
       const message = (value ?? text).trim();
       if (context.hasContext && /^\/[^\s/]+(?:\s|$)/.test(message)) {
         setNotice(tr("Send slash commands separately from text attachments."));
+        return;
+      }
+      const panel = !editId && message.startsWith("/") && localPanel(message.slice(1), chat.commands ?? []);
+      if (panel) {
+        if (images.length || reading) return setNotice(tr("Send attachments separately from workspace commands."));
+        latestDraft.current = "";
+        setDraftText("");
+        suggestions.close();
+        props.onSlash(panel);
         return;
       }
       const prompt = context.compose(message);
@@ -227,7 +265,7 @@ export function Composer(props: ComposerProps) {
         return;
       }
       if (enqueue) {
-        if (!queue.add(prompt, images)) return;
+        if (!queue.add(prompt, images, canSteer && (alternate ? !steer : steer))) return;
       } else {
         setSubmitting(true);
         // The parent keeps failed submissions with their original chat even if this editor unmounts.
@@ -243,17 +281,22 @@ export function Composer(props: ComposerProps) {
       setDraftImages([]);
       if (key) {
         try {
-          localStorage.removeItem(key);
+          draftStorage().removeItem(key);
         } catch {}
       }
     },
-    [text, images, onSend, key, busy, enqueue, blocked, disabled, editId, queue, reading, context, suggestions, historyEdit, props.onReplay]
+    [text, images, onSend, key, temporary, busy, enqueue, canSteer, steer, blocked, disabled, editId, queue, reading, context, suggestions, historyEdit, props.onReplay, props.onSlash, chat.commands]
   );
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     // never swallow IME composition keys
     if (e.nativeEvent.isComposing) return;
     if (suggestions.onKeyDown(e)) return;
+    if (e.key === "ArrowUp" && e.altKey && !disabled && !editId && !reading && !queue.sendingId && queue.items.length) {
+      e.preventDefault();
+      queue.edit(queue.items[queue.items.length - 1].id);
+      return;
+    }
     if (editId && e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
@@ -262,7 +305,7 @@ export function Composer(props: ComposerProps) {
     }
     if ((enqueue || editId) && e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      if (!e.repeat) submit();
+      if (!e.repeat) submit(undefined, e.metaKey || e.ctrlKey);
       return;
     }
   }
@@ -298,8 +341,14 @@ export function Composer(props: ComposerProps) {
     requestAnimationFrame(() => taRef.current?.focus());
   }
 
+  useEffect(() => {
+    const focus = () => taRef.current?.focus();
+    window.addEventListener("omp:focus-composer", focus);
+    return () => window.removeEventListener("omp:focus-composer", focus);
+  }, []);
+
   const chip = "composer-chip";
-  const attachmentLabel = editId ? tr("Attach images") : tr("Attach images or text files");
+
 
   return (
     <div className="composer-stack relative w-full">
@@ -327,11 +376,16 @@ export function Composer(props: ComposerProps) {
       {suggestions.menu}
       <div ref={anchor}>
       <PromptBox
-          submitMode={historyEdit ? "resend" : editId ? "save" : enqueue ? "queue" : "send"}
+          submitMode={historyEdit ? "resend" : editId ? "save" : steer ? "steer" : enqueue ? "queue" : "send"}
           attachments={<>
             {editId && <div role="status" className="mx-3 mt-3 flex min-w-0 items-center gap-2 rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">
               <Pencil className="size-3.5" />
-              <span className="flex-1">{historyEdit ? tr("Editing message") : tr("Editing queued message")}</span>
+              <div className="min-w-0 flex-1">
+                <p>{historyEdit ? tr("Editing message") : tr("Editing queued message")}</p>
+                {historyEdit && <p className="mt-0.5 text-muted-foreground">
+                  {tr("Resending starts a new branch here. Later replies stay in the original branch. Files on disk stay as they are.")}
+                </p>}
+              </div>
               <Button variant="ghost" size="xs" disabled={reading || (!!historyEdit && submitting)} onClick={cancelEdit}>
                 {tr("Cancel")}
               </Button>
@@ -355,6 +409,8 @@ export function Composer(props: ComposerProps) {
             void attach(event.dataTransfer.files);
           }}
           trailingActions={<>
+            <WorkflowLibrary key={key ?? chat.key} target="draft" text={text} disabled={disabled || submitting || !!editId}
+              onInsert={value => setText(value)} />
             <VoiceInput key={editId ?? "draft"} disabled={disabled || submitting} onText={value => {
               setText(previous => previous + (previous && !/\s$/.test(previous) ? " " : "") + value);
               taRef.current?.focus();
@@ -386,7 +442,7 @@ export function Composer(props: ComposerProps) {
         status={showStop ? "streaming" : "idle"}
         onStop={onAbort}
         efforts={enqueue || editId || thinkingLevels.length<2 ? [] : thinkingLevels.slice(Math.max(0, thinkingLevels.indexOf(st?.thinkingLevel ?? "Default"))).map((l) => ({ id: l, label: l }))}
-        placeholder={historyEdit ? tr("Edit message…") : editId ? tr("Edit queued message…") : enqueue ? tr("Queue a follow-up…") : tr("Ask Pi a question or type @ to add context…")}
+        placeholder={historyEdit ? tr("Edit message…") : editId ? tr("Edit queued message…") : steer ? tr("Steer the current turn…") : enqueue ? tr("Queue a follow-up…") : tr("Ask Pi a question or type @ to add context…")}
         hint={null}
         inputRef={taRef as any}
         inputProps={{
@@ -402,14 +458,10 @@ export function Composer(props: ComposerProps) {
         }}
         actions={
           <>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button disabled={disabled || reading} onClick={() => fileRef.current?.click()} className={chip} aria-label={attachmentLabel}>
-                  <Paperclip className="size-3" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="top">{attachmentLabel}</TooltipContent>
-            </Tooltip>
+            <AttachmentMenu editing={!!editId} disabled={disabled || reading}
+              maxBytes={MAX_BYTES} imageAvailable={images.length < MAX_IMAGES}
+              addImage={image => setImages(prev => [...prev, image])}
+              onFile={() => fileRef.current?.click()} add={context.add}/>
             <input
               ref={fileRef}
               type="file"

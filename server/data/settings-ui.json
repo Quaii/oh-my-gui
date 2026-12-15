@@ -373,6 +373,15 @@
     "description": "Local extension file paths or directories.",
     "default": []
   },
+  "ohMyGui.disabledSkills": {
+    "id": "ohMyGui.disabledSkills",
+    "type": "array",
+    "label": "Disabled skills in Oh My GUI",
+    "tab": "resources",
+    "group": "Skills",
+    "description": "Skill names excluded when Oh My GUI loads Pi across all projects. Restart open sessions to apply. Pi CLI is unaffected.",
+    "default": []
+  },
   "skills": {
     "id": "skills",
     "type": "array",

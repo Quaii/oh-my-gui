@@ -34,3 +34,10 @@
     transition: none;
   }
 }
+
+/* Reserve layout but skip the crossfade for cached content. */
+.t-skel:not(.has-placeholder) > .t-skel-skeleton { opacity: 0; }
+.t-skel:not(.has-placeholder) > .t-skel-content { transition: none; }
+.t-skel.has-placeholder:not(.is-revealed) > .t-skel-skeleton {
+  transition-duration: var(--dur-control);
+}

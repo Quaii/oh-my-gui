@@ -105,9 +105,10 @@ export async function installPi(
   plan: Installation,
   report: (message: string) => void,
   install: (stage: string) => Promise<void> = installPackages,
+  checkImports = install === installPackages,
 ) {
   const { directory, lock, manifest, version } = plan;
-  if (await piReady(plan) && await verify(directory, version)) return version;
+  if (await piReady(plan) && await verify(directory, version, checkImports)) return version;
   report(`Installing Pi ${version} and its tools…`);
   const parent = path.dirname(directory);
   await fs.mkdir(parent, { recursive: true });
@@ -117,7 +118,7 @@ export async function installPi(
     await fs.writeFile(path.join(stage, "package-lock.json"), lock);
     await install(stage);
     report(`Verifying Pi ${version}…`);
-    if (!await piReady({ ...plan, directory: stage }) || !await verify(stage, version))
+    if (!await piReady({ ...plan, directory: stage }) || !await verify(stage, version, checkImports))
       throw Error("Pi verification failed. Retry installation.");
     // Keep an incomplete previous copy recoverable until the replacement is ready.
     const backup = directory + ".old-" + randomUUID();

@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useMemo, useState, useSyncExternalStore } from "react";
-import { FolderPlus, MessageSquare, Settings2 } from "lucide-react";
+import type { TerminalOwner } from "../../../shared/terminal";
+import { FolderPlus, MessageSquare, Settings2, SquareTerminal } from "lucide-react";
 import { api } from "../lib/api";
 import { tr } from "@/lib/language";
 import { SETTINGS_ITEMS } from "./settings/SettingsNavigation";
@@ -7,11 +8,14 @@ import { Button } from "./ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "./ui/command";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 
-const defaults = { palette: "K", newChat: "Shift+N", settings: ",", sidebar: "J", rail: "B", files: "Shift+E" };
+const defaults = { palette: "K", newChat: "Shift+N", settings: ",", sidebar: "J", rail: "B", files: "Shift+E", composer: "Shift+I", next: "Shift+J", previous: "Shift+K", attention: "Shift+U", voice: "Shift+M", jobs: "Shift+L", git: "Shift+G", terminal: "`", workers: "Shift+D" };
 type Action = keyof typeof defaults;
 const labels: Record<Action, string> = {
   palette: "Command palette", newChat: "New chat", settings: "Toggle settings",
   sidebar: "Toggle sidebar", rail: "Toggle session details", files: "Browse files",
+  composer: "Focus composer", next: "Next chat", previous: "Previous chat",
+  attention: "Next waiting or unread chat", voice: "Open dictation", jobs: "Open jobs and shell", git: "Review Git changes",
+  terminal: "Toggle integrated terminal", workers: "Manage subagents",
 };
 const actions = Object.keys(defaults) as Action[];
 const storage = "ompfe.shortcuts";
@@ -33,8 +37,15 @@ function useBindings() {
   const raw = useSyncExternalStore(subscribe, () => localStorage.getItem(storage));
   return useMemo(() => {
     try {
-      const value = JSON.parse(raw || "{}");
-      if (actions.every(action => typeof value[action] === "string" && /^(Shift\+)?[A-Z,]$/.test(value[action]) &&
+      const stored = JSON.parse(raw || "{}");
+      const value = { ...defaults, ...stored };
+      // Keep older bindings when a newly added shortcut would collide.
+      for (const action of actions) {
+        if (action in stored || !actions.some(other => other !== action && value[action] === value[other])) continue;
+        const free = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").map(key => "Shift+" + key).find(key => !reserved.has(key) && !Object.values(value).includes(key));
+        if (free) value[action] = free;
+      }
+      if (actions.every(action => typeof value[action] === "string" && /^(Shift\+)?[A-Z,`]$/.test(value[action]) &&
         !reserved.has(value[action])) && new Set(actions.map(action => value[action])).size === actions.length)
         return value as typeof defaults;
     } catch { /* use the shipped defaults */ }
@@ -45,9 +56,47 @@ function useBindings() {
 export function ShortcutSettings() {
   const bindings = useBindings();
   const [record, setRecord] = useState<Action>();
+  const [restore, setRestore] = useState<typeof defaults>();
+  function exportBindings() {
+    // Limit backups to known keybindings. Never serialize arbitrary application storage.
+    const keys = Object.fromEntries(actions.map(action => [action, bindings[action]]));
+    const blob = new Blob([JSON.stringify({ version: 1, shortcuts: keys }, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "oh-my-gui-shortcuts.json";
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+  async function importBindings(file: File) {
+    setError("");
+    setRestore(undefined);
+    try {
+      if (file.size > 16384) throw Error();
+      const backup = JSON.parse(await file.text());
+      // Older exports predate the integrated terminal and subagents.
+      if (backup?.shortcuts && typeof backup.shortcuts === "object") {
+        for (const added of ["terminal", "workers"] as const) {
+          if (added in backup.shortcuts) continue;
+          const values = Object.values(backup.shortcuts);
+          backup.shortcuts[added] = [defaults[added], ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").map(k => "Shift+" + k)]
+            .find(k => !reserved.has(k) && !values.includes(k));
+        }
+      }
+      if (backup?.version !== 1 || !backup.shortcuts || !actions.every(action => {
+        const key = backup.shortcuts[action];
+        return typeof key === "string" && /^(Shift\+)?[A-Z,`]$/.test(key) && !reserved.has(key);
+      })) throw Error();
+      const keys = Object.fromEntries(actions.map(action => [action, backup.shortcuts[action]])) as typeof defaults;
+      if (new Set(Object.values(keys)).size !== actions.length) throw Error();
+      setRestore(keys);
+    } catch { setError(tr("Choose a valid Oh My GUI shortcuts backup with no conflicting keys.")); }
+  }
   const [error, setError] = useState("");
   function save(next: typeof defaults) {
-    localStorage.setItem(storage, JSON.stringify(next));
+    try { localStorage.setItem(storage, JSON.stringify(next)); }
+    catch { setError(tr("Unable to save shortcuts on this device.")); return; }
+    setRestore(undefined);
     window.dispatchEvent(new Event(change));
     setRecord(undefined);
     setError("");
@@ -55,9 +104,29 @@ export function ShortcutSettings() {
   return <section className="settings-card grid gap-2">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="settings-heading-title">{tr("Keyboard shortcuts")}</h3>
-      <Button variant="ghost" size="sm" onClick={() => save(defaults)}>{tr("Reset shortcuts")}</Button>
+      <div className="flex flex-wrap gap-1">
+        <Button variant="ghost" size="sm" onClick={exportBindings}>{tr("Export shortcuts")}</Button>
+        <Button variant="ghost" size="sm" asChild><label className="cursor-pointer focus-within:ring-2">{tr("Import shortcuts")}
+          <input className="sr-only" type="file" accept=".json,application/json" onChange={event => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            if (file) void importBindings(file);
+          }}/>
+        </label></Button>
+        <Button variant="ghost" size="sm" onClick={() => save(defaults)}>{tr("Reset shortcuts")}</Button>
+      </div>
     </div>
     <p className="text-sm text-muted-foreground">{tr("Choose a shortcut and press a new combination. Escape cancels.")}</p>
+    {restore && <div className="rounded-xl bg-secondary p-3 text-sm">
+      <p>{tr("Replace your current shortcuts with these bindings?")}</p>
+      {actions.filter(action => restore[action] !== bindings[action]).map(action => <div key={action} className="flex justify-between gap-2">
+        <span>{tr(labels[action])}</span><kbd>{prefix + restore[action]}</kbd>
+      </div>)}
+      <div className="mt-2 flex justify-end gap-2">
+        <Button variant="ghost" size="sm" onClick={() => setRestore(undefined)}>{tr("Cancel")}</Button>
+        <Button size="sm" onClick={() => save(restore)}>{tr("Restore shortcuts")}</Button>
+      </div>
+    </div>}
     {actions.map(action => <div key={action} className="flex flex-wrap items-center justify-between gap-2 text-sm">
       {action === "palette" ? <button className="hover:underline" onClick={() => window.dispatchEvent(new Event(show))}>{tr("Open command palette")}</button> : tr(labels[action])}
       <Button size="sm" variant="secondary" aria-label={tr(labels[action]) + " " + prefix + bindings[action]} aria-pressed={record === action}
@@ -70,7 +139,7 @@ export function ShortcutSettings() {
           if (event.key === "Escape") { setRecord(undefined); setError(""); return; }
           if (["Shift","Control","Meta","Alt"].includes(event.key)) return;
           const key = chord(event.nativeEvent);
-          if (!/^(Shift\+)?[A-Z,]$/.test(key) || reserved.has(key)) return setError(tr("Choose an available shortcut with") + " " + prefix + tr("a letter"));
+          if (!/^(Shift\+)?[A-Z,`]$/.test(key) || reserved.has(key)) return setError(tr("Choose an available shortcut with") + " " + prefix + tr("a letter"));
           const duplicate = actions.find(other => other !== action && bindings[other] === key);
           if (duplicate) return setError(tr("Already assigned to") + " " + tr(labels[duplicate]));
           save({ ...bindings, [action]: key });
@@ -87,6 +156,7 @@ type Project = { path: string; name: string };
 type Props = {
   shortcuts: Partial<Record<Exclude<Action, "palette">, () => void>>;
   onHome: () => void;
+  onTerminal: (owner: TerminalOwner) => void;
   onPlan?: () => void;
   planning: boolean;
   onSettings: (id: string) => void;
@@ -130,6 +200,7 @@ export function WorkspaceCommands(props: Props) {
     const key = chord(event);
     const action = actions.find(name => bindings[name] === key);
     if (!action) return;
+    if (action !== "terminal" && (event.target as HTMLElement)?.closest?.(".xterm")) return;
     const run = action === "palette" ? launch : props.shortcuts[action];
     if (run) { event.preventDefault(); run(); }
   });
@@ -139,6 +210,15 @@ export function WorkspaceCommands(props: Props) {
     window.addEventListener(show, launch);
     return () => { window.removeEventListener("keydown", handle); window.removeEventListener(show, launch); };
   }, []);
+  const [owners, setOwners] = useState<TerminalOwner[]>([]);
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    void api<{ owners: TerminalOwner[] }>("/api/terminal", { signal: controller.signal })
+      .then(data => { if (!controller.signal.aborted) setOwners(data.owners); })
+      .catch(() => { if (!controller.signal.aborted) setOwners([]); });
+    return () => { controller.abort(); setOwners([]); };
+  }, [open]);
   if (!open) return null;
   const choose = (run: () => void) => () => { setOpen(false); run(); };
   const query = search.trim().toLowerCase();
@@ -152,6 +232,13 @@ export function WorkspaceCommands(props: Props) {
         <CommandInput value={search} onValueChange={setSearch} className="pr-10" placeholder={tr("Find an action, chat, project or setting…")}/>
         <CommandList className="max-h-[min(60dvh,28rem)]">
           <CommandEmpty>{tr("No results")}</CommandEmpty>
+          {!!owners.length && <CommandGroup heading={tr("Running terminals")}>
+            {owners.filter(owner => matches([tr("Terminal"), owner.name, owner.cwd].join(" "))).map(owner =>
+              <CommandItem key={owner.key} value={"terminal-" + owner.key} onSelect={choose(() => props.onTerminal(owner))}>
+                <SquareTerminal/><span className="truncate">{owner.name || owner.cwd}</span>
+                <span className="ml-auto shrink-0 text-xs text-muted-foreground">{owner.count} · {tr("Open terminal")}</span>
+              </CommandItem>)}
+          </CommandGroup>}
           <CommandGroup heading={tr("Workspace")}>
             {matches(tr("Home")) && <CommandItem value="home" onSelect={choose(props.onHome)}>{tr("Home")}</CommandItem>}
             {actions.map(action => {

@@ -1,7 +1,10 @@
+import { ChatHandoff, ImportHandoff } from "../ChatHandoff";
 import { tr, localMessage } from "@/lib/language";
 import { useState } from "react";
 import type { ChatState } from "../../lib/store";
 import { blockText } from "../../lib/store";
+import { ProjectNotebook } from "./ProjectNotebook";
+import { ScheduleTask } from "../ActivityCenter";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
@@ -62,7 +65,15 @@ export function SessionWorkflows({
   return (
     <div className="space-y-3">
       <h3 className="text-sm font-semibold">{tr("Conversation")}</h3>
+      {chat.key && chat.state?.sessionId && <ProjectNotebook key={chat.state.sessionId} chatKey={chat.key} sessionId={chat.state.sessionId}/>}
+      {chat.key && chat.state?.sessionId && !chat.state?.toolPolicy?.workerLimit && chat.state?.toolPolicy?.project && chat.state?.persistent && chat.state?.projectTrusted &&
+        <ScheduleTask key={chat.state.sessionId} chatKey={chat.key} sessionId={chat.state.sessionId}
+          provider={chat.state.model?.provider} model={chat.state.model?.id}/>}
       <div className="flex flex-wrap gap-2">
+        {chat.key && <>
+          <ChatHandoff chat={chat}/>
+          <ImportHandoff chatKey={chat.key}/>
+        </>}
         {hasReply && <Button size="sm" variant="secondary" disabled={!!busy || !!locked} onClick={() =>
           void run({type:"get_last_assistant_text"}, async data => {
             if (!data?.text) throw new Error(tr("No response to copy."));

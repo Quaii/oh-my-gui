@@ -10,8 +10,18 @@ import type { ComposerProps } from "./Composer";
 
 export type SessionRef = { path: string; cwd: string; name?: string; id: string; preview?: string };
 type Entry = { name: string; directory: boolean };
-type Match = { id: string; label: string; kind: "file" | "folder" | "skill" | "chat" | "command"; excerpt?: string; detail?: string; hint?: string };
+type Match = { id: string; label: string; kind: "file" | "folder" | "skill" | "chat" | "command"; source?: string; excerpt?: string; detail?: string; hint?: string };
 const icons = { command: Slash, file: FileText, folder: Folder, skill: Sparkles, chat: MessagesSquare };
+
+const localCommands: Record<string, string> = {
+  settings: "notifications", models: "models", providers: "providers", usage: "usage",
+  skills: "skills", marketplace: "extensions", mcp: "mcp", shortcuts: "notifications",
+  appearance: "appearance", tools: "tools", routing: "routing",
+};
+export function localPanel(name: string, registered: ComposerProps["commands"]) {
+  if (!Object.hasOwn(localCommands, name) || registered.some(command => command.name === name || command.aliases?.includes(name))) return;
+  return localCommands[name];
+}
 
 function commandMatches(commands: ComposerProps["commands"], term: string): Match[] {
   const query = term.toLowerCase();
@@ -31,12 +41,17 @@ function commandMatches(commands: ComposerProps["commands"], term: string): Matc
     matches.set(command.name, { rank, id: "/" + command.name, label: "/" + command.name, kind: "command",
       detail: command.description, hint: command.input?.hint || source });
   }
+  for (const name of Object.keys(localCommands)) {
+    if (!name.includes(query) || !localPanel(name, commands)) continue;
+    matches.set(name, { rank: name === query ? 0 : 2, id: "/" + name, label: "/" + name, kind: "command",
+      detail: tr("Open in Settings"), hint: tr("Workspace") });
+  }
   return [...matches.values()].sort((a, b) => a.rank - b.rank);
 }
 
 export function useComposerSuggestions(
   { chat, cwd, projects, sessions, commands }: ComposerProps, input: RefObject<HTMLTextAreaElement | null>,
-  text: string, setText: (text: string) => void, review: (item: { label: string; text: string }) => void, editing: boolean,
+  text: string, setText: (text: string) => void, review: (item: { label: string; text: string; source?: string }) => void, editing: boolean,
 ) {
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
@@ -92,8 +107,8 @@ export function useComposerSuggestions(
       if (root ? projectForSession(session, projects) !== root : workspacePath(session.cwd) !== workspacePath(cwd)) continue;
       const meta = getSessionMeta(session.path);
       if (meta.archived || (meta.projectId !== undefined && meta.projectId !== (root?.id ?? null))) continue;
-      matches.push({ kind: "chat", label: label.slice(0, 90), id: "chat:" + session.id, excerpt: (session.preview || label).slice(0, 240) });
-      if (++count === 4) break;
+      matches.push({ kind: "chat", label: label.slice(0, 90), id: "chat:" + session.id, source: session.path, excerpt: (session.preview || label).slice(0, 240) });
+      if (++count === 12) break;
     }
     return matches;
   }, [slash, text, listing, token, url, directory, query, commands, sessions, cwd, projects, chat.state?.sessionId, chat.state?.sessionFile]);
@@ -133,7 +148,7 @@ export function useComposerSuggestions(
     const quote = /\s/.test(item.label) ? '"' : "";
     let insertion: string;
     if (item.kind === "chat") {
-      review({ label: tr("Chat excerpt"), text: item.excerpt ?? "" });
+      review({ label: tr("Chat excerpt") + " · " + item.label, source: item.source, text: item.excerpt ?? "" });
       insertion = "";
     } else if (item.kind === "skill") {
       insertion = start === 0 ? "/" + item.id + " " : tr("Use the skill") + " " + item.label + " ";

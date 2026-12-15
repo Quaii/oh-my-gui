@@ -9,6 +9,7 @@ export async function desktopBuildHash(executable: string, runtime: string) {
   for (const file of [
     executable,
     path.join(runtime, "server/src/index.mjs"),
+    ...(existsSync(path.join(runtime, "server/src/terminal-host.mjs")) ? [path.join(runtime, "server/src/terminal-host.mjs")] : []),
     ...(existsSync(lock) ? [lock, path.join(runtime, "server/src/backend.mjs"), path.join(runtime, "server/src/diagnose.mjs")] : []),
     path.join(runtime, "web/dist/index.html"),
     path.join(runtime, "runtime.json"),

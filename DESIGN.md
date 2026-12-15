@@ -181,21 +181,29 @@ pages also start collapsed. The compact picker exposes Advanced as a submenu.
 
 The workspace sidebar groups chats under Pinned, Projects, and Chats. Its single-line chat rows
 show a spinner on the right during a running turn. Hover or focus replaces it with the pin and menu actions.
+The filter menu groups pending questions, approvals, unseen errors and new replies in Inbox.
+A chat becomes seen when its conversation is open in a focused window. Keep unread dots and errors
+distinct from the spinner. Preserve the active filter when switching between chats.
 Drag a chat onto a project or use Move chat from its menu. Project moves organize the sidebar
 without changing the runtime's working folder. Pinned chats stay above Projects until unpinned.
 The expanded chat list scrolls to the window edge behind the three footer buttons. The buttons
 have individual surfaces and enough scroll clearance to reach the last chat above them.
+The terminal and subagent buttons use the same floating toolbar controls as Files. The terminal docks
+below the composer. Hiding the panel preserves its shells. Closing a running tab asks for confirmation.
+The subagent dialog separates task entry from linked chats and keeps replies collapsed until review.
+Both panels attach selected content to a draft and leave sending to the user.
+
 Home uses its own navigation selection and toolbar without the active chat's project or plan usage.
 Continue work surfaces running chats first, then recent conversations with previews. The secondary
 column offers project chat shortcuts and recent conversations. Narrow layouts stack
 these sections and keep the page scrollable.
-Skill switches control local slash-menu visibility. They leave Pi skill directories and the agent’s access to skills unchanged. Removal confirms before moving standalone skill folders
+Give skills separate controls for loading in Pi and showing in the slash menu. Keep the saved choice visible while an existing session waits for reload. Removal confirms before moving standalone skill folders
 out of discovery. Marketplace separates bundled Pi presets, selected releases, community search and
 installed packages. Keep costs and external services visible before the scope confirmation. Setup
 uses the same preset buttons and per-tool switches. The composer shows Pi’s positive estimated cost
 beside context usage, with token counts and pricing limitations in its popover. The shield shows the current tool mode. Its popover separates model tool controls from project trust and disables changes during work or planning. Saved tasks appear in a collapsed, scrollable list above the composer. Hide it when the active branch has no tasks.
 
-The sliders button beside the shield opens Session controls. Show running job counts on the button. Use the shared project dialog tabs for Files, Jobs and Context. Show only sections enabled for the session. Use one compact composer for background commands and model tasks. Keep output and diagnostics collapsed until requested. Prefer a short label or status over explanatory paragraphs. File restores require a second, explicit confirmation identifying the effect on disk. Keep editor drafts mounted and separate from restored files.
+Open Session tools from Chat actions. The Jobs shortcut takes users directly to the Jobs tab. Show running job counts on the button. Use the shared project dialog tabs for Files, Jobs and Context. Show only sections enabled for the session. Use one compact composer for background commands and model tasks. Keep output and diagnostics collapsed until requested. Prefer a short label or status over explanatory paragraphs. File restores require a second, explicit confirmation identifying the effect on disk. Keep editor drafts mounted and separate from restored files.
 
 Settings section headers show their names without numeric item-count labels. Space adjacent
 sidebar rows with the 4px token and separate groups with the 12px content gap.

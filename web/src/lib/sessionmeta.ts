@@ -10,7 +10,7 @@
 
 import { projectForSession } from "../../../shared/workspace.ts";
 
-export type SessionMeta = { pinned?: boolean; archived?: boolean; projectId?: string | null };
+export type SessionMeta = { pinned?: boolean; archived?: boolean; restoredAt?: number; autoArchived?: boolean; projectId?: string | null };
 
 const KEY = "ompfe.sessionmeta";
 
@@ -42,7 +42,11 @@ export function getSessionMeta(path: string): SessionMeta {
 export function setSessionMeta(path: string, patch: SessionMeta) {
   const map = read();
   const next = { ...map[path], ...patch };
-  if (!next.pinned && !next.archived && next.projectId === undefined) delete map[path];
+  if (patch.archived !== undefined) {
+    delete next.autoArchived;
+    if (!patch.archived) next.restoredAt = Date.now();
+  }
+  if (!next.pinned && !next.archived && !next.restoredAt && next.projectId === undefined) delete map[path];
   else map[path] = next;
   write(map);
 }
@@ -113,4 +117,43 @@ export function groupSessions(sessions: any[], includeArchived = false): Group[]
 
 export function archivedCount(sessions: any[]): number {
   return sessions.reduce((n, s) => n + (getSessionMeta(s.path).archived ? 1 : 0), 0);
+}
+
+export const archivePolicyKey = "ompfe.archiveDays";
+export function archiveDays() {
+  let days: number;
+  try { days = Number(localStorage.getItem(archivePolicyKey)); } catch { return 0; }
+  return [7, 14, 30, 60, 90, 180].includes(days) ? days : 0;
+}
+
+type ArchiveRow = { path: string; updatedAt: string; id: string; live?: boolean };
+export function archiveInactive(rows: ArchiveRow[], protectedChat: (row: ArchiveRow) => boolean) {
+  const days = archiveDays();
+  if (!days) return;
+  const cutoff = Date.now() - days * 86400000;
+  const map = read();
+  let changed = false;
+  for (const row of rows) {
+    const meta = map[row.path];
+    if (!row.id || !row.path || row.live || meta?.pinned || meta?.archived ||
+        !(Date.parse(row.updatedAt) < cutoff) || (meta?.restoredAt ?? 0) >= cutoff || protectedChat(row)) continue;
+    map[row.path] = { ...meta, archived: true, autoArchived: true };
+    changed = true;
+  }
+  if (changed) write(map);
+}
+
+export function automaticArchiveCount() {
+  return Object.values(read()).filter(m => m.autoArchived).length;
+}
+
+export function restoreAutomaticArchives() {
+  const map = read();
+  for (const meta of Object.values(map)) {
+    if (!meta.autoArchived) continue;
+    delete meta.autoArchived;
+    meta.archived = false;
+    meta.restoredAt = Date.now();
+  }
+  write(map);
 }

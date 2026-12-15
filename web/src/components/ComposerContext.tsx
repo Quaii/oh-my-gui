@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { api } from "@/lib/api";
 import { tr } from "@/lib/language";
 import { draftContextFor, rememberContext, type DraftContext as Context } from "@/lib/use-composer-queue";
 import { Button } from "./ui/button";
@@ -8,7 +9,8 @@ export const textFileTypes = "text/*,.md,.mdx,.log,.json,.jsonl,.yaml,.yml,.toml
 const maxLength = 65536;
 const maxTotal = 100000;
 const maxItems = 6;
-type Review = Context & { index?: number };
+type Review = Context & { index?: number; source?: string };
+type Excerpt = { role: string; text: string; truncated: boolean };
 
 export async function readDocument(file: File): Promise<Context> {
   if (file.size > maxLength) throw new Error(tr("Choose a text file up to 64 KB."));
@@ -21,6 +23,23 @@ export function useComposerContext(key: string | null, chatKey: string | null, e
   const [items, setItems] = useState<Context[]>(() => draftContextFor(key ?? ""));
   const [review, setReview] = useState<Review | null>(null);
   const latest = useRef(items);
+  const [choices, setChoices] = useState<Excerpt[]>([]);
+  const [excerptStatus, setExcerptStatus] = useState("");
+  useEffect(() => {
+    setChoices([]);
+    setExcerptStatus("");
+    if (!review?.source || !chatKey) return;
+    const controller = new AbortController();
+    setExcerptStatus(tr("Loading recent messages…"));
+    void api<{ messages: Excerpt[] }>("/api/sessions/excerpts", {
+      method: "POST", body: JSON.stringify({ key: chatKey, source: review.source }), signal: controller.signal,
+    }).then(({ messages }) => {
+      if (controller.signal.aborted) return;
+      setChoices(messages);
+      setExcerptStatus(messages.length ? "" : tr("No recent text messages."));
+    }).catch(error => { if (!controller.signal.aborted) setExcerptStatus(error.message); });
+    return () => controller.abort();
+  }, [review?.source, chatKey]);
 
   function store(next: Context[]) {
     latest.current = next;
@@ -69,6 +88,15 @@ export function useComposerContext(key: string | null, chatKey: string | null, e
             ? tr("Only the excerpt below will be included. Edit it before attaching.")
             : tr("This copy will be sent as text with your message. Editing it leaves the original unchanged.")}</DialogDescription>
         </DialogHeader>
+        {excerptStatus && <p className="text-xs text-muted-foreground" role="status">{excerptStatus}</p>}
+        {choices.length > 0 && <select aria-label={tr("Choose a recent message")} value="" className="w-full min-w-0 rounded-lg bg-secondary px-3 py-2 text-sm"
+          onChange={event => {
+            const item = choices[Number(event.target.value)];
+            if (item) setReview({ ...review, text: item.text });
+          }}>
+          <option value="" disabled>{tr("Replace excerpt with a recent message…")}</option>
+          {choices.map((item, index) => <option key={index} value={index}>{item.role === "user" ? tr("You") : "Pi"} · {item.text.slice(0, 100)}{item.truncated ? " (excerpt)" : item.text.length > 100 ? "…" : ""}</option>)}
+        </select>}
         <textarea className="h-[min(42dvh,26rem)] w-full resize-none rounded-xl bg-muted p-3 font-mono text-sm" aria-label={tr("Attached text")}
           value={review.text} onChange={event => setReview({ ...review, text: event.target.value })} />
         {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
@@ -86,7 +114,7 @@ export function useComposerContext(key: string | null, chatKey: string | null, e
     items: editing ? [] : items,
     remove: (index: number) => store(latest.current.filter((_, i) => i !== index)),
     edit: (index: number) => setReview({ ...items[index], index }),
-    add, view, review: (item: Context) => setReview(item), clear: () => store([]),
+    add, view, review: (item: Review) => setReview(item), clear: () => store([]),
     hasContext: !editing && items.length > 0,
     onPaste(event: React.ClipboardEvent<HTMLTextAreaElement>) {
       const pasted = event.clipboardData.getData("text/plain");

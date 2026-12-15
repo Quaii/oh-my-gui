@@ -14,17 +14,70 @@ import { useRemote, Notice, ModelPicker } from "./ManagementShared";
 import { SettingsHeading } from "./SettingsHeading";
 import { ProviderIcon } from "../ProviderIcon";
 import { Plus, Server } from "lucide-react";
+import type { Project } from "../../../../shared/control";
 import type { Setting } from "@/lib/settings";
 
 const LEVELS = ["inherit", "off", "minimal", "low", "medium", "high", "xhigh", "max"];
 export function ThinkingPicker({ value, onChange, label = "Thinking level" }: { value: string; onChange: (value: string) => void; label?: string }) {
   return <Select value={value} onValueChange={onChange}><SelectTrigger aria-label={localMessage(label)} className="h-9 w-32"><SelectValue /></SelectTrigger><SelectContent>{LEVELS.map(level => <SelectItem value={level} key={level}>{level === "inherit" ? tr("Inherit") : level}</SelectItem>)}</SelectContent></Select>;
 }
+export function ProjectModels({ models, cwd }: {
+  models: import("@/lib/model-visibility").ChatPickerModel[];
+  cwd?: string;
+}) {
+  const { data, setData, error, refresh } = useRemote<{projects: Project[]}>("/api/projects");
+  const [picked, setPicked] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const [failure, setFailure] = useState("");
+  const projects = data?.projects ?? [];
+  const project = projects.find(p => p.id === picked) ?? projects.find(p => p.path === cwd) ?? projects[0];
+  const target = project?.chatModel;
+
+  async function save(model: Project["chatModel"] | null) {
+    if (busy || !project) return;
+    setBusy(true);
+    setFailure("");
+    setStatus("");
+    try {
+      setData(await put<{projects: Project[]}>("/api/projects/chat-model", {
+        id: project.id, expected: target ?? null, model,
+      }));
+      setStatus(model ? tr("Saved for new project chats.") : tr("New chats will use Pi’s default."));
+    } catch (reason) { setFailure((reason as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  return <section className="settings-card-stack">
+    <SettingsHeading title={tr("Project defaults")} description={tr("Choose the starting model for new chats in a project. Launch flags take priority and routing can change the model later.")}/>
+    <Notice error={failure || error} text={status} retry={() => { setFailure(""); refresh(); }}/>
+    {!error && <div className="settings-card space-y-3">
+      {!project ? <p className="text-sm text-muted-foreground">{tr(data ? "Open a project folder to set its starting model." : "Loading projects…")}</p> :
+        <fieldset disabled={busy} className="grid min-w-0 items-center gap-3 md:grid-cols-2">
+          <Select value={project.id} disabled={busy} onValueChange={id => {setPicked(id); setFailure(""); setStatus("");}}>
+            <SelectTrigger aria-label={tr("Project")} className="w-full truncate" title={project.path}><SelectValue/></SelectTrigger>
+            <SelectContent>{projects.map(row => <SelectItem key={row.id} value={row.id} title={row.path}>{row.name}</SelectItem>)}</SelectContent>
+          </Select>
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="min-w-0 flex-1"><ModelPicker label={tr("Starting model")} models={models}
+              provider={target?.provider ?? ""} modelId={target?.modelId ?? ""}
+              onChange={(provider, modelId) => void save({ provider, modelId })}/></div>
+            {target && <Button variant="ghost" size="sm" onClick={() => void save(null)}>{tr("Reset")}</Button>}
+          </div>
+          <p className="truncate text-xs text-muted-foreground" title={project.path}>{project.path}</p>
+          <p className="break-all text-xs text-muted-foreground">{busy ? tr("Saving…") :
+            !target ? tr("Pi default") : models.some(m => m.id === target.modelId && m.provider === target.provider)
+              ? target.provider + " / " + target.modelId : tr("Unavailable in this catalog. Pi chooses a fallback if missing at launch.")}</p>
+        </fieldset>}
+    </div>}
+  </section>;
+}
+
 export function ModelRolesPanel({ models, settings, settingsLoading=false, onSave }: {
   models: import("@/lib/model-visibility").ChatPickerModel[];
   settings: Setting[];
   settingsLoading?: boolean;
-  onSave: (key: string, value: unknown) => Promise<void>;
+  onSave: (key: string, value: unknown) => Promise<boolean>;
 }) {
   const roleSetting = settings.find(s => s.key === "modelRoles");
   const [roles, setRoles] = useState<Record<string, string>>({}); const [busy, setBusy] = useState(false); const [saved, setSaved] = useState(false);
@@ -32,7 +85,7 @@ export function ModelRolesPanel({ models, settings, settingsLoading=false, onSav
   const parse = (selector: string) => { const match = selector.match(/:(inherit|off|minimal|low|medium|high|xhigh|max)$/); const base = match ? selector.slice(0, -match[0].length) : selector; const slash = base.indexOf("/"); return { provider: slash >= 0 ? base.slice(0, slash) : "", modelId: slash >= 0 ? base.slice(slash + 1) : "", thinking: match?.[1] || "inherit" }; };
   const value = parse(roles.smol || "");
   const setSmol = (next: string) => { const rolesNext = { ...roles }; if (next) rolesNext.smol = next; else delete rolesNext.smol; setRoles(rolesNext); setSaved(false); };
-  return <section className="settings-card-stack"><SettingsHeading title={tr("Follow-up suggestions")} description={tr("Choose the model that suggests what to ask next. This leaves your chat model unchanged.")} /><Notice text={saved ? "Saved. New suggestion requests use this model." : ""} /><SkeletonReveal loading={settingsLoading} skeleton={<ModelsSkeleton/>} label={tr("Loading available models")}><div className="settings-stack"><div className="settings-card settings-card-list divide-y divide-border"><div className="grid gap-3 py-4 lg:grid-cols-[100px_minmax(0,1fr)_128px]"><Label>{tr("Model")}</Label><div className="flex min-w-0 gap-2"><div className="min-w-0 flex-1"><ModelPicker models={models} {...value} label={tr("Suggestion model")} onChange={(provider, modelId) => setSmol(`${provider}/${modelId}${value.thinking === "inherit" ? "" : ":" + value.thinking}`)} /></div>{roles.smol && <Button variant="ghost" size="sm" onClick={() => setSmol("")}>{tr("Reset")}</Button>}</div><ThinkingPicker value={value.thinking} label={tr("Suggestion thinking level")} onChange={thinking => { if (!value.modelId) return; setSmol(`${value.provider}/${value.modelId}${thinking === "inherit" ? "" : ":" + thinking}`); }} /></div></div><Button className="self-start" disabled={busy} onClick={async () => { setBusy(true); try { await onSave("modelRoles", roles); setSaved(true); } finally { setBusy(false); } }}>{busy ? tr("Saving…") : tr("Save")}</Button></div></SkeletonReveal></section>;
+  return <section className="settings-card-stack"><SettingsHeading title={tr("Follow-up suggestions")} description={tr("Choose the model that suggests what to ask next. This leaves your chat model unchanged.")} /><Notice text={saved ? "Saved. New suggestion requests use this model." : ""} /><SkeletonReveal loading={settingsLoading} skeleton={<ModelsSkeleton/>} label={tr("Loading available models")}><div className="settings-stack"><div className="settings-card settings-card-list divide-y divide-border"><div className="grid gap-3 py-4 lg:grid-cols-[100px_minmax(0,1fr)_128px]"><Label>{tr("Model")}</Label><div className="flex min-w-0 gap-2"><div className="min-w-0 flex-1"><ModelPicker models={models} {...value} label={tr("Suggestion model")} onChange={(provider, modelId) => setSmol(`${provider}/${modelId}${value.thinking === "inherit" ? "" : ":" + value.thinking}`)} /></div>{roles.smol && <Button variant="ghost" size="sm" onClick={() => setSmol("")}>{tr("Reset")}</Button>}</div><ThinkingPicker value={value.thinking} label={tr("Suggestion thinking level")} onChange={thinking => { if (!value.modelId) return; setSmol(`${value.provider}/${value.modelId}${thinking === "inherit" ? "" : ":" + thinking}`); }} /></div></div><Button className="self-start" disabled={busy} onClick={async () => { setBusy(true); try { setSaved(await onSave("modelRoles", roles)); } finally { setBusy(false); } }}>{busy ? tr("Saving…") : tr("Save")}</Button></div></SkeletonReveal></section>;
 }
 
 const newProvider = () => ({ id: "", originalId: "", baseUrl: "", api: "openai-completions", auth: "apiKey", apiKey: "", apiKeyConfigured: false, models: [] as any[] });
@@ -61,7 +114,8 @@ function Catalog({draft,change}:{draft:any;change:(models:any[],automatic?:boole
   const registered=new Set(draft.models.map((m:any)=>m.id));
   const matches=results.filter(m=>(m.name+" "+m.id).toLowerCase().includes(query.trim().toLowerCase()));
   const available=matches.filter(m=>!registered.has(m.id));
-  const capacity=100-draft.models.length;
+  const [shown, setShown] = useState(50);
+  const [more, setMore] = useState(false);
   const timer=useRef<number|undefined>(undefined);
   // Connection edits remount this catalog. Saved keys are resolved by the server only for the original URL and protocol.
   useEffect(()=>{
@@ -76,15 +130,15 @@ function Catalog({draft,change}:{draft:any;change:(models:any[],automatic?:boole
   },[]);
   async function load(automatic=false){
     window.clearTimeout(timer.current);
-    setBusy(true);setError("");setQuery("");
+    setBusy(true);setError("");setQuery("");setLoaded(false);setShown(50);setMore(false);
     try{
       const {id,originalId,baseUrl,api,auth,apiKey}=draft;
       const publicLookup=automatic && !draft.apiKeyConfigured && !apiKey?.trim() && auth==="apiKey";
-      const {models}=await post("/api/model-config/discover",{id,originalId,baseUrl:baseUrl.trim(),api,auth:publicLookup?'none':auth,apiKey});
+      const {models,more}=await post("/api/model-config/discover",{id,originalId,baseUrl:baseUrl.trim(),api,auth:publicLookup?'none':auth,apiKey});
       if(!mounted.current)return;
-      setResults(models);setLoaded(true);
+      setResults(models);setLoaded(true);setMore(!!more);
       const additions=models.filter((m:any)=>!registered.has(m.id));
-      if(!originalId && !draft.models.length && additions.length<=capacity)change(additions,true);
+      if(!originalId && !draft.models.length)change(additions,true);
     }catch(e){if(!mounted.current)return;
       if(automatic && draft.auth==="apiKey" && !draft.apiKey?.trim() && !draft.apiKeyConfigured){setError("No public catalog. Enter your API key to connect.");return;}setError(e instanceof Error?e.message:"Unable to load models.");}
     finally{setBusy(false);}
@@ -92,33 +146,64 @@ function Catalog({draft,change}:{draft:any;change:(models:any[],automatic?:boole
   return <section className="space-y-3 rounded-xl bg-secondary/50 p-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><h3 className="text-sm font-medium">{tr("Model catalog")}</h3>
-        <p className="text-xs text-muted-foreground">{loaded?results.length+" available · "+draft.models.length+" selected":tr("Models load automatically when you enter the endpoint and any required key.")}</p></div>
-      {busy?<span role="status" className="text-xs">{tr("Loading models…")}</span>:(loaded||error||draft.apiKeyConfigured)&&<Button size="sm" variant="outline" onClick={()=>void load()}>{loaded?tr("Refresh"):tr("Retry")}</Button>}
+        <p className="text-xs text-muted-foreground">{loaded?tr("Catalog reachable") + " · " + results.length+" available · "+draft.models.length+" selected":tr("Models load automatically when you enter the endpoint and any required key.")}</p></div>
+      {busy?<span role="status" className="text-xs">{tr("Loading models…")}</span>:<Button size="sm" variant="outline" disabled={!draft.baseUrl?.trim()} onClick={()=>void load()}>{loaded?tr("Refresh"):tr("Check catalog")}</Button>}
     </div>
     <Notice error={error}/>
+    <p className="text-xs text-muted-foreground">{tr("Checks model discovery only. No chat prompt is sent.")}</p>
+    {more && <p role="status" className="text-xs text-muted-foreground">{tr("This provider returned only part of its catalog. You can add missing models manually.")}</p>}
     {loaded && <>
       <div className="flex items-center gap-2">
-        <Input aria-label={tr("Filter models")} placeholder={tr("Search models")} value={query} onChange={e=>setQuery(e.target.value)}/>
-        <Button size="sm" variant="ghost" disabled={!available.length||available.length>capacity} onClick={()=>change([...draft.models,...available])}>{tr("Add matching")}</Button>
+        <Input aria-label={tr("Filter models")} placeholder={tr("Search models")} value={query} onChange={e=>{setQuery(e.target.value);setShown(50);}}/>
+        <Button size="sm" variant="ghost" disabled={!available.length} onClick={()=>change([...draft.models,...available])}>{tr("Add matching")}</Button>
       </div>
-      {available.length>capacity && <p className="text-xs text-muted-foreground">{tr("Filter or select up to 100 models per provider.")}</p>}
+
       <div className="max-h-52 overflow-y-auto">
-        {matches.map(m=><label key={m.id} className="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2 hover:bg-background/50">
-          <input type="checkbox" checked={registered.has(m.id)} disabled={!registered.has(m.id)&&capacity<=0}
+        {matches.slice(0,shown).map(m=><label key={m.id} className="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2 hover:bg-background/50">
+          <input type="checkbox" checked={registered.has(m.id)}
             onChange={e=>change(e.target.checked?[...draft.models,m]:draft.models.filter((row:any)=>row.id!==m.id))}/>
           <span className="min-w-0 flex-1 truncate text-sm" title={m.id}>{m.name}</span>
           {m.contextWindow && <span className="text-xs text-muted-foreground">{m.contextWindow.toLocaleString()} {tr("context")}</span>}
         </label>)}
+        {matches.length > shown && <Button variant="ghost" size="sm" onClick={()=>setShown(n=>n+50)}>{tr("Load more")}</Button>}
         {!matches.length && <Empty compact search title={tr("No matching models")} action={query.trim() ? {label:"Clear search", onClick:()=>setQuery("")} : undefined}>{tr("Check the model ID or add a model manually.")}</Empty>}
       </div>
     </>}
   </section>;
 }
+const priceFields = [
+  ["input", "Input"], ["output", "Output"], ["cacheRead", "Cache read"], ["cacheWrite", "Cache write"],
+] as const;
+
+function ModelPricing({ cost, onChange }: { cost?: Record<string, number> | null; onChange: (value: object | null) => void }) {
+  return <section className="space-y-2">
+    <label className="flex items-center justify-between text-xs">
+      {tr("Custom pricing")}
+      <Switch checked={!!cost} onCheckedChange={enabled => onChange(enabled ? {} : null)} aria-label={tr("Custom pricing")} />
+    </label>
+    {cost && <>
+      <p className="text-xs text-muted-foreground">{tr("USD per million tokens. Enter zero for free categories. Provider-reported totals take precedence.")}</p>
+      <div className="grid grid-cols-2 gap-3">
+        {priceFields.map(([key, label]) => <label key={key} className="text-xs text-muted-foreground">
+          {tr(label)}
+          <Input className="mt-1" type="number" step="any" min={0} required placeholder="0.00"
+            value={cost[key] ?? ""} onChange={event => onChange({ ...cost, [key]: event.target.value === "" ? undefined : event.target.valueAsNumber })}/>
+        </label>)}
+      </div>
+    </>}
+  </section>;
+}
+
 export function CustomProvidersPanel({ onRestart }: { onRestart: () => void }) {
   const { data, loading, error, setData, refresh } = useRemote("/api/model-config");
   const [draft, setDraft] = useState<any>(null); const [busy, setBusy] = useState(false); const [failure, setFailure] = useState(""); const [notice, setNotice] = useState("");
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [connection,setConnection]=useState(0);
+  const [modelPage,setModelPage]=useState(0);
+  const pageSize = 25;
+  const pages = Math.ceil((draft?.models.length || 0) / pageSize);
+  const page = Math.max(0, Math.min(modelPage, pages - 1));
+  useEffect(() => { if (!draft) setModelPage(0); }, [draft]);
   const autoModels=useRef(new Set<any>());
   const connect=(patch:any)=>{
     const next={...draft,...patch};
@@ -167,7 +252,20 @@ export function CustomProvidersPanel({ onRestart }: { onRestart: () => void }) {
       <div className="grid gap-4 sm:grid-cols-2"><div><Label className="mb-2">{tr("API protocol")}</Label><Select value={draft.api} onValueChange={api => connect({api})}><SelectTrigger aria-label={tr("API protocol")}><SelectValue /></SelectTrigger><SelectContent>{data?.apis.map((api: string) => <SelectItem key={api} value={api}>{api}</SelectItem>)}</SelectContent></Select></div><div><Label className="mb-2">{tr("Authentication")}</Label><Select value={draft.auth} onValueChange={auth => connect({auth,apiKey:""})}><SelectTrigger aria-label={tr("Provider authentication")}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">{tr("None — local endpoint")}</SelectItem><SelectItem value="apiKey">{tr("API key / environment variable")}</SelectItem></SelectContent></Select></div></div>
       {draft.auth === "apiKey" && <label className="block space-y-2 text-[13px] font-medium">{tr("API key or environment variable name")}<Input type="password" autoComplete="new-password" value={draft.apiKey} onChange={e => connect({apiKey:e.target.value})} placeholder={draft.apiKeyConfigured ? tr("Leave blank to keep the saved key") : tr("MY_PROVIDER_API_KEY")} /></label>}
       <Catalog key={connection} draft={draft} change={(models,automatic)=>{if(automatic)autoModels.current=new Set(models);setDraft((current:any)=>current && current.models===draft.models?{...current,models}:current);}}/>
-      <section><div className="mb-3 flex items-center justify-between"><Label>{tr("Selected models (")}{draft.models.length})</Label><Button disabled={draft.models.length>=100} variant="outline" size="sm" onClick={() => setDraft({ ...draft, models: [...draft.models, { id: "", name: "", contextWindow: 128000, maxTokens: 16384, reasoning: false, input: ["text"] }] })}><Plus className="size-3" />{tr("Add manually")}</Button></div>{draft.models.map((m: any, i: number) => <details key={i} className="mb-2 space-y-3 rounded-xl bg-secondary/50 p-3" ref={el=>{if(el&&!m.id)el.open=true;}}><summary className="cursor-pointer truncate text-sm">{m.name||m.id||tr("New model")}</summary><Input aria-label={`Model ${i + 1} ID`} value={m.id} onChange={e => setDraft({ ...draft, models: draft.models.map((x: any, j: number) => j === i ? { ...x, id: e.target.value, name: !x.name || x.name===x.id ? e.target.value : x.name } : x) })} placeholder={tr("Model ID, e.g. qwen3-coder")} /><Input aria-label={tr("Display name")} placeholder={tr("Display name")} value={m.name||""} onChange={e=>setDraft({...draft,models:draft.models.map((x:any,j:number)=>i===j?{...x,name:e.target.value}:x)})}/><div className="grid grid-cols-2 gap-3">{["contextWindow", "maxTokens"].map(k => <label key={k} className="text-xs text-muted-foreground">{k === "contextWindow" ? tr("Context window") : tr("Max output tokens")}<Input className="mt-1" type="number" min={1} placeholder={tr("Pi default")} value={m[k] || ""} onChange={e => setDraft({ ...draft, models: draft.models.map((x: any, j: number) => j === i ? { ...x, [k]: e.target.value ? Number(e.target.value) : undefined } : x) })} /></label>)}</div><label className="flex items-center justify-between text-xs">{tr("Supports thinking")}<Switch checked={!!m.reasoning} onCheckedChange={v => setDraft({ ...draft, models: draft.models.map((x: any, j: number) => j === i ? { ...x, reasoning: v } : x) })} aria-label={`Model ${i + 1} supports thinking`} /></label><Button variant="ghost" size="sm" onClick={() => setDraft({ ...draft, models: draft.models.filter((_: any, j: number) => j !== i) })}>{tr("Remove model")}</Button></details>)}</section>
+      <section><div className="mb-3 flex items-center justify-between"><Label>{tr("Selected models (")}{draft.models.length})</Label><Button variant="outline" size="sm" onClick={() => {setModelPage(Math.floor(draft.models.length / pageSize));setDraft({ ...draft, models: [...draft.models, { id: "", name: "", contextWindow: 128000, maxTokens: 16384, reasoning: false, input: ["text"] }] });}}><Plus className="size-3" />{tr("Add manually")}</Button></div>
+        {pages > 1 && <div className="mb-3 flex items-center justify-between gap-2 text-xs">
+          <Button size="sm" variant="ghost" disabled={!page} onClick={()=>setModelPage(page-1)}>{tr("Previous")}</Button>
+          <span>{page + 1} / {pages}</span>
+          <Button size="sm" variant="ghost" disabled={page + 1 >= pages} onClick={()=>setModelPage(page+1)}>{tr("Next")}</Button>
+        </div>}
+        {draft.models.slice(page*pageSize,(page+1)*pageSize).map((m: any, offset: number) => {
+          const i = page*pageSize + offset;
+          return <details key={i} className="mb-2 space-y-3 rounded-xl bg-secondary/50 p-3" ref={el=>{if(el&&!m.id)el.open=true;}}><summary className="cursor-pointer truncate text-sm">{m.name||m.id||tr("New model")}</summary><Input aria-label={`Model ${i + 1} ID`} value={m.id} onChange={e => setDraft({ ...draft, models: draft.models.map((x: any, j: number) => j === i ? { ...x, id: e.target.value, name: !x.name || x.name===x.id ? e.target.value : x.name } : x) })} placeholder={tr("Model ID, e.g. qwen3-coder")} /><Input aria-label={tr("Display name")} placeholder={tr("Display name")} value={m.name||""} onChange={e=>setDraft({...draft,models:draft.models.map((x:any,j:number)=>i===j?{...x,name:e.target.value}:x)})}/><div className="grid grid-cols-2 gap-3">{["contextWindow", "maxTokens"].map(k => <label key={k} className="text-xs text-muted-foreground">{k === "contextWindow" ? tr("Context window") : tr("Max output tokens")}<Input className="mt-1" type="number" min={1} placeholder={tr("Pi default")} value={m[k] || ""} onChange={e => setDraft({ ...draft, models: draft.models.map((x: any, j: number) => j === i ? { ...x, [k]: e.target.value ? Number(e.target.value) : undefined } : x) })} /></label>)}</div><label className="flex items-center justify-between text-xs">{tr("Supports thinking")}<Switch checked={!!m.reasoning} onCheckedChange={v => setDraft({ ...draft, models: draft.models.map((x: any, j: number) => j === i ? { ...x, reasoning: v } : x) })} aria-label={`Model ${i + 1} supports thinking`} /></label>
+          <label className="flex items-center justify-between text-xs">{tr("Accepts images")}
+            <Switch checked={!!m.input?.includes("image")} onCheckedChange={v => setDraft({ ...draft, models: draft.models.map((x: any, j: number) => j === i ? { ...x, input: v ? ["text","image"] : ["text"] } : x) })} aria-label={`Model ${i + 1} accepts images`}/>
+          </label>
+          <ModelPricing cost={m.cost} onChange={cost => setDraft({ ...draft, models: draft.models.map((x: any, j: number) => i === j ? { ...x, cost } : x) })}/>
+          <Button variant="ghost" size="sm" onClick={() => setDraft({ ...draft, models: draft.models.filter((_: any, j: number) => j !== i) })}>{tr("Remove model")}</Button></details>;})}</section>
       {!draft.originalId && data?.providers.some((p:any)=>p.id===providerName(draft.id)) && <Notice error="This provider name is taken. Edit the existing provider or choose another name."/>}
       {!hasModels && draft.originalId && <p className="text-xs text-muted-foreground">{tr("To remove the last model, remove the provider.")}</p>}
       <DialogFooter className="sm:justify-between">

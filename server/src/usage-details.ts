@@ -1,6 +1,6 @@
 import { sessionUsage } from "./sessions.ts";
 import { usagePricing } from "./usage-pricing.ts";
-import { calculateCost } from "@earendil-works/pi-ai";
+import { chatCost } from "./chat-cost.ts";
 import { ModelRegistry } from "@earendil-works/pi-coding-agent";
 import { createModelRuntime } from "./providers.ts";
 import path from "node:path";
@@ -43,7 +43,7 @@ async function sessionFiles(dir: string, recursive: boolean): Promise<string[]> 
  * stats database. Match the SDK's message, standalone and summary usage records.
  * Read-only: never writes, migrates or mutates session files.
  */
-export async function readUsageDetails(agentDir: string, timeZone = "UTC", now = Date.now(), sessionsDir?: string, published = false) {
+export async function readUsageDetails(agentDir: string, timeZone = "UTC", now = Date.now(), sessionsDir?: string, published = false, periodDays = 0, selectedProvider = "") {
   try { new Intl.DateTimeFormat("en", { timeZone }); } catch { timeZone = "UTC"; }
   // Match the exact Pi registration, including local model overrides. Only
   // initialize the registry when a transcript actually needs pricing.
@@ -53,6 +53,8 @@ export async function readUsageDetails(agentDir: string, timeZone = "UTC", now =
   };
   let rates: Awaited<ReturnType<typeof loadRates>> | undefined;
   const overall = emptyTotals();
+  const providers = new Set<string>();
+  const since = periodDays > 0 ? now - periodDays * 86400000 : 0;
   const byModel = new Map<string, Totals & { provider: string; model: string }>();
   const series = new Map<string, { timestamp: number; provider: string; model: string; tokens: number; requests: number; cost: number }>();
   const missing=new Map<string,Totals & {model:string;provider:string;point:{cost:number};group:Totals}>();
@@ -71,25 +73,22 @@ export async function readUsageDetails(agentDir: string, timeZone = "UTC", now =
       if (!stamp) continue;
       const summary = entry.type === "compaction" ? "Context compaction" : entry.type === "branch_summary" ? "Branch summary" : "";
       const provider = String(message.provider || (summary ? "Pi" : "Unattributed"));
+      providers.add(provider);
+      if (stamp < since || (selectedProvider && provider !== selectedProvider)) continue;
       const model = String(message.model || summary || "Unattributed");
       const input = num(usage.input), output = num(usage.output), cacheRead = num(usage.cacheRead), cacheWrite = num(usage.cacheWrite);
-      const reported = usage.cost?.totalFromProvider === true && Number.isFinite(usage.cost.total);
-      let cost = reported ? usage.cost.total : num(usage.cost) || num(usage.cost?.total) || ["input","output","cacheRead","cacheWrite"].reduce((sum,k)=>sum+num(usage.cost?.[k]),0);
-      let estimated = false;
-      if (!cost && !reported && !summary && model !== "Unattributed") {
+      let priced = chatCost(usage);
+      if (priced.unpriced && priced.tokens && model !== "Unattributed") {
         rates ??= await loadRates().catch(() => new Map());
-        const match = rates?.get(provider+"\0"+model);
-        if (match?.cost) {
-          cost = num(calculateCost(match, {...usage,input,output,cacheRead,cacheWrite,cost:{}}).total);
-          estimated = cost > 0;
-        }
+        priced = chatCost(usage, rates?.get(provider+"\0"+model));
       }
+      const { amount: cost, reported, estimated } = priced;
       const tokens = input + output + cacheRead + cacheWrite;
       const add = (t: Totals) => {
         t.totalRequests++; t.totalInputTokens += input; t.totalOutputTokens += output;
         t.totalCacheReadTokens += cacheRead; t.totalCacheWriteTokens += cacheWrite; t.totalCost += cost;
         if (estimated) t.estimatedRequests++;
-        if (cost === 0 && !reported && tokens > 0) t.unpricedRequests++;
+        if (cost === 0 && !reported) t.unpricedRequests++;
       };
       add(overall);
       const modelKey = `${provider}\u0000${model}`;
@@ -131,6 +130,8 @@ export async function readUsageDetails(agentDir: string, timeZone = "UTC", now =
   for (const point of modelTokenSeries) hours.set(point.timestamp, (hours.get(point.timestamp) || 0) + point.tokens);
   return {
     overall,
+    providers: [...providers].sort(),
+    scope: { provider: selectedProvider, periodDays, since, asOf: now },
     byModel: [...byModel.values()],
     modelTokenSeries,
     activity: {

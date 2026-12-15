@@ -1,7 +1,10 @@
+import { QueueRecovery } from "./QueueRecovery";
+import { ImportHandoff } from "./ChatHandoff";
 import {tr} from "@/lib/language";
 import { Notice, Empty } from "@/components/ui/feedback";
 import { useEffect, useRef } from "react";
 import { Activity, ArrowUpRight, FolderOpen, FolderPlus, MessageSquare, Plus, RefreshCw } from "lucide-react";
+import { ActivityCenter } from "./ActivityCenter";
 import { Button } from "@/components/ui/button";
 import { WorkSkeleton } from "@/components/ui/loading-shapes";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -82,6 +85,9 @@ export function HomeOverview({ projects, sessions, runningPaths, activePath, run
     <header className="home-heading">
       <h1>{tr("Workspace")}</h1>
       <div className="flex flex-wrap gap-2">
+        <QueueRecovery sessions={sessions} onSession={onSession}/>
+        <ImportHandoff sessions={sessions} onSession={onSession}/>
+        <ActivityCenter projects={projects} sessions={sessions} onSession={onSession}/>
         <Button onClick={onNewChat}><Plus className="size-4" /> {tr("New chat")}</Button>
       </div>
     </header>

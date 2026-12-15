@@ -11,7 +11,8 @@
  * "record"/"event"/"ui_request"/"ready"/"exit" events, and command-shaped
  * responses. Pi runs inside this server process instead of a child process.
  */
-import { calculateCost } from "@earendil-works/pi-ai";
+import { mcpAction } from "./mcp-actions.ts";
+import { chatCost } from "./chat-cost.ts";
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -31,16 +32,22 @@ import {
   getAgentDir,
   type AgentSession,
   type AgentSessionRuntime,
+  type ExtensionAPI,
 } from "@earendil-works/pi-coding-agent";
-import { toolModes, type ToolMode, type ToolPolicy } from "../../shared/permissions.ts";
-import { branchTasks } from "./tasks.ts";
+import { limitMode, toolModes, type ToolMode, type ToolPolicy } from "../../shared/permissions.ts";
+import { taskReader } from "./tasks.ts";
 import { BackgroundJobs } from "./background.ts";
+import { reserveAgentRun, workerEditAllowed, eligibleWorkerTool, inheritWorkerLink, savedWorkerAccess, type WorkerAccess } from "./workers.ts";
 import { FileHistory } from "./file-history.ts";
+import { recordLimits } from "./plan-usage.ts";
 import type { Feature } from "../../shared/presets.ts";
 import { createModelRuntime, providerStatuses } from "./providers.ts";
 import { customSessionDir } from "./sessions.ts";
 import { readControl } from "./control.ts";
-import { stopDelegate, approvalList, forgetApprovals, packagePaths, workspaceTools } from "./presets.ts";
+import { trackProjectSpend } from "./project-spend.ts";
+import { projectBudgetReason, projectPolicy, saveProjectPolicy } from "./project-policy.ts";
+import { projectForSession, workspacePath } from "../../shared/workspace.ts";
+import { stopDelegate, approvalHistory, approvalList, forgetApprovals, packagePaths, workspaceTools } from "./presets.ts";
 import { freebuffQuestionTools, type DesktopDialog } from "./questions.ts";
 import { freebuffWorkspaceTools } from "./freebuff-tools.ts";
 
@@ -49,6 +56,10 @@ export type RpcRecord = Record<string, any>;
 export interface SdkBridgeOptions {
   cwd: string;
   structuredQuestions?: boolean;
+  /** Internal, single-use classifier with no project trust, tools or extensions. */
+  classifier?: boolean;
+  newProjectChat?: boolean;
+  worker?: { access: WorkerAccess; parent: SdkBridge };
   /** Pi CLI-style launch flags, parsed by parseSdkLaunchArgs. */
   args?: string[];
 }
@@ -91,6 +102,7 @@ export class SdkBridge extends EventEmitter {
   #session: AgentSession | null = null;
   #controls = new WeakMap<AgentSession, {
     policy: ToolPolicy | null; features: Feature[]; history: FileHistory;
+    worker?: WorkerAccess;
     jobs: BackgroundJobs; context: { removed: number; reduced: number };
   }>();
   #live: any = null;
@@ -98,10 +110,11 @@ export class SdkBridge extends EventEmitter {
   #statsCache?: {
     revision: string; count: number; leaf: string | null; model: string;
     stats: ReturnType<AgentSession["getSessionStats"]> & {
-      pricing: { estimated: number; unpriced: number; requests: number };
+      pricing: { estimated: number; unpriced: number; requests: number; unknownSpend: number };
     };
   };
-  #branchCache?: { revision: string; tasks: ReturnType<typeof branchTasks>; usage: ReturnType<AgentSession["getContextUsage"]> };
+  #readTasks = taskReader();
+  #branchCache?: { revision: string; tasks: ReturnType<ReturnType<typeof taskReader>>; usage: ReturnType<AgentSession["getContextUsage"]> };
 
   #revision(session: AgentSession) {
     const manager = session.sessionManager;
@@ -147,6 +160,10 @@ export class SdkBridge extends EventEmitter {
     return !this.#disposed;
   }
 
+  get trackedFiles(): string[] {
+    return this.#session ? this.#controls.get(this.#session)?.history.editedPaths() ?? [] : [];
+  }
+
   get stderrTail(): string {
     return this.#diagnostics.slice(-8000);
   }
@@ -158,8 +175,14 @@ export class SdkBridge extends EventEmitter {
   start(opts: SdkBridgeOptions) {
     if (this.#runtime || this.#disposed) throw new Error("already started");
     this.#options = parseSdkLaunchArgs(opts.args ?? []);
+    if (opts.worker) {
+      // Retain launch restrictions without carrying over the parent's name,
+      // provider selection, credentials, approvals or conversation history.
+      const { name, provider, model, approve, ...options } = opts.worker.parent.#options;
+      this.#options = options;
+    }
     this.#trustOverride = this.#options.approve;
-    this.protocolReady = this.#init(opts.structuredQuestions === true).catch(error => {
+    this.protocolReady = this.#init(opts.structuredQuestions === true, opts.newProjectChat === true, opts.worker?.access, opts.classifier).catch(error => {
       this.#note("error", "Pi startup failed: " + (error instanceof Error ? error.message : String(error)));
       this.emit("event", { type: "bridge_error", message: String(error instanceof Error ? error.message : error) });
       this.emit("exit", { code: 1, signal: null });
@@ -167,7 +190,7 @@ export class SdkBridge extends EventEmitter {
     return this;
   }
 
-  async #init(structuredQuestions: boolean) {
+  async #init(structuredQuestions: boolean, newProjectChat: boolean, launch?: WorkerAccess, classifier = false) {
     const o = this.#options;
     const agentDir = getAgentDir();
     this.#trustStore = new ProjectTrustStore(agentDir);
@@ -178,20 +201,53 @@ export class SdkBridge extends EventEmitter {
     if (o.name) sessionManager.appendSessionInfo(o.name);
 
     const createRuntime = async ({ cwd, agentDir: runtimeAgentDir, sessionManager: manager, sessionStartEvent }: any) => {
+      const initialWorker = launch && manager === sessionManager;
+      if (!initialWorker && sessionStartEvent?.previousSessionFile &&
+          (sessionStartEvent.reason === "fork" || sessionStartEvent.reason === "new")) {
+        inheritWorkerLink(sessionStartEvent.previousSessionFile, manager.getSessionId(), manager.getSessionFile(), cwd);
+      }
+      const worker = initialWorker ? launch : await savedWorkerAccess(manager.getSessionId(), cwd);
+      if (worker && o.noExtensions) throw Error("Subagents require the workspace tool policy. Remove --no-extensions to open this chat.");
+      // A child starts in the trusted parent folder or an explicitly requested checkout.
+      // Do not persist a trust decision or override a subsequent revocation.
+      if (initialWorker && this.#trustStore!.get(cwd) !== false) this.#trustByCwd.set(cwd, true);
       const hasTrustResources = hasTrustRequiringProjectResources(cwd);
       // Pi returns null for an undecided project. Launch flags apply to this run only.
       const decision = this.#trustOverride ?? this.#trustByCwd.get(cwd) ?? this.#trustStore!.get(cwd);
       const shouldResolve = decision === null && hasTrustResources;
       const projectTrusted = decision ?? !hasTrustResources;
       const settingsManager = SettingsManager.create(cwd, runtimeAgentDir, { projectTrusted });
-      const features = o.noExtensions ? [] : (await readControl()).features ?? [];
-      const policy: ToolPolicy = { mode: features.includes("approvals") ? "ask" : "default", planning: false };
+      const control = await readControl();
+      const project = projectForSession({ cwd: worker?.projectCwd ?? cwd }, control.projects);
+      if (worker && (!project || (worker.projectCwd && path.relative(project.path, worker.projectCwd))))
+        throw Error("Register the original project again before resuming this subagent.");
+      const projectSettings = project && projectPolicy(project, !worker);
+      const routingOnly = classifier && o.noSession && o.noTools && o.noExtensions && o.approve === false && !worker;
+      if (o.noExtensions && !routingOnly && (projectSettings?.limit || projectSettings?.dailyBudget || projectSettings?.sandboxShell || projectSettings?.chatBudget || projectSettings?.blockedTools.length)) {
+        throw Error("This project requires workspace controls. Remove --no-extensions to open the chat.");
+      }
+      const configured = o.noExtensions ? [] : control?.features ?? [];
+      const features = worker
+        ? configured.filter(feature => !["delegation", "parallel", "background"].includes(feature))
+        : configured;
+      const workerLimit = worker && !worker.projectCwd && projectSettings?.requireWorktree ? "readOnly" : worker?.mode;
+      const policy: ToolPolicy = {
+        project: projectSettings, workerLimit, planning: false,
+        mode: limitMode(workerLimit ?? (features.includes("approvals") ? "ask" : "default"), projectSettings?.limit),
+      };
       const history = new FileHistory(runtimeAgentDir, cwd, manager.getSessionId(), manager.isPersisted() && features.includes("history"));
       if (manager.isPersisted()) history.recover();
       const context = { removed: 0, reduced: 0 };
       const { additionalExtensionPaths, desktopQuestions } = packagePaths(features, settingsManager, o, structuredQuestions);
       const desktopDialog: DesktopDialog = (payload, signal) =>
         this.#dialog(payload, { cancelled: true }, response => response, { signal });
+      const activeJobs = () => {
+        const active = this.#session;
+        const controls = active && this.#controls.get(active);
+        if (!active || !controls || controls.policy !== policy || !active.settingsManager.isProjectTrusted())
+          throw Error("Background jobs require the active trusted chat.");
+        return { session: active, jobs: controls.jobs, policy };
+      };
       const services = await createAgentSessionServices({
         cwd,
         agentDir: runtimeAgentDir,
@@ -208,24 +264,48 @@ export class SdkBridge extends EventEmitter {
           additionalExtensionPaths,
           // SDK sessions do not load the CLI built-ins automatically.
           extensionFactories: [
+            ...(worker ? [{
+              name: "worker-access",
+              hidden: true,
+              factory: (pi: ExtensionAPI) => {
+                // Tool search or an extension reload can activate more tools later.
+                pi.on("tool_call", async event => {
+                  const source = pi.getAllTools().find(tool => tool.name === event.toolName)?.sourceInfo.path;
+                  const isolated = policy.project?.sandboxShell && event.toolName === "sandbox_shell" && source === "<inline:workspace>";
+                  if (!settingsManager.isProjectTrusted() || !worker.tools.includes(isolated ? "bash" : event.toolName) ||
+                      !eligibleWorkerTool(event.toolName, source, policy.mode === "readOnly", policy.project?.blockedTools))
+                    return { block: true, terminate: true, reason: "Outside this subagent's permitted tools." };
+                  if (!await workerEditAllowed(cwd, event.toolName, source, event.input))
+                    return { block: true, reason: "Subagents can only edit ordinary files inside their working folder. Use a project-relative path." };
+                });
+              },
+            }] : []),
+            { name: "response-limits", builtin: true, factory: pi => {
+              pi.on("after_provider_response", (event, ctx) => {
+                recordLimits(ctx.model?.provider, event.headers);
+              });
+            } },
             { name: "codemode", factory: createCodemodeExtension(), replaceable: true, builtin: true },
             { name: "tool-search", factory: createToolSearchExtension(), replaceable: true, builtin: true },
             { name: "mcp", factory: createMcpExtension(), replaceable: true, builtin: true },
             ...(o.noExtensions ? [] : [{
               name: "workspace",
               factory: workspaceTools(features, policy, history, context, settingsManager, additionalExtensionPaths,
-                desktopQuestions, desktopDialog, () => {
-                  const active = this.#session;
-                  const controls = active && this.#controls.get(active);
-                  if (!active || !controls || controls.policy !== policy || !active.settingsManager.isProjectTrusted())
-                    throw Error("Background jobs require the active trusted chat.");
-                  return { session: active, jobs: controls.jobs };
-                }),
+                desktopQuestions, desktopDialog, activeJobs, () => this.checkBudget()),
             }]),
           ],
           noExtensions: o.noExtensions,
           disabledBuiltinExtensions: o.noMcp ? ["mcp"] : undefined,
           noSkills: o.noSkills,
+          // Use the global application preference only. A project's settings
+          // must never re-enable skills the user explicitly excluded.
+          skillsOverride: result => {
+            const global = settingsManager.getGlobalSettings() as { ohMyGui?: { disabledSkills?: unknown } };
+            const names = global.ohMyGui?.disabledSkills;
+            if (!Array.isArray(names) || !names.length) return result;
+            const disabled = new Set(names);
+            return { ...result, skills: result.skills.filter(skill => !disabled.has(skill.name)) };
+          },
           noPromptTemplates: o.noPromptTemplates,
           noThemes: o.noThemes,
           noContextFiles: o.noContextFiles,
@@ -234,6 +314,12 @@ export class SdkBridge extends EventEmitter {
         },
       });
       const { modelRuntime, resourceLoader } = services;
+      if (!o.noExtensions) {
+        const paths = new Set(resourceLoader.getExtensions().extensions.map(extension => extension.path));
+        if (!paths.has("<inline:workspace>") || (worker && !paths.has("<inline:worker-access>"))) {
+          throw Error("Permission controls could not be loaded. Check Pi extension settings before continuing.");
+        }
+      }
       const diagnostics: any[] = [...services.diagnostics];
       for (const { path, error } of resourceLoader.getExtensions().errors) diagnostics.push({ type: "error", message: `Failed to load extension "${path}": ${error}` });
       for (const { path, warning } of resourceLoader.getExtensions().warnings ?? []) diagnostics.push({ type: "warning", message: `Extension package "${path}": ${warning}` });
@@ -261,11 +347,25 @@ export class SdkBridge extends EventEmitter {
         scopedModels = resolved.scopedModels;
         diagnostics.push(...resolved.diagnostics);
       }
+      // Project defaults seed the first runtime only. Restores, forks, extension reloads
+      // and chats launched with explicit model flags keep Pi's normal selection.
+      if (newProjectChat && manager === sessionManager && !sessionStartEvent && !o.model && !o.provider) {
+        const target = projectForSession({ cwd }, control?.projects ?? [])?.chatModel;
+        if (target) {
+          const matches = (entry: { provider: string; id: string }) =>
+            entry.provider === target.provider && entry.id === target.modelId;
+          if (!patterns?.length || scopedModels.some(scope => matches(scope.model))) model = available.find(matches);
+          if (!model) diagnostics.push({ type: "warning", message:
+            "Project model " + target.provider + "/" + target.modelId + " is unavailable. Check Pi’s selected model before sending." });
+        }
+        newProjectChat = false;
+      }
       const created = await createAgentSessionFromServices({
         services,
         customTools: o.noTools || o.noExtensions ? [] : [
           ...(structuredQuestions ? freebuffQuestionTools(resourceLoader.getExtensions().extensions, desktopDialog) : []),
-          ...(o.noBuiltinTools ? [] : freebuffWorkspaceTools(resourceLoader.getExtensions().extensions, settingsManager)),
+          ...(o.noBuiltinTools ? [] : freebuffWorkspaceTools(resourceLoader.getExtensions().extensions,
+            settingsManager, policy, features.includes("background") ? activeJobs : undefined)),
         ],
         sessionManager: manager,
         sessionStartEvent,
@@ -276,14 +376,22 @@ export class SdkBridge extends EventEmitter {
         excludeTools: o.excludeTools,
         noTools: o.noTools ? "all" : o.noBuiltinTools ? "builtin" : undefined,
       });
+      if (project && o.noExtensions && !routingOnly) {
+        const latest = projectPolicy(project, false);
+        if (latest.limit || latest.sandboxShell || latest.dailyBudget || latest.chatBudget || latest.blockedTools.length) {
+          created.session.dispose();
+          throw Error("Project restrictions changed during startup. Reopen with workspace controls enabled.");
+        }
+      }
       const jobs = new BackgroundJobs(() => {
         if (this.#session === created.session && !this.#disposed) {
-          if (manager.isPersisted()) history.jobsChanged(jobs.running);
+          if (manager.isPersisted()) history.jobsChanged(jobs.running, jobs.list());
           this.emit("event", { type: "background_jobs", sessionId: created.session.sessionId, count: jobs.running });
         }
       });
-      this.#controls.set(created.session, { features, policy: o.noExtensions ? null : policy, history, jobs, context });
-      if (features.includes("checkpoints")) this.#addCheckpoints(created.session);
+      this.#controls.set(created.session, { features, worker, policy: o.noExtensions ? null : policy, history, jobs, context });
+      if (!routingOnly && !o.noExtensions) trackProjectSpend(created.session, policy);
+      if (features.includes("checkpoints") || (!routingOnly && !o.noExtensions)) this.#addCheckpoints(created.session, features.includes("checkpoints"));
       if (created.modelFallbackMessage && created.session.model) diagnostics.push({ type: "warning", message: created.modelFallbackMessage });
       return { ...created, services, diagnostics };
     };
@@ -299,6 +407,7 @@ export class SdkBridge extends EventEmitter {
     if (this.#disposed) return;
     if (!this.offline) {
       void this.#runtime.services.modelRuntime.refresh({ signal: AbortSignal.timeout(15_000) }).then(() => {
+        this.#statsCache = undefined;
         if (!this.#disposed) this.emit("event", { type: "models_changed" });
       }).catch(() => {});
     }
@@ -307,7 +416,34 @@ export class SdkBridge extends EventEmitter {
     this.emit("ready", this.ready);
   }
 
-  #addCheckpoints(session: AgentSession) {
+  #budgetReason(session: AgentSession) {
+    const project = this.#controls.get(session)?.policy?.project;
+    if (project?.dailyBudget) {
+      const reason = projectBudgetReason(project);
+      if (reason) return reason;
+    }
+    const budget = project?.chatBudget;
+    if (!budget) return;
+    const { cost, pricing } = this.#sessionStats(session);
+    if (cost >= budget - 1e-9) return "Chat budget reached. Adjust the project budget in Permissions to continue.";
+    if (pricing.unknownSpend) return "Some usage in this chat has no price. Check the model rates or remove the budget in Project limits to continue.";
+  }
+
+  checkBudget() {
+    if (!this.#session || this.#disposed) throw Error("Chat is no longer available.");
+    const reason = this.#budgetReason(this.#session);
+    if (reason) throw Error(reason);
+  }
+
+  #addCheckpoints(session: AgentSession, periodic: boolean) {
+    // Pi can consume steering messages or retry without a new HTTP command.
+    // Keep Pi's tagged agent stream intact so summary auth resolves only once.
+    const stream = session.modelRuntime.streamSimple.bind(session.modelRuntime);
+    session.modelRuntime.streamSimple = (...args) => {
+      const reason = this.#budgetReason(session);
+      if (reason) throw Error(reason);
+      return stream(...args);
+    };
     // Keep Pi's boundary hooks. An aborted signal alone can still reach the next provider call.
     const finish = session.agent.finishTurn;
     let rounds = 0;
@@ -317,7 +453,13 @@ export class SdkBridge extends EventEmitter {
     session.agent.finishTurn = async (turn, signal) => {
       const decision = (await finish?.(turn, signal)) || undefined;
       if (signal?.aborted) return { action: "end" };
-      if (decision?.action === "end" || !turn.toolResults.length || ++rounds % 12 !== 0) return decision;
+      if (decision?.action === "end") return decision;
+      const reason = this.#budgetReason(session);
+      if (reason) {
+        this.#note("warning", reason);
+        return { action: "end" };
+      }
+      if (!periodic || !turn.toolResults.length || ++rounds % 12 !== 0) return decision;
       const proceed = await this.#dialog({
         method: "confirm", title: "Continue this run?",
         message: "Pi has completed " + rounds + " rounds of tool use. Allow up to 12 more rounds? Additional model calls may incur charges.",
@@ -334,14 +476,21 @@ export class SdkBridge extends EventEmitter {
     }
     this.#unsubscribe?.();
     this.#session = session;
+    const activePolicy = this.#controls.get(session)?.policy;
+    if (activePolicy?.project) {
+      // A project may have been restricted while a new SDK session was initializing.
+      activePolicy.project = projectPolicy(activePolicy.project, activePolicy.project.editable);
+      activePolicy.mode = limitMode(activePolicy.mode, activePolicy.project.limit);
+    }
     this.#statsCache = this.#branchCache = undefined;
+    this.#readTasks = taskReader();
     this.#live = null;
     this.#liveTools.clear();
     // Subscribe before binding so session_start extension events reach the client.
     this.#unsubscribe = session.subscribe((event: any) => {
       this.lastActivity = Date.now();
       if (event.type === "agent_start" || event.type === "agent_settled" || event.type === "tool_execution_end") {
-        this.#controls.get(session)?.history.track(event, session.sessionManager.isPersisted());
+        this.#controls.get(session)?.history.track(event, session.sessionManager.isPersisted(), session.sessionManager);
       }
       if ((event.type === "message_update" || event.type === "message_start") && event.message.role === "assistant") {
         this.#live = event.message;
@@ -392,6 +541,13 @@ export class SdkBridge extends EventEmitter {
       shutdownHandler: () => { void this.stop(); },
       onError: (err: any) => this.emit("event", { type: "extension_error", extensionPath: err.extensionPath, event: err.event, error: err.error }),
     });
+    const worker = this.#controls.get(session)?.worker;
+    if (worker) {
+      const tools = session.getAllTools();
+      const policy = this.#controls.get(session)?.policy;
+      session.setActiveToolsByName(session.getActiveToolNames().filter(name => worker.tools.includes(name) &&
+        eligibleWorkerTool(name, tools.find(t => t.name === name)?.sourceInfo.path, policy?.mode === "readOnly", policy?.project?.blockedTools)));
+    }
     this.#reportDiagnostics();
   }
 
@@ -514,14 +670,75 @@ export class SdkBridge extends EventEmitter {
     return policy ? { ...policy } : null;
   }
 
+  get workerAccess() {
+    return this.#session && this.#controls.get(this.#session)?.worker;
+  }
+
+  async abortWorker(id: string) {
+    const session = this.#session;
+    if (!session || session.sessionId !== id || !this.workerAccess) throw Error("Subagent session changed.");
+    session.abortBash();
+    const stopping = session.abort();
+    for (const [targetId, pending] of this.#pendingUi) {
+      pending.resolve({ cancelled: true });
+      this.emit("ui_request", { type: "extension_ui_request", method: "cancel", targetId });
+    }
+    await stopping;
+  }
+
+  async setProjectPolicy(body: RpcRecord, bridges: SdkBridge[]) {
+    const { projects } = await readControl();
+    const session = this.#session;
+    const current = session && this.#controls.get(session)?.policy?.project;
+    if (!session || session.sessionId !== body.sessionId || !current?.editable || this.workerAccess)
+      throw Error("Open a registered project chat to edit permissions.");
+    const root = workspacePath(current.path);
+    const registered = projectForSession({ cwd: session.sessionManager.getCwd() }, projects);
+    if (registered?.id !== current.id || workspacePath(registered.path) !== root)
+      throw Error("The project changed. Reopen this chat.");
+    const affected: { bridge: SdkBridge; session: AgentSession; policy: ToolPolicy }[] = [];
+    for (const bridge of bridges) {
+      const active = bridge.#session;
+      if (!active || !bridge.alive) continue;
+      const policy = bridge.#controls.get(active)?.policy;
+      const folder = projectForSession({ cwd: bridge.workerAccess?.projectCwd ?? active.sessionManager.getCwd() }, projects);
+      if (workspacePath(policy?.project?.path ?? "") !== root && (!folder || workspacePath(folder.path) !== root)) continue;
+      if (!policy || !active.isIdle || active.isRetrying || active.isBashRunning || active.pendingMessageCount ||
+          bridge.busy || policy.planning || bridge.#disposed) {
+        throw Error("Finish project work and exit plan mode before changing project permissions. Close chats with extensions disabled.");
+      }
+      affected.push({ bridge, session: active, policy });
+    }
+    if (!affected.some(item => item.bridge === this)) throw Error("This project chat changed.");
+    const saved = saveProjectPolicy(current, body);
+    for (const item of affected) {
+      const { bridge, session: active, policy } = item;
+      forgetApprovals(policy);
+      policy.project = { ...saved, editable: !bridge.workerAccess };
+      // Removing a cap never raises access in already open chats.
+      const worker = bridge.workerAccess;
+      policy.workerLimit = worker && !worker.projectCwd && saved.requireWorktree ? "readOnly" : worker?.mode;
+      policy.mode = limitMode(limitMode(policy.mode, saved.limit), policy.workerLimit);
+      bridge.emit("event", { type: "tool_policy_changed", sessionId: active.sessionId, toolPolicy: { ...policy } });
+    }
+    return this.toolPolicy;
+  }
+
   setToolMode(mode: unknown, sessionId: unknown) {
     const session = this.#session;
     if (!session || session.sessionId !== sessionId) throw new Error("Session changed. Reopen permissions.");
     const policy = this.#controls.get(session)?.policy;
     if (!policy) throw new Error("Tool controls require extensions.");
     if (typeof mode !== "string" || !Object.hasOwn(toolModes, mode)) throw new Error("Unknown tool mode.");
-    if (session.isStreaming || session.isCompacting || session.pendingMessageCount || policy.planning) {
+    if (!session.isIdle || session.isRetrying || session.isBashRunning || this.busy || session.pendingMessageCount || policy.planning) {
       throw new Error("Wait for Pi to finish and exit plan mode before changing permissions.");
+    }
+    if (limitMode(mode as ToolMode, policy.project?.limit) !== mode)
+      throw Error("This mode exceeds the project's permission limit.");
+    const worker = this.workerAccess;
+    if (worker && mode !== "readOnly" && (policy.workerLimit === "readOnly" || worker.mode === "readOnly" || mode === "default" ||
+        (worker.mode === "request" && mode === "ask"))) {
+      throw Error("That exceeds the permissions granted to this subagent.");
     }
     if (policy.mode !== mode) forgetApprovals(policy);
     policy.mode = mode as ToolMode;
@@ -537,13 +754,18 @@ export class SdkBridge extends EventEmitter {
     switch (cmd.action) {
       case "status": break;
       case "dismissInterrupted":
+        if (!session.isIdle || session.isRetrying || (history.interrupted?.started ?? null) !== cmd.started ||
+            history.interruptedJobs !== cmd.jobs) throw Error("The interruption changed. Review the current chat.");
         history.dismiss();
         if (jobs.running) history.jobsChanged(jobs.running);
+        this.emit("event", { type: "interruption_reviewed", sessionId: session.sessionId });
         return {};
       case "stopDelegate":
         if (!policy) throw Error("No active delegate.");
         stopDelegate(policy, String(cmd.id));
         return {};
+      case "approvalHistory":
+        return policy ? approvalHistory(policy) : [];
       case "approvals":
         if (!policy) return [];
         if (cmd.revoke && typeof cmd.revoke === "string") {
@@ -552,16 +774,43 @@ export class SdkBridge extends EventEmitter {
           return list;
         }
         return approvalList(policy);
-      case "reviewTurn":
-        return history.reviewTurn(String(cmd.turn));
-      case "undoTurn":
+      case "reviewTurn": {
+        const review = await history.reviewTurn(String(cmd.turn));
+        const rewind = history.rewindTarget(review.turn, session.sessionManager.getLeafId());
+        return { ...review, rewindLeaf: rewind?.leaf };
+      }
+      case "undoTurn": {
         if (!policy || policy.mode === "readOnly" || policy.planning || !session.isIdle || jobs.running ||
+            session.isRetrying || session.isBashRunning || session.pendingMessageCount || this.#pendingUi.size ||
             cmd.confirm !== true || !Array.isArray(cmd.ids)) throw Error("Wait for an idle, writable chat and confirm the preview.");
+        const manager = session.sessionManager;
+        const nav = cmd.rewindLeaf ? history.rewindTarget(String(cmd.turn), manager.getLeafId()) : undefined;
+        if (cmd.rewindLeaf && (!nav || nav.leaf !== cmd.rewindLeaf)) throw Error("The conversation changed. Review the turn again.");
         this.#restoring = true;
-        try { await history.undoTurn(String(cmd.turn), cmd.ids); } finally { this.#restoring = false; }
+        let navigating = false;
+        try {
+          await history.undoTurn(String(cmd.turn), cmd.ids, nav ? async () => {
+            if (manager.getLeafId() !== nav.leaf) throw Error("The conversation changed.");
+            navigating = true;
+            const result = await session.navigateTree(nav.target, { summarize: false });
+            if (result.cancelled) throw Error("Pi cancelled the rewind.");
+          } : undefined);
+        } catch (error) {
+          if (nav && navigating && manager.getLeafId() !== nav.leaf) {
+            await session.navigateTree(nav.leaf, { summarize: false }).catch(() => undefined);
+            if (manager.getLeafId() !== nav.leaf)
+              throw Error((error as Error).message + " Check the conversation branch. Pi could not restore it.");
+          }
+          throw error;
+        } finally {
+          if (navigating) this.#statsCache = this.#branchCache = undefined;
+          this.#restoring = false;
+        }
         break;
+      }
       case "start":
         if (!policy || !kinds.includes(cmd.kind)) throw new Error("Job unavailable.");
+        if (cmd.kind === "model") this.checkBudget();
         jobs.start(session, policy, cmd.kind, cmd.input, cmd.model);
         break;
       case "openShell":
@@ -589,6 +838,7 @@ export class SdkBridge extends EventEmitter {
     }
     return {
       features, model, context, kinds, jobs: jobs.list(), directory: session.sessionManager.getCwd(),
+      recentJobs: history.recentJobs,
       persistent: session.sessionManager.isPersisted(), changes: history.list(), checks: [...history.checks.values()].reverse(),
       notice: history.notice,
     };
@@ -618,7 +868,7 @@ export class SdkBridge extends EventEmitter {
       cursor === cache.leaf ? cache.stats : undefined;
     const stats = previous ? { ...previous, tokens: { ...previous.tokens },
       sessionFile: session.sessionFile, contextUsage: session.getContextUsage() } : session.getSessionStats();
-    let { estimated, unpriced, requests } = previous?.pricing ?? { estimated: 0, unpriced: 0, requests: 0 };
+    let { estimated, unpriced, requests, unknownSpend } = previous?.pricing ?? { estimated: 0, unpriced: 0, requests: 0, unknownSpend: 0 };
     let total = previous?.cost ?? 0;
     let rates: Map<string, any> | undefined;
     for (const entry of (previous ? delta.reverse() : manager.getEntries()) as any[]) {
@@ -642,25 +892,20 @@ export class SdkBridge extends EventEmitter {
         }
       }
       requests++;
-      const amount = typeof usage.cost === "number" ? usage.cost : usage.cost?.total;
-      if (Number.isFinite(amount) && usage.cost?.totalFromProvider === true) {
-        total += amount;
-        continue;
+      let priced = chatCost(usage);
+      if (priced.unpriced && priced.tokens) {
+        rates ??= new Map(session.modelRuntime.getAvailableSnapshot().map(item =>
+          [item.provider + "\0" + item.id, item] as const));
+        priced = chatCost(usage, rates.get((row.provider || entry.provider) + "\0" + (row.model || row.modelId || entry.modelId)));
       }
-      // Pi computes cost from rates when the provider did not send a bill.
-      let value = Number.isFinite(amount) ? amount : 0;
-      if (!value) rates ??= new Map(session.modelRuntime.getAvailableSnapshot().map(item =>
-        [item.provider + "/" + item.id, item] as const));
-      const rate = rates?.get(row.provider + "/" + (row.model || row.modelId));
-      if (!value && rate?.cost) {
-        try { value = calculateCost(rate, { ...usage, cost: {} }).total; } catch { value = 0; }
+      total += priced.amount;
+      if (priced.estimated) estimated++;
+      if (priced.unpriced) {
+        unpriced++;
+        if (priced.tokens || (row.role === "assistant" && !["error", "aborted"].includes(row.stopReason))) unknownSpend++;
       }
-      if (Number.isFinite(value) && value > 0) {
-        estimated++;
-        total += value;
-      } else unpriced++;
     }
-    const result = { ...stats, cost: total, pricing: { estimated, unpriced, requests } };
+    const result = { ...stats, cost: total, pricing: { estimated, unpriced, requests, unknownSpend } };
     this.#statsCache = { revision, count, leaf, model, stats: result };
     return result;
   }
@@ -670,7 +915,7 @@ export class SdkBridge extends EventEmitter {
     if (!session) return {};
     const revision = this.#revision(session);
     if (this.#branchCache?.revision !== revision) {
-      this.#branchCache = { revision, tasks: branchTasks(session.sessionManager.getBranch()), usage: session.getContextUsage() };
+      this.#branchCache = { revision, tasks: this.#readTasks(session.sessionManager), usage: session.getContextUsage() };
     }
     return {
       model: session.model,
@@ -696,6 +941,7 @@ export class SdkBridge extends EventEmitter {
       trustOverride: this.#trustOverride,
       activeToolNames: session.getActiveToolNames(),
       toolPolicy: this.toolPolicy,
+      isolatedCheckout: !!this.workerAccess?.projectCwd,
       tasks: this.#branchCache.tasks,
       interruptedTurn: this.#controls.get(session)?.history.interrupted,
       interruptedJobs: this.#controls.get(session)?.history.interruptedJobs ?? 0,
@@ -735,8 +981,15 @@ export class SdkBridge extends EventEmitter {
     const session = this.#session!;
     const runtime = this.#runtime!;
     this.lastActivity = Date.now();
+    if (["prompt", "steer", "follow_up", "compact"].includes(cmd.type)) {
+      const exitPlan = cmd.type === "prompt" && cmd.message === "/plan" && this.toolPolicy?.planning;
+      if (!exitPlan) this.checkBudget();
+    }
     if (this.#restoring && !cmd.type?.startsWith("get_")) throw new Error("A file restore is in progress.");
     const checkQueue = () => {
+      const history = this.#controls.get(session)?.history;
+      if (cmd.queuedDraft && (history?.interrupted || history?.interruptedJobs))
+        throw Error("Review the interrupted work in this chat before resuming the queue.");
       if (cmd.queuedDraft && (this.toolPolicy?.proposal || this.#pendingUi.size))
         throw Error("Resolve the pending request before resuming the queue.");
     };
@@ -767,6 +1020,7 @@ export class SdkBridge extends EventEmitter {
         checkQueue();
         return await new Promise((resolve, reject) => {
           let preflight = false;
+          const release = reserveAgentRun(this);
           void session.prompt(cmd.message, {
             images: cmd.images,
             streamingBehavior: cmd.streamingBehavior,
@@ -774,8 +1028,19 @@ export class SdkBridge extends EventEmitter {
             preflightResult: (disposition: any) => { preflight = true; resolve({ disposition }); },
           }).then(() => { if (!preflight) resolve({ disposition: "handled" }); }).catch((error: any) => {
             if (!preflight) reject(new Error(error?.message ?? String(error)));
-            else if (session === this.#session) this.#note("error", "Turn interrupted. " + (error?.message ?? String(error)));
-          });
+            else if (session === this.#session) {
+              const history = this.#controls.get(session)?.history;
+              if (session.isIdle && !session.isRetrying) {
+                history?.markInterrupted();
+                this.#live = null;
+                this.#liveTools.clear();
+                this.#statsCache = this.#branchCache = undefined;
+              }
+              this.emit("event", { type: "turn_interrupted", sessionId: session.sessionId,
+                settled: session.isIdle && !session.isRetrying, interruptedTurn: history?.interrupted });
+              this.#note("error", "Turn interrupted. " + (error?.message ?? String(error)));
+            }
+          }).finally(release);
         });
       }
       case "steer":
@@ -832,21 +1097,28 @@ export class SdkBridge extends EventEmitter {
         session.abortRetry();
         return {};
       case "bash": {
-        const eventResult = await session.extensionRunner.emitUserBash({
-          type: "user_bash",
-          command: cmd.command,
-          excludeFromContext: cmd.excludeFromContext ?? false,
-          cwd: session.sessionManager.getCwd(),
-        });
-        if (eventResult?.result) {
-          session.recordBashResult(cmd.command, eventResult.result, { excludeFromContext: cmd.excludeFromContext });
-          return eventResult.result;
-        }
-        return await session.executeBash(cmd.command, undefined, {
-          excludeFromContext: cmd.excludeFromContext,
-          id: cmd.id,
-          operations: eventResult?.operations,
-        });
+        if (this.toolPolicy?.project?.sandboxShell) throw Error("Direct host commands are disabled in isolated projects.");
+        if (this.toolPolicy?.project?.blockedTools.includes("bash")) throw Error("Bash is disabled in Project limits.");
+        if (this.toolPolicy?.mode === "readOnly" || this.toolPolicy?.planning)
+          throw Error("Shell commands are disabled in read-only and plan modes.");
+        const release = reserveAgentRun(this);
+        try {
+          const eventResult = await session.extensionRunner.emitUserBash({
+            type: "user_bash",
+            command: cmd.command,
+            excludeFromContext: cmd.excludeFromContext ?? false,
+            cwd: session.sessionManager.getCwd(),
+          });
+          if (eventResult?.result) {
+            session.recordBashResult(cmd.command, eventResult.result, { excludeFromContext: cmd.excludeFromContext });
+            return eventResult.result;
+          }
+          return await session.executeBash(cmd.command, undefined, {
+            excludeFromContext: cmd.excludeFromContext,
+            id: cmd.id,
+            operations: eventResult?.operations,
+          });
+        } finally { release(); }
       }
       case "abort_bash":
         session.abortBash();
@@ -914,6 +1186,13 @@ export class SdkBridge extends EventEmitter {
       }
       case "get_messages":
         return { messages: session.messages };
+      case "mcp_action": {
+        if (this.workerAccess || cmd.expectedSession !== session.sessionId)
+          throw Error("Open a regular chat before managing MCP connections.");
+        const result = await mcpAction(session, cmd.action, cmd.server);
+        if (session !== this.#session) throw Error("The chat changed. Refresh MCP status.");
+        return result;
+      }
       case "get_mcp_status": {
         const runner = session.extensionRunner;
         const command = runner.getCommand("mcp");
@@ -944,6 +1223,7 @@ export class SdkBridge extends EventEmitter {
         // SDK tree navigation (same capability the pi TUI /tree uses); stays in this session file.
         const entryId = String(cmd.entryId ?? "");
         if (!entryId) throw new Error("navigate_tree requires entryId");
+        if (cmd.summarize) this.checkBudget();
         return await session.navigateTree(entryId, {
           summarize: !!cmd.summarize,
           customInstructions: typeof cmd.customInstructions === "string" && cmd.customInstructions ? cmd.customInstructions : undefined,
@@ -992,6 +1272,12 @@ export class SdkBridge extends EventEmitter {
         const loader = session.resourceLoader;
         const prompts = loader.getPrompts();
         return {
+          skills: loader.getSkills().skills.map(skill => ({
+            name: skill.name, description: skill.description, filePath: skill.filePath,
+            source: skill.sourceInfo.origin === "package" ? "package" : skill.sourceInfo.scope,
+            packageSource: skill.sourceInfo.origin === "package" && skill.sourceInfo.source?.startsWith("npm:")
+              ? skill.sourceInfo.source : undefined,
+          })),
           agentsFiles: loader.getAgentsFiles().agentsFiles.map(file => ({ path: file.path, name: path.basename(file.path), bytes: Buffer.byteLength(file.content) })),
           systemPromptSource: loader.getSystemPromptSource()?.path ?? null,
           appendSystemPromptSources: loader.getAppendSystemPromptSources().map(source => source.path),

@@ -2763,3 +2763,10 @@ input:disabled + .mcp-choice {opacity:.5}
 .provider-results {display:grid;gap:var(--space-content);min-width:0}
 .provider-results .provider-actions {margin-left:auto}
 
+
+.feedback-notice .feedback-copy { min-width: 0; overflow-wrap: anywhere; }
+.feedback-notice [data-slot=button] { flex-shrink: 0; }
+@media (prefers-reduced-motion:no-preference) {
+  @keyframes feedback-in { from { opacity: 0; transform: translateY(3px); } }
+  .feedback-notice, .feedback-empty { animation: feedback-in var(--dur-control) var(--ease-out); }
+}
