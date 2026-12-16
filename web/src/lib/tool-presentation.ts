@@ -23,7 +23,3 @@ export function packageChanges(path:string,args:any){
   }return changes;
  }catch{return [];}
 }
-export function localPreviewURL(text:string){
- for(const match of text.matchAll(/https?:\/\/[^\s<>"']+/g))try{const url=new URL(match[0].replace(/[),.;]+$/,''));if(['localhost','127.0.0.1','[::1]'].includes(url.hostname)&&!url.username&&!url.password&&![...url.searchParams.keys()].some(k=>/token|key|secret|code/i.test(k)))return url.href;}catch{}
- return null;
-}

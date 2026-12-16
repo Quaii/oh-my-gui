@@ -1,7 +1,7 @@
 import { tr } from "@/lib/language";
 import { DelegatedWork } from "./DelegatedWork";
 import {searchSiteLabel,webSources}from"../lib/web-sources";
-import {CommitResult,TestResult,StackTrace,LocalWebPreview} from "./ToolPatterns";
+import {CommitResult,TestResult,StackTrace} from "./ToolPatterns";
 import {PackageInfo} from "./ui/package-info";
 import {packageChanges,testSummary} from "../lib/tool-presentation";
 import { TerminalCommand, TraceRow } from "@/components/ui/ai-trace";
@@ -149,7 +149,6 @@ export function ToolCard({run, compact, pending}:{run:ToolRunView;compact?:boole
       <div className="space-y-2">
         {isShell && <CodeBlock code={String(args.command || "Shell command")} language="bash" showLineNumbers={false} />}
         {isShell && !running && !run.isError && <CommitResult command={String(args.command || "")} output={text} />}
-        {isShell && <LocalWebPreview text={text} />}
         {isSearch && !run.isError && <WebSearch sources={sources} label={running ? undefined : searchSiteLabel(sources)} status={running ? "searching" : "done"} query={String(args.query ?? args.search_query ?? "")} />}
         {packages.map(item => <PackageInfo key={item.group + "/" + item.name} {...item} />)}
         {isEdit && (args.oldText || args.newText || args.old_string || args.new_string) && <DiffView oldText={args.oldText ?? args.old_string ?? ""} newText={args.newText ?? args.new_string ?? ""} />}
@@ -160,7 +159,7 @@ export function ToolCard({run, compact, pending}:{run:ToolRunView;compact?:boole
       </div>
     </TraceRow></div>;
   }
-  if(isShell)return <div className="space-y-3">{!running&&!run.isError&&<CommitResult command={String(args.command||"")} output={text}/>}<LocalWebPreview text={text}/>{!running&&testSummary(text)?<TestResult output={text}/>:<TerminalCommand command={String(args.command || "Shell command")} output={text} running={running} isError={run.isError} exitCode={run.result?.details?.exitCode ?? run.result?.exitCode}/>}</div>;
+  if(isShell)return <div className="space-y-3">{!running&&!run.isError&&<CommitResult command={String(args.command||"")} output={text}/>}{!running&&testSummary(text)?<TestResult output={text}/>:<TerminalCommand command={String(args.command || "Shell command")} output={text} running={running} isError={run.isError} exitCode={run.result?.details?.exitCode ?? run.result?.exitCode}/>}</div>;
   if(run.isError)return <StackTrace output={text||"Tool execution failed"}/>;
   const title=`${run.name} · ${argsSummary(run.name,args)}${run.isError?" · failed":""}`;
   const images=(run.result?.content || []).filter((b:any)=>b.type==="image"&&b.data);

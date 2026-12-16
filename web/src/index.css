@@ -2794,10 +2794,10 @@ input:disabled + .mcp-choice {opacity:.5}
 }
 /* These fixed Radix wrappers receive viewport-space coordinates. Unscale the
    placement wrapper, then restore the user's scale on the menu itself. */
-html:not([data-desktop-setup=true],[data-tray=true]) [data-radix-popper-content-wrapper]:has(> :is(.composer-menu,.composer-attachment-menu,.composer-attachment-tooltip,.composer-status-popover,.composer-thinking-menu)) {
+html:not([data-desktop-setup=true],[data-tray=true]) [data-radix-popper-content-wrapper]:has(> :is(.composer-menu,.composer-attachment-tooltip,.composer-status-popover,.composer-thinking-menu)) {
   zoom:calc(1 / var(--workspace-ui-scale,1));
 }
-html:not([data-desktop-setup=true],[data-tray=true]) [data-radix-popper-content-wrapper] > :is(.composer-menu,.composer-attachment-menu,.composer-attachment-tooltip,.composer-status-popover,.composer-thinking-menu) {
+html:not([data-desktop-setup=true],[data-tray=true]) [data-radix-popper-content-wrapper] > :is(.composer-menu,.composer-attachment-tooltip,.composer-status-popover,.composer-thinking-menu) {
   zoom:var(--workspace-ui-scale,1);
 }
 html:not([data-desktop-setup=true],[data-tray=true]) [data-radix-popper-content-wrapper] > .composer-menu {

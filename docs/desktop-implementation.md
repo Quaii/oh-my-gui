@@ -65,7 +65,7 @@ still need hands-on verification. It is separate from the historical performance
 | Settings → Installation | Schedule or create encrypted local snapshots. Extract a copy or select missing files to restore. | Back up the entire snapshot folder. Keep the passphrase separately. No automatic changes to active settings or chats. |
 | Providers, Marketplace and MCP | Manage named accounts using Pi login, check credentials or refresh catalogs, review declared dependencies and choose a published npm release, sign in to a supported MCP server and reconnect. | One active credential per provider. A catalog check cannot confirm billable generation. Installing an older release cannot undo external side effects. |
 | Git review and Files | Inspect GitHub PR and CI information on request, resolve and stage conflicts, manage worktrees, discover nested repositories and search names or file contents. Review notes persist on this device. Structured file previews supplement HTML and image previews. | The GitHub lookup needs connectivity and access. Notes stay local until you confirm publication. Removing a worktree requires a clean, inactive checkout. |
-| Dictation and attachments | Check a local speech endpoint, choose models and use on-device speech if supported. Attach a reviewed URL and excerpt or open a link in the browser. | On-device recognition and language-pack support depend on the host. A URL attachment does not scrape or automate the page. |
+| Dictation and attachments | Check a local speech endpoint, choose models and use on-device speech if supported. Attach files and images or open a link in the browser. | On-device recognition and language-pack support depend on the host. The desktop app does not automate the browser. |
 
 ### Scheduling and recovery boundaries
 
@@ -108,8 +108,7 @@ A snapshot includes eligible Pi session logs, selected interface preferences, ro
 
 | Where | What to expect |
 | --- | --- |
-| Composer → Attach files or a web page | Open a URL in a separate private desktop webview. External links remain available if preview is unavailable. Manage private windows, navigate, reload and copy a page location from the composer. Mark up a manually supplied screenshot with up to nine points. |
-| Visual feedback | Paste or choose a screenshot, mark a detail and attach it with the page URL and your comments. Capture is manual. Check the draft before sending. |
+| Composer → Attach files | Choose images or text files, or paste a screenshot. Links open in the system browser. Browser control requires a separately installed tool. |
 | Composer → Prompt templates | Create reusable prompts with double-brace variables. Fill and preview a template in the composer and add it to your draft without sending. |
 | Add project → Mounted | Choose a mounted network share or SSHFS path. Save a shortcut, recheck access or forget the shortcut. Mounting and authentication belong to the OS. Commands run on this computer. A readable mount point alone cannot prove the remote service is online. |
 

@@ -8,7 +8,6 @@ import { PendingPiInputs, type PendingInputs } from "./PendingPiInputs";
 
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@/components/ui/dropdown-menu";
 import { ContextUsage } from "./ContextUsage";
-import { AttachmentMenu } from "./WebPageAttachment";
 import { VoiceInput } from "./VoiceInput";
 import { useComposerContext, readDocument, textFileTypes } from "./ComposerContext";
 import { localPanel, useComposerSuggestions, type SessionRef } from "./ComposerMentions";
@@ -18,7 +17,7 @@ import { PromptBox } from "@/components/ui/prompt-box";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import type { ChatState } from "../lib/store";
-import { Brain, ChevronDown, Pencil, Square, X } from "lucide-react";
+import { Paperclip, Brain, ChevronDown, Pencil, Square, X } from "lucide-react";
 import type { DraftImage } from "../lib/composer-queue";
 import { beginHistoryAttachmentRead, getHistoryDraft, startHistoryDraft, subscribeHistoryDrafts, writeHistoryDraft,
   type HistoryEdit, type HistoryDraft } from "../lib/history-drafts";
@@ -528,10 +527,15 @@ export function Composer(props: ComposerProps) {
         }}
         actions={
           <>
-            <AttachmentMenu editing={!!editId} disabled={disabled || reading}
-              maxBytes={MAX_BYTES} imageAvailable={images.length < MAX_IMAGES}
-              addImage={image => setImages(prev => [...prev, image])}
-              onFile={() => fileRef.current?.click()} add={context.add}/>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button type="button" className="composer-chip" disabled={disabled || reading}
+                  aria-label={tr(editId ? "Attach images" : "Attach files")} onClick={() => fileRef.current?.click()}>
+                  <Paperclip className="size-3"/>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="top" className="composer-attachment-tooltip">{tr(editId ? "Attach images" : "Attach images or text files")}</TooltipContent>
+            </Tooltip>
             <input
               ref={fileRef}
               type="file"
