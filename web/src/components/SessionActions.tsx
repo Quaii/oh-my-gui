@@ -17,9 +17,10 @@ type Props = {
   queued: boolean;
   title: string;
   canReview: boolean;
+  visible?: boolean;
 };
 
-export function SessionActions({ chat, cmd, onWorkspace, queued, title, canReview }: Props) {
+export function SessionActions({ chat, cmd, onWorkspace, queued, title, canReview, visible = true }: Props) {
   const [open, setOpen] = useState(false);
   const [showJobs, setShowJobs] = useState(false);
   const [showWorktrees, setShowWorktrees] = useState(false);
@@ -31,28 +32,28 @@ export function SessionActions({ chat, cmd, onWorkspace, queued, title, canRevie
   const controls = chat.key && chat.state?.sessionId && hasSessionControls(features);
   useEffect(() => {
     const jobs = () => {
-      if (controls && !busy) { setShowJobs(true); setTab("controls"); setOpen(true); }
+      if (visible && controls && !busy) { setShowJobs(true); setTab("controls"); setOpen(true); }
     };
     window.addEventListener("omp:open-jobs", jobs);
     return () => window.removeEventListener("omp:open-jobs", jobs);
-  }, [controls, busy]);
+  }, [visible, controls, busy]);
   const count = chat.state?.backgroundJobs ?? 0;
   const policy = chat.state?.toolPolicy;
   const locked = queued || chat.running || chat.state?.isStreaming || chat.state?.isSettled === false ||
     !!chat.state?.pendingMessageCount || policy?.planning || policy?.mode === "readOnly";
   const active = (tab === "controls" && !controls) || (tab === "review" && !canReview) ? "session" : tab;
   useEffect(() => {
-    const review = () => { if (canReview) { setShowWorktrees(true); setTab("review"); setOpen(true); } };
+    const review = () => { if (visible && canReview) { setShowWorktrees(true); setTab("review"); setOpen(true); } };
     window.addEventListener("omp:review-worktrees", review);
     return () => window.removeEventListener("omp:review-worktrees", review);
-  }, [canReview]);
+  }, [visible, canReview]);
   const actions = <SessionWorkflows chat={chat} cmd={cmd} queued={queued}/>;
-  return <Dialog open={open} onOpenChange={next => { if (!busy) { setShowJobs(false); setOpen(next); } }}>
-    <Tooltip><TooltipTrigger asChild><DialogTrigger asChild>
+  return <Dialog open={open && visible} onOpenChange={next => { if (!busy) { setShowJobs(false); setOpen(next); } }}>
+    {visible && <Tooltip><TooltipTrigger asChild><DialogTrigger asChild>
       <Button className="floating-toolbar-button size-9 text-muted-foreground" aria-label={tr("Chat actions")} variant="ghost" size="icon">
         <Ellipsis className="size-4" />
       </Button>
-    </DialogTrigger></TooltipTrigger><TooltipContent>{tr("Chat actions")}</TooltipContent></Tooltip>
+    </DialogTrigger></TooltipTrigger><TooltipContent>{tr("Chat actions")}</TooltipContent></Tooltip>}
     <DialogContent className={`session-actions-dialog max-h-[85dvh] grid-rows-[auto_minmax(0,1fr)] overflow-hidden ${canReview && tab === "review" ? "sm:max-w-4xl" : "sm:max-w-2xl"}`}>
       <DialogHeader><DialogTitle>{tr("Chat actions")}</DialogTitle>
         <DialogDescription className="truncate">{title}</DialogDescription>

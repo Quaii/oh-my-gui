@@ -6,7 +6,7 @@ import { Badge } from "../ui/badge";
 import { Input } from "../ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../ui/dialog";
 import { ProviderIcon } from "../ProviderIcon";
-import { post } from "../../lib/api";
+import { api, post } from "../../lib/api";
 import type { LoginMethod, LoginState, ProviderAccount, ProviderCheck, ProviderStatus } from "../../../../shared/provider-login";
 
 export type LoginProvider = ProviderStatus;
@@ -26,20 +26,26 @@ export function ProviderAccounts({ provider, chatKey, onCredentialsChanged }: {
   const [name, setName] = useState("");
   const [replace, setReplace] = useState(false);
   const accounts = provider.accounts ?? [];
-  const expected = accounts.find(account => account.active)?.id ?? "";
+  const activeAccount = accounts.find(account => account.active);
+  const expected = activeAccount?.id ?? "";
+  const [logoutTarget, setLogoutTarget] = useState<ProviderAccount>();
   const [state, setState] = useState<LoginState>();
   const [busy, setBusy] = useState(false);
+  const [misses, setMisses] = useState(0);
   const [error, setError] = useState("");
   const [value, setValue] = useState("");
   const request = useRef(0);
   const checkVersion = useRef(0);
   const active = useRef("");
+  const startingLogout = useRef(false);
   const prompt = state?.prompt;
   const stored = provider.source === "stored";
   const signedIn = stored && provider.usingOAuth;
   const source = signedIn ? "Signed in" : stored ? "Saved key" : provider.source === "environment" ? "Environment"
     : provider.source?.startsWith("models_json") ? "models.json" : "Configured";
   const disconnect = signedIn ? "Sign out" : "Remove key";
+  const logoutLabel = logoutTarget?.type === "oauth" ? "Sign out" : "Remove key";
+  const logoutTargetChanged = method === "logout" && (!logoutTarget || !stored || logoutTarget.id !== expected);
 
   function stop() {
     request.current++;
@@ -51,26 +57,37 @@ export function ProviderAccounts({ provider, chatKey, onCredentialsChanged }: {
     stop();
     setState(undefined);
     setMethod(undefined);
+    setLogoutTarget(undefined);
     setSelection(undefined);
     setName("");
     setReplace(false);
     setValue("");
     setError("");
     setBusy(false);
+    setMisses(0);
   }
   async function send(action: "start" | "answer" | "poll", selected?: LoginMethod, answer?: string) {
+    const logoutStart = action === "start" && selected === "logout";
+    if (logoutStart) {
+      if (logoutTargetChanged || startingLogout.current || active.current) return;
+      startingLogout.current = true;
+    }
     const version = ++request.current;
     if (action !== "poll") setBusy(true);
     setError("");
     try {
-      const result = await post<LoginState>(endpoint, action === "start"
-        ? { action, provider: provider.id, method: selected, key: chatKey, expected,
+      const body = action === "start"
+        ? { action, provider: provider.id, method: selected, key: chatKey, expected: selected === "logout" ? logoutTarget?.id : expected,
           accountName: selected === "logout" || replace ? undefined : name.trim() }
-        : { action, id: active.current, promptId: prompt?.id, value: answer });
+        : { action, id: active.current, promptId: prompt?.id, value: answer };
+      const result = action === "poll" ? await api<LoginState>(endpoint, {
+        method: "POST", body: JSON.stringify(body), signal: AbortSignal.timeout(8000)
+      }) : await post<LoginState>(endpoint, body);
       if (version !== request.current) {
         if (action === "start" && result.status === "pending") cancel(result.id);
         return;
       }
+      setMisses(0);
       active.current = result.status === "pending" ? result.id : "";
       if (result.status === "done") {
         close();
@@ -81,16 +98,22 @@ export function ProviderAccounts({ provider, chatKey, onCredentialsChanged }: {
       setState(result);
       if (result.status === "error") setError(result.message || "Connection failed.");
     } catch (e) {
-      if (version === request.current) setError(e instanceof Error ? e.message : "Could not reach Pi.");
+      if (version === request.current) {
+        // Polling is read-only. Retrying a status check must never restart
+        // sign-in or re-submit a response to an authentication prompt.
+        if (action === "poll" && misses < 4) setMisses(misses + 1);
+        else setError(e instanceof Error ? e.message : "Could not reach Pi.");
+      }
     } finally {
+      if (logoutStart) startingLogout.current = false;
       if (version === request.current) setBusy(false);
     }
   }
   useEffect(() => {
     if (state?.status !== "pending" || busy || error) return;
-    const timer = setTimeout(() => void send("poll"), 750);
+    const timer = setTimeout(() => void send("poll"), 750 * 2 ** Math.min(misses, 3));
     return () => clearTimeout(timer);
-  }, [state, busy, error]);
+  }, [state, busy, error, misses]);
 
   useEffect(() => {
     setChecked(undefined);
@@ -138,6 +161,7 @@ export function ProviderAccounts({ provider, chatKey, onCredentialsChanged }: {
     setCheckError("");
     setChecking(false);
     setMethod(next);
+    setLogoutTarget(next === "logout" ? activeAccount : undefined);
     setReplace(replacing);
     setName(accounts.length ? "" : "Default");
   }
@@ -166,7 +190,7 @@ export function ProviderAccounts({ provider, chatKey, onCredentialsChanged }: {
         </Button>}
         {stored && (signedIn ? provider.oauth : provider.apiKey) && <Button size="sm" variant="ghost"
           onClick={() => open(signedIn ? "oauth" : "api_key", true)}>{tr(signedIn ? "Sign in again" : "Replace key")}</Button>}
-        {stored && <Button size="sm" variant="ghost" onClick={() => open("logout")}>{tr(disconnect)}</Button>}
+        {stored && <Button size="sm" variant="ghost" disabled={!activeAccount} onClick={() => open("logout")}>{tr(disconnect)}</Button>}
         {!provider.authenticated && !provider.oauth && !provider.apiKey && <span className="text-xs text-muted-foreground">{tr("Managed by Pi")}</span>}
       </div>
       {accounts.length > 0 && <div className="col-span-full grid w-full min-w-0 gap-1">
@@ -191,7 +215,7 @@ export function ProviderAccounts({ provider, chatKey, onCredentialsChanged }: {
       {checked.dynamic ? tr("Pi refreshed the catalog.") : tr("This provider lists models locally. Network access was not verified.")}
       {" "}{tr("No generation was requested.")} {checked.elapsedMs} ms.
       {!checked.models && <span className="block">{tr("No models available. Review model access and reload the provider catalog.")}</span>}
-      {checked.missingRates > 0 && <span className="block">{tr("Models with zero or missing token rates")} � {checked.missingRates}</span>}
+      {checked.missingRates > 0 && <span className="block">{tr("Models with zero or missing token rates")} · {checked.missingRates}</span>}
     </p>}
     <Dialog open={!!selection} onOpenChange={next => { if (!next && !busy) close(); }}>
       {selection && <DialogContent className="sm:max-w-md">
@@ -213,11 +237,12 @@ export function ProviderAccounts({ provider, chatKey, onCredentialsChanged }: {
     <Dialog open={!!method} onOpenChange={next => { if (!next) close(); }}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{method === "logout" ? localMessage(disconnect) : method === "oauth" ? tr(replace ? "Sign in again" : "Add account") : tr("API key")} · {provider.name}</DialogTitle>
+          <DialogTitle>{method === "logout" ? localMessage(logoutLabel) : method === "oauth" ? tr(replace ? "Sign in again" : "Add account") : tr("API key")} · {provider.name}{logoutTarget && " · " + logoutTarget.name}</DialogTitle>
           <DialogDescription>{method === "logout" ? tr("Remove this saved connection from Pi on this device?")
             : replace ? tr("Connecting replaces this provider’s saved login for all chats and the Pi CLI on this device. Choose the new account when signing in.")
             : tr("The new account becomes active for all chats and the Pi CLI on this device. Previous saved accounts stay available.")}</DialogDescription>
         </DialogHeader>
+        {logoutTargetChanged && !state && !busy && <p role="status" className="text-sm text-muted-foreground">{tr("The active account changed. Close this dialog and review the current account.")}</p>}
         {!state && !replace && method !== "logout" && <label className="grid gap-2 text-sm">{tr("Account name")}
           <Input autoFocus autoComplete="off" maxLength={64} value={name} onChange={event => setName(event.target.value)} disabled={busy} />
         </label>}
@@ -228,6 +253,7 @@ export function ProviderAccounts({ provider, chatKey, onCredentialsChanged }: {
             <Button asChild key={link.url}><a href={link.url} target="_blank" rel="noopener noreferrer">
               {link.label || tr("Open provider")} <ExternalLink className="size-4"/>
             </a></Button>)}
+          {misses > 0 && <p role="status" className="text-sm text-muted-foreground">{tr("Connection interrupted. Checking sign-in status again…")}</p>}
           {state?.progress && <p role="status" className="text-sm text-muted-foreground">{state.progress}</p>}
           {prompt && <div key={prompt.id} className="grid gap-2">
             <label className="text-sm font-medium" htmlFor={prompt.id}>{prompt.message}</label>
@@ -244,6 +270,9 @@ export function ProviderAccounts({ provider, chatKey, onCredentialsChanged }: {
               <Button disabled={busy || !value.trim()} type="submit">{method === "api_key" ? tr("Save key") : tr("Continue")}</Button>
             </form>}
           </div>}
+          {method === "logout" && (busy || state?.status === "pending") && <span role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="size-4 animate-spin"/>{tr("Removing…")}
+          </span>}
           {(state || busy) && !prompt && method !== "logout" && !state?.progress && <span role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="size-4 animate-spin"/>{state?.links ? tr("Waiting for sign-in…") : tr("Connecting…")}</span>}
         </>}
@@ -252,7 +281,7 @@ export function ProviderAccounts({ provider, chatKey, onCredentialsChanged }: {
           {method && method !== "logout" && !state && !error && <Button disabled={busy || (!replace && !name.trim())} onClick={() => void send("start", method)}>
             {tr(method === "oauth" ? "Continue to sign-in" : "Continue")}
           </Button>}
-          {method === "logout" && !error && <Button variant="destructive" disabled={busy} onClick={() => void send("start", method)}>{localMessage(disconnect)}</Button>}
+          {method === "logout" && !state && !error && <Button variant="destructive" disabled={busy || logoutTargetChanged} onClick={() => void send("start", method)}>{localMessage(logoutLabel)}</Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>

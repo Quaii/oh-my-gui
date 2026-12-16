@@ -51,26 +51,52 @@ function ActionButton({
   children: React.ReactNode;
   disabled?: boolean;
 }) {
-  const [done, setDone] = useState(false);
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <button
           disabled={disabled}
-          onClick={() => {
-            onClick();
-            if(label.startsWith("Copy"))setDone(true);
-            setTimeout(() => setDone(false), 1200);
-          }}
+          onClick={onClick}
           aria-label={label}
           className="grid size-6 place-items-center rounded text-muted-foreground transition-colors t-fast hover:bg-ink-750 hover:text-fog-100 disabled:opacity-40 disabled:pointer-events-none"
         >
-          {done ? <Check className="size-3" /> : children}
+          {children}
         </button>
       </TooltipTrigger>
       <TooltipContent side="bottom" sideOffset={6}>{label}</TooltipContent>
     </Tooltip>
   );
+}
+
+function CopyAction({ label, text, copy }: { label: string; text: string; copy: (text: string) => Promise<void> }) {
+  const [done, setDone] = useState(false);
+  const pending = useRef(false);
+  const mounted = useRef(false);
+  const reset = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; window.clearTimeout(reset.current); };
+  }, []);
+  async function onCopy() {
+    if (pending.current) return;
+    pending.current = true;
+    window.clearTimeout(reset.current);
+    setDone(false);
+    try {
+      await copy(text);
+      if (!mounted.current) return;
+      setDone(true);
+      reset.current = window.setTimeout(() => setDone(false), 1200);
+    } catch {
+      if (mounted.current) toast.error(tr("Select the text to copy it manually."));
+    } finally { pending.current = false; }
+  }
+  return <>
+    <ActionButton label={done ? tr("Copied") : label} onClick={() => void onCopy()}>
+      {done ? <Check className="size-3" /> : <Copy className="size-3" />}
+    </ActionButton>
+    <span role="status" className="sr-only">{done ? tr("Copied") : ""}</span>
+  </>;
 }
 
 let stopReading: (() => void) | undefined;
@@ -135,7 +161,7 @@ function ActionBar({ children, inline=false }: { children: React.ReactNode; inli
 }
 
 export interface MessageActions {
-  onCopy?: (text: string) => void;
+  onCopy?: (text: string) => Promise<void>;
   onRegenerate?: () => void;
   onEditInComposer?: (text: string) => void;
   onEdit?: (text: string) => Promise<boolean>;
@@ -190,9 +216,7 @@ export function UserMessage({ message, actions }: { message: any; actions?: Mess
       </div>
       {text && !editing && (
         <ActionBar>
-          <ActionButton label={tr("Copy message")} onClick={() => actions?.onCopy?.(text)}>
-            <Copy className="size-3" />
-          </ActionButton>
+          {actions?.onCopy && <CopyAction label={tr("Copy message")} text={text} copy={actions.onCopy}/>}
           <RestoreAction actions={actions} />
           {actions?.onEditInComposer && (
             <ActionButton label={tr("Edit in composer")} onClick={() => actions.onEditInComposer?.(text)}>
@@ -313,11 +337,7 @@ export function AssistantMessage({ message, tools, results, streaming, running, 
 
       {!compact && !streaming && plain.trim() && !content.some(b=>b.type==="toolCall") && (
         <ActionBar inline>
-          {plain && (
-            <ActionButton label={tr("Copy response")} onClick={() => actions?.onCopy?.(plain)}>
-              <Copy className="size-3" />
-            </ActionButton>
-          )}
+          {plain && actions?.onCopy && <CopyAction label={tr("Copy response")} text={plain} copy={actions.onCopy}/>}
           <ReadResponse text={plain}/>
           <RestoreAction actions={actions} />
           {actions?.onRegenerate && (

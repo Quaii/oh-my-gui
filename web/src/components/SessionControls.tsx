@@ -32,6 +32,7 @@ export function SessionControls({ chatKey, sessionId, count, locked, features, c
   const visible = sections.filter(section => section.features.some(name => features.includes(name)));
   const [page, setPage] = useState<string>((count || showJobs) && features.includes("background") ? "Jobs" : visible[0]?.name);
   const [data, setData] = useState<Controls>();
+  const [checkpointRefreshNeeded, setCheckpointRefreshNeeded] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [restore, setRestore] = useState("");
@@ -78,17 +79,26 @@ export function SessionControls({ chatKey, sessionId, count, locked, features, c
     const n = ++sequence.current;
     if (action !== "status") { setBusy(true); setMessage(""); }
     try {
-      const result = await post<{ ok: boolean; data: Controls; error: string }>("/api/cmd", {
+      const result = await post<{ ok: boolean; data: Controls | { restoredOnDisk: string[]; rewound: boolean }; error: string }>("/api/cmd", {
         key: chatKey, cmd: { type: "session_controls", sessionId, action, ...extra },
       });
       if (sequence.current !== n) return;
       if (!result.ok) throw new Error(result.error);
-      setData(result.data);
+      const next = result.data;
+      if ("restoredOnDisk" in next) {
+        const restored = new Set(next.restoredOnDisk);
+        setCheckpointRefreshNeeded(true);
+        setData(previous => previous && { ...previous, changes: previous.changes.filter(change => !restored.has(change.id)) });
+      } else {
+        setCheckpointRefreshNeeded(false);
+        setData(next);
+      }
       setError("");
       if (action === "restore" || action === "undoTurn") {
         setTurn(undefined);
         setRestore("");
-        setMessage(extra.rewindLeaf ? "Restored on disk and rewound the conversation. Editor drafts kept." : "Restored on disk. Editor drafts kept.");
+        const rewound = "restoredOnDisk" in next ? next.rewound : !!extra.rewindLeaf;
+        setMessage(rewound ? "Restored on disk and rewound the conversation. Editor drafts kept." : "Restored on disk. Editor drafts kept.");
         setPreview(undefined);
       }
       if (action === "shellInput") {
@@ -147,7 +157,9 @@ export function SessionControls({ chatKey, sessionId, count, locked, features, c
         {!data && !error && <p className={note} role="status">{tr("Loading…")}</p>}
         {data && <TabsContent value="Files" className="space-y-4 text-[13px]">
           {data.notice && <p className={note}>{data.notice}</p>}
-          {!data.changes.length && !data.checks.length && (
+          {checkpointRefreshNeeded && <Notice text={tr("Restored on disk. Refresh the list before using more checkpoints.")}
+            action={{ label: tr("Refresh checkpoints"), onClick: () => { if (!busy) void request("status"); } }}/>}
+          {!checkpointRefreshNeeded && !data.changes.length && !data.checks.length && (
             !data.persistent && !features.includes("diagnostics")
               ? <Empty compact title={tr("History is off")}>{tr("This chat isn’t recording file checkpoints.")}</Empty>
               : <Empty compact title={tr("No file changes yet")}>{tr("Edits and checks from this chat will appear here.")}</Empty>
@@ -164,7 +176,7 @@ export function SessionControls({ chatKey, sessionId, count, locked, features, c
                   {first && <div className="rounded-xl bg-muted p-3">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-medium">{tr("Turn")} · {new Date(change.created).toLocaleString()}</span>
-                      <Button variant="outline" size="xs" disabled={busy || locked || !!running}
+                      <Button variant="outline" size="xs" disabled={busy || locked || !!running || checkpointRefreshNeeded}
                         onClick={() => turn?.turn === change.turn ? setTurn(undefined) : void reviewTurn(change.turn!)}>
                         {tr(turn?.turn === change.turn ? "Cancel" : "Review turn undo")}
                       </Button>
@@ -206,7 +218,7 @@ export function SessionControls({ chatKey, sessionId, count, locked, features, c
                       <div className="truncate" title={change.file}>{change.file}</div>
                       <p className={note}>{change.added ? tr("Created") : tr("Edited")} · {new Date(change.created).toLocaleString()}</p>
                     </div>
-                    {latest && !confirming && <Button size="sm" variant="outline" disabled={locked || busy || !!running}
+                    {latest && !confirming && <Button size="sm" variant="outline" disabled={locked || busy || !!running || checkpointRefreshNeeded}
                       onClick={() => void reviewRestore(change.id)}>{tr("Review restore")}</Button>}
                   </div>
                   {confirming && latest && preview && <>

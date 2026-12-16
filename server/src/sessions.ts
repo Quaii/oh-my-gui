@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { getAgentDir, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { workspacePath } from "../../shared/workspace.ts";
 import { forgetSearch } from "./chat-search.ts";
 import { forgetFileHistory } from "./file-history.ts";
 import { forgetDeliveries } from "./delivery-receipts.ts";
@@ -109,8 +110,10 @@ async function indexFile(file: string): Promise<IndexedSession> {
       if (!entry || typeof entry !== "object") return;
       if (entry.type === "session" && typeof entry.id === "string" && !summary) {
         summary = {
-          path: file, id: entry.id, cwd: entry.cwd ?? "", name: entry.name,
-          createdAt: entry.timestamp ?? stat.birthtime.toISOString(), updatedAt: stat.mtime.toISOString(),
+          path: file, id: entry.id, cwd: typeof entry.cwd === "string" ? entry.cwd : "",
+          name: typeof entry.name === "string" ? entry.name : undefined,
+          createdAt: typeof entry.timestamp === "string" ? entry.timestamp : stat.birthtime.toISOString(),
+          updatedAt: stat.mtime.toISOString(),
           messageCount: 0, preview: "", parentSession: entry.parentSession, version: entry.version,
         };
       }
@@ -186,13 +189,9 @@ export async function listSessions(cwd?: string): Promise<SessionSummary[]> {
       if (session) all.push(session);
     }
   }));
-  const filtered = cwd ? all.filter((s) => normalize(s.cwd) === normalize(cwd)) : all;
-  filtered.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+  const filtered = cwd ? all.filter((s) => workspacePath(s.cwd) === workspacePath(cwd)) : all;
+  filtered.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.path.localeCompare(b.path));
   return filtered;
-}
-
-export function normalize(p: string): string {
-  return p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 }
 
 export async function deleteSession(file: string): Promise<string> {
@@ -207,9 +206,16 @@ export async function deleteSession(file: string): Promise<string> {
   }
   const session = await readSession(resolved);
   if (!session) throw new Error("Refusing to delete a file outside the active Pi session list");
-  forgetSearch(AGENT_DIR, resolved);
-  forgetFileHistory(AGENT_DIR, session.id);
-  forgetDeliveries(AGENT_DIR, session.id);
+  // If the filesystem refuses deletion, keep the still-visible chat and
+  // its recovery/receipt data together.
   await fs.unlink(resolved);
+  for (const cleanup of [
+    () => forgetSearch(AGENT_DIR, resolved),
+    () => forgetFileHistory(AGENT_DIR, session.id),
+    () => forgetDeliveries(AGENT_DIR, session.id),
+  ]) {
+    try { cleanup(); }
+    catch (error) { console.warn("Could not clear derived data for a deleted chat:", error instanceof Error ? error.message : "unknown error"); }
+  }
   return session.id;
 }

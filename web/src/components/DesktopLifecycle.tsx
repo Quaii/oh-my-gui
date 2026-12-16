@@ -1,3 +1,5 @@
+import { hasUnsavedContextDrafts } from "../lib/context-drafts";
+import { hasUnsavedHistoryDrafts } from "../lib/history-drafts";
 import { tr, localMessage } from "@/lib/language";
 import { hasQueuedDrafts } from "../lib/use-composer-queue";
 import { useEffect, useRef, useState } from "react";
@@ -38,11 +40,11 @@ export function DesktopLifecycle() {
       }
       try {
         if (controller.signal.aborted) return;
-        const unsaved = hasPendingEditorChanges() || hasQueuedDrafts();
+        const unsaved = hasPendingEditorChanges() || hasQueuedDrafts() || hasUnsavedHistoryDrafts() || hasUnsavedContextDrafts();
         if (running === 0 && !unsaved) await post("/api/desktop/window", { action: "close-confirmed" });
         else setWarning({ running, unsaved, names });
       } catch {
-        setWarning({ running, unsaved: hasPendingEditorChanges() || hasQueuedDrafts() });
+        setWarning({ running, unsaved: hasPendingEditorChanges() || hasQueuedDrafts() || hasUnsavedHistoryDrafts() || hasUnsavedContextDrafts() });
         setError("Activity changed or the window could not close. Review your work before quitting.");
       } finally {
         checking = false;

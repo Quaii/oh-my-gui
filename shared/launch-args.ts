@@ -40,7 +40,7 @@ export function parseLaunchArgs(text: string): string[] {
 export function formatLaunchArgs(args: string[]) {
   return args
     .map((arg) =>
-      !arg || /[\s"']/.test(arg)
+      !arg || /[\s"']/.test(arg) || arg.endsWith("\\")
         ? '"' + arg.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"'
         : arg,
     )
@@ -137,18 +137,27 @@ export function parseSdkLaunchArgs(args: string[]): SdkLaunchOptions {
     const eq = arg.indexOf("=");
     const flag = eq === -1 ? arg : arg.slice(0, eq);
     const inlineValue = eq === -1 ? undefined : arg.slice(eq + 1);
+    const takeValue = () => {
+      if (inlineValue !== undefined) return inlineValue;
+      const next = args[i + 1];
+      const nextFlag = next?.split("=")[0];
+      if (next === undefined || next.startsWith("--") || (nextFlag &&
+          (VALUE_FLAGS.has(nextFlag) || BOOL_FLAGS.has(nextFlag) || trustLaunchOverride([next]) !== undefined))) {
+        throw new Error(`${flag} requires a value`);
+      }
+      i++;
+      return next;
+    };
     const trust = trustLaunchOverride([arg]);
     if (trust !== undefined) { options.approve = trust; continue; }
     if (flag === "--append-system-prompt") {
-      const value = inlineValue ?? args[++i];
-      if (value === undefined) throw new Error("--append-system-prompt requires a value");
+      const value = takeValue();
       append.push(value);
       continue;
     }
     const valueKey = VALUE_FLAGS.get(flag);
     if (valueKey) {
-      const value = inlineValue ?? args[++i];
-      if (value === undefined) throw new Error(`${flag} requires a value`);
+      const value = takeValue();
       if (valueKey === "tools" || valueKey === "excludeTools") {
         (options[valueKey] ??= []).push(...value.split(",").map(part => part.trim()).filter(Boolean));
       } else {

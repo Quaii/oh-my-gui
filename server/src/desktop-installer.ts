@@ -191,15 +191,10 @@ async function install(closeRunningApp: boolean): Promise<InstallResult> {
   let work: string | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
   installed = false;
-  stage(
-    "checks",
-    closeRunningApp ? "Closing Oh My GUI and waiting for its session to stop…"
-      : "Checking the destination, free disk space and running applications…",
-  );
+  stage("checks", "Checking the destination, free disk space and running applications…");
   process.stdout.write("OMP_DESKTOP_INSTALLING true\n");
   try {
     const { destination, mode } = await desktopInstallerStatus();
-    if (!await prepareInstalledApp(closeRunningApp)) return "app-close-required";
     const payload = process.env.OMP_INSTALLER_PAYLOAD!;
     const manifest = await installerManifest(payload);
     const payloadSize = (await fs.stat(payload)).size;
@@ -218,6 +213,8 @@ async function install(closeRunningApp: boolean): Promise<InstallResult> {
         progress.totalBytes = totalBytes;
       },
     );
+    if (closeRunningApp) stage("package", "Closing Oh My GUI and waiting for its session to stop…");
+    if (!await prepareInstalledApp(closeRunningApp)) return "app-close-required";
     stage("pi", "Checking the Pi installation…");
     const pi = await updatePi(detail => { progress.detail = detail; }, { setup: true });
     if (!await prepareInstalledApp(false)) return "app-close-required";

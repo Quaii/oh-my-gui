@@ -8,7 +8,7 @@ type Assets = Record<string, DraftImage[]>;
 const maxBytes = 96 * 1024 * 1024;
 const imageIds = new WeakMap<DraftImage[], string>();
 const lastKeys = new Map<string, string>();
-const writes = new Map<string, { signature: string; done: Promise<void> }>();
+const writes = new Map<string, Promise<void>>();
 // A stale tab must never replace a newer manifest or erase another submission.
 const observed = new Map<string, string>();
 export function resetObservation(owner: string) {
@@ -18,7 +18,7 @@ export function resetObservation(owner: string) {
   }
 }
 export async function drainWrites(owner: string) {
-  await Promise.allSettled([writes.get(storageKey(owner))?.done, writes.get(pendingKey(owner))?.done]);
+  await Promise.allSettled([writes.get(storageKey(owner)), writes.get(pendingKey(owner))]);
 }
 export function pendingManifest(owner: string) { return observed.get(pendingKey(owner)); }
 export class QueueConflict extends Error {
@@ -30,8 +30,8 @@ export function assertQueueCurrent(key: string) {
   if ((localStorage.getItem(key) ?? "") !== (observed.get(key) ?? "")) throw new QueueConflict();
 }
 
-// Keep large images out of synchronous web storage. The text manifest is always
-// written first, so an interrupted image transaction cannot send a partial prompt.
+// Keep large images out of synchronous web storage. Stage a replacement in a
+// separate IndexedDB generation before atomically publishing the new manifest.
 let connection: Promise<IDBDatabase> | undefined;
 function database() {
   return connection ??= new Promise<IDBDatabase>((resolve, reject) => {
@@ -58,7 +58,7 @@ async function writeAssets(key: string, assets: Assets) {
     const sizes = tx.objectStore("sizes");
     const images = tx.objectStore("images");
     tx.oncomplete = () => resolve();
-    tx.onabort = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? Error("Queue image transaction aborted."));
     sizes.delete(key);
     images.delete(key);
     if (!bytes) return;
@@ -83,6 +83,15 @@ async function readAssets(key: string): Promise<Assets> {
   });
 }
 
+function assetReference(key: string, data: any): string | undefined {
+  const items = Array.isArray(data) ? data : data?.items ?? (data?.id ? [data] : []);
+  if (!items.some((item: any) => item?.imageKey) && !data?.editing?.imageKey) return undefined;
+  if (data?.assetId === undefined) return key; // Legacy store used the manifest key.
+  if (typeof data.assetId !== "string" || !data.assetId.startsWith(key + "@") ||
+      !/^[a-f0-9-]{36}$/i.test(data.assetId.slice(key.length + 1))) throw Error("Invalid saved asset reference.");
+  return data.assetId;
+}
+
 export async function saveQueue(key: string, items: QueuedDraft[], editing?: QueuedDraft | null) {
   const assets: Assets = {};
   function encode(item: QueuedDraft): Saved {
@@ -94,34 +103,40 @@ export async function saveQueue(key: string, items: QueuedDraft[], editing?: Que
     }
     return { id: item.id, text: item.text, imageKey, missingImages: item.missingImages, uncertain: item.uncertain };
   }
-  assertQueueCurrent(key);
-  if (items.length) {
-    const raw = JSON.stringify({ items: items.map(encode), editing: editing ? encode(editing) : null });
-    localStorage.setItem(key, raw);
-    observed.set(key, raw);
-  } else {
-    localStorage.removeItem(key);
-    observed.delete(key);
-  }
-  window.dispatchEvent(new Event("omp:queue-change"));
+  const manifest = items.length ? { items: items.map(encode), editing: editing ? encode(editing) : null } : null;
   const signature = Object.keys(assets).sort().join(",");
-  const current = writes.get(key);
-  if (current?.signature === signature) return current.done;
-  if (!current && (lastKeys.get(key) ?? "") === signature) return;
-  // Keep the text manifest synchronous but serialize image writes. A later
-  // save of an identical attachment must wait for the first transaction.
-  const done = (current?.done ?? Promise.resolve()).catch(() => {}).then(() => writeAssets(key, assets));
-  writes.set(key, { signature, done });
-  try {
-    await done;
-    if (signature) lastKeys.set(key, signature);
-    else lastKeys.delete(key);
-  } catch (error) {
-    lastKeys.set(key, "retry");
-    throw error;
-  } finally {
-    if (writes.get(key)?.done === done) writes.delete(key);
-  }
+  const previous = writes.get(key);
+  const done = (previous ?? Promise.resolve()).catch(() => {}).then(async () => {
+    assertQueueCurrent(key);
+    const previousRaw = observed.get(key);
+    const oldRef = previousRaw ? assetReference(key, JSON.parse(previousRaw)) : undefined;
+    const reuse = !!signature && !!oldRef && lastKeys.get(key) === signature;
+    const nextRef = signature ? (reuse ? oldRef : key + "@" + crypto.randomUUID()) : undefined;
+    const staged = nextRef && nextRef !== oldRef;
+    try {
+      if (staged) await writeAssets(nextRef, assets);
+      // The async IndexedDB transaction may outlive ownership of this queue.
+      assertQueueCurrent(key);
+      if (manifest) {
+        const raw = JSON.stringify({ ...manifest, assetId: nextRef && nextRef !== key ? nextRef : undefined });
+        localStorage.setItem(key, raw);
+        observed.set(key, raw);
+      } else {
+        localStorage.removeItem(key);
+        observed.delete(key);
+      }
+    } catch (error) {
+      if (staged) await writeAssets(nextRef, {}).catch(() => {});
+      throw error;
+    }
+    lastKeys.set(key, signature);
+    window.dispatchEvent(new Event("omp:queue-change"));
+    // The old record is obsolete only after the new manifest is committed.
+    if (oldRef && oldRef !== nextRef) await writeAssets(oldRef, {}).catch(() => {});
+  });
+  writes.set(key, done);
+  try { await done; }
+  finally { if (writes.get(key) === done) writes.delete(key); }
 }
 
 async function load(key: string, preview = false) {
@@ -139,11 +154,11 @@ async function load(key: string, preview = false) {
       (data?.editing && !saved.some(item => item.id === data.editing.id))) {
     throw Error("Invalid saved queue entries.");
   }
-  const hasImages = saved.some(item => item.imageKey) || data?.editing?.imageKey;
+  const assetId = assetReference(key, data);
   // An unavailable database differs from a missing file. Never rewrite a
   // recoverable attachment manifest after a transient storage error.
-  const assets: Assets = hasImages ? await readAssets(key) : {};
-  if (!preview) lastKeys.set(key, hasImages ? Object.keys(assets).sort().join(",") || "missing" : "");
+  const assets: Assets = assetId ? await readAssets(assetId) : {};
+  if (!preview) lastKeys.set(key, assetId ? Object.keys(assets).sort().join(",") || "missing" : "");
   function decode(item: Saved): QueuedDraft {
     if (typeof item.id !== "string" || typeof item.text !== "string") throw Error("Invalid saved message.");
     const images = item.imageKey && Object.hasOwn(assets, item.imageKey) ? assets[item.imageKey] : [];
@@ -197,9 +212,10 @@ export async function readQueue(owner: string, bridge: string | null, includePen
   const retained = items.filter(item => statuses.get(item.id) !== "accepted");
   for (const item of retained) {
     const status = statuses.get(item.id);
-    // Only a stale reservation requires an explicit new delivery ID.
-    // Unknown or still-active submissions retain their original idempotency key.
-    item.uncertain = status === "pending";
+    // A missing/offline/active receipt is not a rejection. Keep the
+    // warning and original ID until we can confirm an outcome.
+    item.uncertain = status === "pending" || status === "submitting" ||
+      (!!item.uncertain && status !== "rejected");
   }
   // A concurrent window may have submitted the original while this edit was open.
   if (editing && !retained.some(item => item.id === editing.id)) {

@@ -1,3 +1,5 @@
+import { hasUnsavedContextDrafts } from "./context-drafts";
+import { hasUnsavedHistoryDrafts } from "./history-drafts";
 import { hasPendingEditorChanges } from "./editor-session";
 import { hasQueuedDrafts } from "./use-composer-queue";
 import { useEffect, useState } from "react";
@@ -7,6 +9,7 @@ export type UpdateStatus = {
   phase: string;
   message: string;
   configured: boolean;
+  preferencesWarning?: string;
   notify: boolean;
   version?: string;
   notes?: string;
@@ -57,8 +60,11 @@ export function useUpdateStatus() {
   async function action(action: string, automatic = false) {
     setError("");
     try {
-      if (action === "install" && (hasPendingEditorChanges() || hasQueuedDrafts())) {
-        throw new Error("Save editor changes and finish or remove queued messages before updating.");
+      if (action === "install" && hasUnsavedContextDrafts()) {
+        throw new Error("Return to the original workspace and save or discard your draft in Settings → Prompts & Rules before updating. Copy it first if you want to keep it.");
+      }
+      if (action === "install" && (hasPendingEditorChanges() || hasQueuedDrafts() || hasUnsavedHistoryDrafts())) {
+        throw new Error("Save editor changes and finish, copy, or discard unsent drafts before updating.");
       }
       const value = await post<UpdateStatus>("/api/desktop/updates", {
         action,

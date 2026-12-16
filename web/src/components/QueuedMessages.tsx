@@ -42,7 +42,7 @@ function QueueRow({ item, index, queue, running, blocked, focusEditor }: QueuePr
   const draft = editing ? queue.editing! : item;
   const names = draft.images.map((image, i) => image.name || tr("Image") + " " + (i + 1)).join(", ");
   const missing = draft.missingImages && !draft.images.length;
-  const canSteer = running && !blocked && !missing && !item.uncertain && !/^\s*\/[^\s/]+(?:\s|$)/.test(item.text);
+  const canSteer = running && !queue.paused && !blocked && !missing && !item.uncertain && !/^\s*\/[^\s/]+(?:\s|$)/.test(item.text);
   return (
     <Reorder.Item value={item.id} dragControls={drag} dragListener={false} className="queued-message"
       data-editing={editing} dragMomentum={false} layout="position"
@@ -89,7 +89,7 @@ function QueueRow({ item, index, queue, running, blocked, focusEditor }: QueuePr
             <TooltipContent>{tr("Steer the current turn at the next opportunity")}</TooltipContent>
           </Tooltip>}
           <Button variant="ghost" size="icon-sm" title={tr("Edit")} aria-label={tr("Edit queued message") + " " + (index + 1)}
-            disabled={locked} onClick={() => queue.edit(item.id)}><Pencil/></Button>
+            disabled={locked || item.uncertain} onClick={() => queue.edit(item.id)}><Pencil/></Button>
           <Button variant="ghost" size="icon-sm" title={tr("Remove")} aria-label={tr("Delete queued message") + " " + (index + 1)}
             disabled={locked} onClick={() => queue.remove(item.id)}><Trash2/></Button>
         </>}
@@ -98,7 +98,7 @@ function QueueRow({ item, index, queue, running, blocked, focusEditor }: QueuePr
   );
 }
 
-export function QueuedMessages(props: QueueProps & { pending: number }) {
+export function QueuedMessages(props: QueueProps & { pending: number; pendingAction?: React.ReactNode }) {
   const { queue, pending, blocked } = props;
   const { setReordering } = queue;
   const [expanded, setExpanded] = useState(false);
@@ -119,8 +119,9 @@ export function QueuedMessages(props: QueueProps & { pending: number }) {
         <p>{queue.items.length} {tr("queued messages")}</p>
         <Button size="sm" variant="ghost" disabled={locked} onClick={queue.pause}><Pause/>{tr("Pause")}</Button>
       </div>}
-      {pending > 0 && <div className="composer-queue-status" role="status">
-        {pending} {tr("pending in Pi")} · {tr("Already sent to the agent")}
+      {pending > 0 && <div className="composer-queue-status">
+        <p role="status">{pending} {tr("pending in Pi")} · {tr("Already sent to the agent")}</p>
+        {props.pendingAction}
       </div>}
       {blocked && !!queue.items.length && <button type="button" aria-controls={id} aria-expanded={visible}
         className="composer-queue-toggle" onClick={() => setExpanded(value => !value)}>
@@ -132,9 +133,15 @@ export function QueuedMessages(props: QueueProps & { pending: number }) {
       <div id={id} hidden={!visible} className="composer-queue-body">
         {!!queue.items.length && queue.paused && <div className="composer-queue-status queue-paused">
           <p role={queue.error ? "alert" : "status"}>{queue.error || tr("Queue paused")}</p>
-          <Button variant="ghost" size="sm" disabled={locked || !!missing || blocked} onClick={queue.resume}>
-            {tr(queue.items.some(item => item.uncertain) ? "Resend and resume" : "Resume")}
-          </Button>
+          {queue.items.some(item => item.uncertain) ?
+            <Button variant="ghost" size="sm" disabled={locked || blocked || queue.checkingDelivery}
+              onClick={() => void queue.checkDelivery()}>
+              {tr(queue.checkingDelivery ? "Checking…" : "Check delivery")}
+            </Button> :
+            <Button variant="ghost" size="sm" disabled={locked || !!missing || blocked} onClick={queue.resume}>
+              {tr("Resume")}
+            </Button>}
+
         </div>}
         {visible && !!queue.items.length && <Reorder.Group as="ol" axis="y" values={queue.items.map(item => item.id)}
           onReorder={queue.reorder} className="composer-queue-list" layoutScroll>

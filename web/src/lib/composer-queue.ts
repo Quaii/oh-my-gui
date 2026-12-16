@@ -54,6 +54,7 @@ export async function deliverComposerDraft({
     error?: string;
     queueWhenIdle?: boolean;
     staleDelivery?: boolean;
+    uncertainDelivery?: boolean;
     data?: { queueFailure?: string; interruptedTurn?: unknown; interruptedJobs?: number; sessionId?: string; sessionFile?: string; isStreaming?: boolean; isSettled?: boolean; isCompacting?: boolean; pendingMessageCount?: number; toolPolicy?: {proposal?: unknown}; pendingInteraction?: boolean };
   }>;
 }): Promise<"sent" | "wait"> {
@@ -74,7 +75,7 @@ export async function deliverComposerDraft({
     queuedDraft: true, expectedSession: state.sessionId, ...(draft.reviewedFailure ? { reviewedFailure: draft.reviewedFailure } : {}),
     ...(images.length ? { images } : {}) });
   if (!response.ok && !interrupt && response.queueWhenIdle) return "wait";
-  if (!response.ok && response.staleDelivery) throw new StaleDelivery(response.error);
+  if (!response.ok && (response.staleDelivery || response.uncertainDelivery)) throw new StaleDelivery(response.error);
   if (!response.ok) throw Error(response.error || "Pi did not accept the queued message.");
   return "sent";
 }

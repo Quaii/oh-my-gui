@@ -33,6 +33,8 @@ export function DialogHost({
   anchor,
   authLinks = [],
   onRespond,
+  onReconnect,
+  reconnectAvailable,
 }: {
   dialogs: DialogRequest[];
   sessionId?: string;
@@ -40,6 +42,8 @@ export function DialogHost({
   anchor: HTMLDivElement | null;
   authLinks?: ChatState["authLinks"];
   onRespond: (d: DialogRequest, response: any) => unknown;
+  onReconnect?: () => void;
+  reconnectAvailable?: boolean;
 }) {
   const [selectedId, select] = useState<string>();
   const current = dialogs.find(d => d.id === selectedId) ?? dialogs[0];
@@ -64,6 +68,8 @@ export function DialogHost({
         d={d}
         authLink={d.authProvider ? authLinks.find(link => link.authProvider === d.authProvider) : undefined}
         onRespond={onRespond}
+        onReconnect={onReconnect}
+        reconnectAvailable={reconnectAvailable}
       />
     ))}
   </>;
@@ -75,6 +81,8 @@ function NativeDialog({
   anchor,
   authLink,
   onRespond,
+  onReconnect,
+  reconnectAvailable,
 }: {
   d: DialogRequest;
   sessionId?: string;
@@ -82,6 +90,8 @@ function NativeDialog({
   anchor: HTMLDivElement | null;
   authLink?: ChatState["authLinks"][number];
   onRespond: (d: DialogRequest, response: any) => unknown;
+  onReconnect?: () => void;
+  reconnectAvailable?: boolean;
 }) {
   const [value, setValue] = useState(d.prefill ?? "");
   const [selected, setSelected] = useState(
@@ -102,7 +112,7 @@ function NativeDialog({
     function failed() {
       sent.current = false;
       setPending(false);
-      setDeliveryError(tr("Reply not delivered. Try again."));
+      setDeliveryError(tr("Could not confirm your reply. Check the connection before trying again."));
     }
     void Promise.resolve().then(() => responder.current(d, response))
       .then(accepted => { if (accepted === false) failed(); else clearRequestDraft(d.id); })
@@ -274,7 +284,8 @@ function NativeDialog({
           {authLink && <AuthLinkActions link={authLink} />}
         </DialogHeader>
         {content}
-        <DialogFooter className="flex-row justify-end gap-2 border-t border-border px-5 py-4">
+        <DialogFooter className="flex-row flex-wrap justify-end gap-2 border-t border-border px-5 py-4">
+          {onReconnect && (reconnectAvailable || deliveryError) && <Button variant="outline" size="sm" onClick={onReconnect}>{tr("Reconnect")}</Button>}
           {actions}
         </DialogFooter>
       </DialogContent>

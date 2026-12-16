@@ -13,6 +13,7 @@ import { SkeletonReveal } from "@/components/ui/skeleton-reveal";
 import { useRemote, Notice } from "./ManagementShared";
 import { post } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
+import { contextDrafts } from "@/lib/context-drafts";
 
 type ContextCatalog = {
   agentsFiles: { path: string; name: string; bytes: number }[];
@@ -43,17 +44,68 @@ export default function ContextFilesPanel({ cwd, onRestart, chatKey, flags, setF
       .catch(e => active && setCatalogError(e.message));
     return () => { active = false; };
   }, [chatKey, revision]);
-  const [id, setId] = useState(""); const [text, setText] = useState(""); const [original, setOriginal] = useState("");
+  type ProjectContext = { notes: {title:string; content:string}[]; hooks: {source:string; events:string[]}[] };
+  const [context,setContext] = useState<ProjectContext>();
+  const [contextError,setContextError] = useState("");
+  useEffect(()=>{
+    let active = true;
+    setContext(undefined);
+    setContextError("");
+    if (chatKey && cwd) post<ProjectContext>("/api/project-context",{key:chatKey,cwd})
+      .then(result=>{ if(active) setContext(result); })
+      .catch(error=>{ if(active) setContextError(error.message); });
+    return ()=>{ active=false; };
+  },[chatKey,cwd,revision]);
+  const memory = cwd && data?.files?.find((file:any)=>file.scope==="project" && file.memory);
+  const [id, setId] = useState(() => contextDrafts.get(cwd)?.id ?? "");
+  const [text, setText] = useState(""); const [original, setOriginal] = useState(""); const [version, setVersion] = useState<string>();
   const [fileLoading, setFileLoading] = useState(false); const [busy, setBusy] = useState(false); const [notice, setNotice] = useState(""); const [failure, setFailure] = useState("");
-  useEffect(() => { if (data?.files?.length && !id) setId(data.files[0].id); }, [data]);
+  const [verifiedBaseline, setVerifiedBaseline] = useState(false);
+  const [fileRevision, reloadFile] = useState(0);
+  useEffect(() => { if (data?.files?.length && !id) setId(memory?.id ?? data.files[0].id); }, [data, id, memory]);
   useEffect(() => {
-    if (!id) return; let active = true; setFileLoading(true); setFailure("");setText("");setOriginal("");
-    get(`/api/context/file?cwd=${encodeURIComponent(cwd)}&id=${encodeURIComponent(id)}`).then(result => { if (active) { setText(result.text); setOriginal(result.text); } }).catch(e => active && setFailure(e.message)).finally(() => active && setFileLoading(false));
+    if (!id) return;
+    let active = true;
+    const candidate = contextDrafts.get(cwd);
+    const draft = candidate?.id === id ? candidate : undefined;
+    setFileLoading(true); setFailure(""); setVerifiedBaseline(false);
+    setText(draft?.text ?? ""); setOriginal(draft?.original ?? ""); setVersion(draft?.version);
+    get(`/api/context/file?cwd=${encodeURIComponent(cwd)}&id=${encodeURIComponent(id)}`).then(result => {
+      if (!active) return;
+      if (draft) {
+        setVerifiedBaseline(result.version === draft.version);
+        if (result.version !== draft.version) setFailure(tr("This file changed on disk. Copy your unsaved draft before discarding it to reload the file."));
+      } else {
+        setText(result.text); setOriginal(result.text); setVersion(result.version); setVerifiedBaseline(true);
+      }
+    }).catch(e => active && setFailure(e.message)).finally(() => active && setFileLoading(false));
     return () => { active = false; };
-  }, [id, cwd]);
+  }, [id, cwd, fileRevision]);
+  // Native textarea's value is LF-normalized. Preserve the file's uniform CRLF style.
+  const uniformCrLf = original.includes("\r\n") && !/[\r\n]/.test(original.replace(/\r\n/g, ""));
+  function editText(value: string) {
+    const next = uniformCrLf ? value.replace(/\n/g, "\r\n") : value;
+    setText(next);
+    if (!id || !version) return;
+    if (next === original) contextDrafts.delete(cwd);
+    else contextDrafts.set(cwd, { id, text: next, original, version });
+  }
+  function discard() {
+    contextDrafts.delete(cwd);
+    setText(original);
+    if (!verifiedBaseline) { setFileLoading(true); reloadFile(n => n + 1); }
+  }
   async function save() {
+    if (!verifiedBaseline || fileLoading || busy || !id || !version || !data?.files) return;
+    const draft = contextDrafts.get(cwd);
     setBusy(true); setFailure("");
-    try { await put("/api/context/file", { cwd, id, text }); setOriginal(text); setData({...data,files:data.files.map((f:any)=>f.id===id?{...f,exists:true}:f)}); setNotice("Saved with a .bak backup. Restart the session to load the updated context."); } catch (e: any) { setFailure(e.message); } finally { setBusy(false); }
+    try {
+      const saved = await put("/api/context/file", { cwd, id, text, version });
+      if (draft && contextDrafts.get(cwd) === draft) contextDrafts.delete(cwd);
+      setText(saved.text); setOriginal(saved.text); setVersion(saved.version);
+      refresh();
+      setNotice("Saved with a .bak backup. Restart the session to load the updated context.");
+    } catch (e: any) { setFailure(e.message); } finally { setBusy(false); }
   }
   const unsaved=text!==original;
   const [creating,setCreating]=useState(false);
@@ -79,10 +131,10 @@ export default function ContextFilesPanel({ cwd, onRestart, chatKey, flags, setF
       setNotice("Restart the session to apply the prompt change.");
     }catch(e:any){setFailure(e.message)}finally{setBusy(false)}
   }
-  const editor=(large:boolean)=><Textarea aria-label={tr("Context file content")} value={text} disabled={busy||fileLoading||!id}
-    onChange={e=>setText(e.target.value)} spellCheck={false} style={{fieldSizing:"fixed",height:large?"64vh":"12rem",resize:"none",overflowY:"auto"} as React.CSSProperties}
+  const editor=(large:boolean)=><Textarea aria-label={tr("Context file content")} value={uniformCrLf ? text.replace(/\r\n/g, "\n") : text} disabled={busy||fileLoading||!id}
+    onChange={e=>editText(e.target.value)} spellCheck={false} style={{fieldSizing:"fixed",height:large?"64vh":"12rem",resize:"none",overflowY:"auto"} as React.CSSProperties}
     className="font-mono text-[13px] leading-relaxed"/>;
-  const saveButton=<Button disabled={busy||fileLoading||!id||!unsaved} onClick={save}>{busy?tr("Saving…"):tr("Save file")}</Button>;
+  const saveButton=<Button disabled={busy||fileLoading||!id||!version||!unsaved||!verifiedBaseline} onClick={save}>{busy?tr("Saving…"):tr("Save file")}</Button>;
   const matches = data?.files?.filter((file:any)=>file.name.toLowerCase().includes(query.trim().toLowerCase())) ?? [];
   const showEditor = !!id && (unsaved || matches.some((file:any) => file.id === id));
   if (error && !data) return <Notice title={tr("Couldn’t load rules and prompts")} error={error} retry={refresh}/>;
@@ -91,8 +143,8 @@ export default function ContextFilesPanel({ cwd, onRestart, chatKey, flags, setF
       <Button variant="outline" size="sm" disabled={busy||unsaved} onClick={()=>setCreating(true)}>{tr("New role")}</Button></div>
     <Dialog open={creating} onOpenChange={v=>{if(!busy)setCreating(v);}}><DialogContent>
       <DialogTitle>{tr("New role")}</DialogTitle><DialogDescription>{tr("Save a reusable persona as a Pi slash command. It only applies when you invoke it.")}</DialogDescription>
-      <label className="grid gap-2 text-sm">{tr("Role name")}<input className="rounded-lg bg-secondary px-3 py-2" placeholder={tr("reviewer")} value={role} maxLength={40} onChange={e=>setRole(e.target.value.toLowerCase().replace(/\s+/g,"-"))}/></label>
-      <p className="text-xs text-muted-foreground">/role-{role||tr("reviewer")} {tr("· Use lowercase letters, digits and hyphens. Start with a letter.")}</p>
+      <label className="grid gap-2 text-sm">{tr("Role name")}<input className="rounded-lg bg-secondary px-3 py-2" placeholder="reviewer" value={role} maxLength={40} onChange={e=>setRole(e.target.value.toLowerCase().replace(/\s+/g,"-"))}/></label>
+      <p className="text-xs text-muted-foreground">/role-{role||"reviewer"} {tr("· Use lowercase letters, digits and hyphens. Start with a letter.")}</p>
       <label className="grid gap-2 text-sm">{tr("Instructions")}<Textarea rows={6} maxLength={12000} value={persona} onChange={e=>setPersona(e.target.value)} placeholder={tr("Review the changes for regressions and explain each finding.")}/></label>
       <div className="flex gap-4 text-sm">{["user","project"].map(v=><label key={v} className="flex items-center gap-2"><input type="radio" name="role-scope" checked={scope===v} onChange={()=>setScope(v)} disabled={v==="project"&&!cwd}/>{v==="user"?tr("All projects"):tr("This project")}</label>)}</div>
       <Notice error={failure}/>
@@ -106,6 +158,17 @@ export default function ContextFilesPanel({ cwd, onRestart, chatKey, flags, setF
         setFlags(enabled?next:[...next,option.flags[0]]);
       }}/>
     </label>)}
+    {memory && <div className="flex items-center justify-between gap-3">
+      <div className="min-w-0">
+        <h3 className="text-sm font-medium">{tr("Project memory")} · {memory.name}</h3>
+        <p className="text-xs text-muted-foreground">{flags.some(f=>loadingOptions[0].flags.includes(f))
+          ? tr("Enable personal and project rules to load these instructions.")
+          : tr("Save project conventions here. Pi reads them in trusted sessions after a restart. This file may be shared through Git.")}</p>
+      </div>
+      {id!==memory.id && <Button variant="outline" size="sm" disabled={busy||fileLoading||unsaved}
+        onClick={()=>{setQuery("");setNotice("");setId(memory.id);}}>{tr("Edit instructions")}</Button>}
+    </div>}
+    <Notice error={contextError} retry={()=>retryCatalog(n=>n+1)}/>
     <div className="settings-toolbar flex items-center gap-3">
       <SettingsFilter aria-label={tr("Filter rules and prompts")} placeholder={tr("Filter rules and prompts…")} value={query} onChange={e=>setQuery(e.target.value)}/>
       {showEditor && <Button variant="outline" size="icon" aria-label={tr("Expand editor")} title={tr("Expand editor")} disabled={fileLoading} onClick={()=>setExpanded(true)}><Maximize2/></Button>}
@@ -128,8 +191,25 @@ export default function ContextFilesPanel({ cwd, onRestart, chatKey, flags, setF
       <span className="truncate text-sm font-medium">{data?.files?.find((f:any)=>f.id===id)?.name}{unsaved?tr(" · Unsaved changes"):""}</span>
 
     </div>
+    {memory && id===memory.id && !!context?.notes.length && <details className="text-sm">
+      <summary className="cursor-pointer">{tr("Review previous local notes")} ({context.notes.length})</summary>
+      <p className="my-2 text-xs text-muted-foreground">{tr("Adding a note only changes your draft. Remove private details before saving.")}</p>
+      {context.notes.map((note,index)=>{
+        const content=note.content.trim().replace(/\r\n/g,"\n");
+        const draft=text.replace(/\r\n/g,"\n");
+        const included=draft.includes(content);
+        return <div key={index} className="space-y-2 border-t py-3">
+          <h4 className="font-medium break-words">{note.title}</h4>
+          <p className="max-h-40 overflow-auto whitespace-pre-wrap break-words">{note.content}</p>
+          <Button size="sm" variant="outline" disabled={included||busy||fileLoading||!verifiedBaseline}
+            onClick={()=>editText(draft+(draft&&!draft.endsWith("\n")?"\n":"")+(draft?"\n":"")+"## "+note.title.replace(/[\r\n]+/g," ")+"\n\n"+content+"\n")}>
+            {included?tr("Already included"):tr("Add to draft")}
+          </Button>
+        </div>;
+      })}
+    </details>}
     <SkeletonReveal loading={fileLoading} skeleton={<EditorSkeleton/>} label={tr("Reading context file")}>{editor(false)}</SkeletonReveal>
-    <div className="flex flex-wrap gap-2">{saveButton}{unsaved&&<Button variant="ghost" disabled={busy} onClick={()=>setText(original)}>{tr("Discard changes")}</Button>}<Button variant="outline" disabled={busy||unsaved} onClick={onRestart}>{tr("Restart session")}</Button></div>
+    <div className="flex flex-wrap gap-2">{saveButton}{unsaved&&<Button variant="ghost" disabled={busy} onClick={discard}>{tr("Discard changes")}</Button>}<Button variant="outline" disabled={busy||unsaved} onClick={onRestart}>{tr("Restart session")}</Button></div>
     <Dialog open={expanded} onOpenChange={setExpanded}><DialogContent className="w-[90vw] sm:max-w-[90vw] max-h-[92vh] overflow-y-auto">
       <DialogTitle>{tr("Prompt editor")}</DialogTitle><DialogDescription>{data?.files?.find((f:any)=>f.id===id)?.path}</DialogDescription>
       {editor(true)}<Notice error={failure} text={notice}/><div className="flex gap-2">{saveButton}<Button variant="secondary" onClick={()=>setExpanded(false)}>{tr("Collapse")}</Button></div>
@@ -141,6 +221,10 @@ export default function ContextFilesPanel({ cwd, onRestart, chatKey, flags, setF
     <p className="text-xs leading-relaxed text-muted-foreground">{tr("What the live session actually injected, from the SDK resource loader. Ancestor and package files are read-only here; edit them at their path.")}</p>
     <Notice title={tr("Couldn’t load session context")} error={catalogError} retry={()=>retryCatalog(n=>n+1)}/>
     {!catalog && !catalogError && <p className="text-xs text-muted-foreground" role="status">{tr("Reading loaded context…")}</p>}
+    {context && <details className="text-sm">
+      <summary className="cursor-pointer">{tr("Registered Pi hooks")} ({context.hooks.length})</summary>
+      {context.hooks.map(hook=><div key={hook.source} className="py-2 break-all">{hook.source}<p className="text-xs text-muted-foreground">{hook.events.join(", ")}</p></div>)}
+    </details>}
     {catalog && <>
       <div className="divide-y divide-border">
         {catalog.agentsFiles.map(file => <div key={file.path} className="flex flex-wrap items-center gap-2 py-2">

@@ -14,11 +14,11 @@ export function isLightTheme(value:string) {return APP_THEMES.find(t=>t.value===
 let transitionTheme:((value:string)=>void)|undefined;
 export function registerThemeTransition(handler:(value:string)=>void){transitionTheme=handler;return()=>{if(transitionTheme===handler)transitionTheme=undefined;};}
 export function applyTheme(value:string){if(transitionTheme&&value!==getTheme())transitionTheme(value);else applyThemeImmediately(value);}
-export function applyThemeImmediately(value:string) {
+export function applyThemeImmediately(value:string, persist = true) {
  const t=APP_THEMES.find(t=>t.value===value)||APP_THEMES.find(t=>t.value===DEFAULT_THEME)!, root=document.documentElement,c=t.colors;
  root.dataset.theme=t.value;root.classList.toggle("dark",t.mode==="dark");root.style.colorScheme=t.mode;
  const vars:Record<string,string>={"--theme-background":c.panel,"--theme-foreground":t.foreground,"--theme-sidebar":c.sidebar,"--theme-card":c.tile,"--theme-border":c.border,"--theme-accent":c.strong,"--theme-muted":t.subtle};
  for(const[k,v]of Object.entries(vars))root.style.setProperty(k,v);
- try{localStorage.setItem(LS_THEME,t.value);}catch{}
+ if(persist)try{localStorage.setItem(LS_THEME,t.value);}catch{}
  applyCustomAppearance();window.dispatchEvent(new Event("omp:appearance"));
 }

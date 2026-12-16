@@ -28,9 +28,43 @@ export function replyVersions(entries: any[], timestamp: any, index = indexVersi
   if (!branched) return [];
   const current = assistants.get(String(timestamp));
   if (!current) return [];
- let user=current;const seen=new Set();while(user?.message?.role!=='user'){if(!user||seen.has(user.id))return [];seen.add(user.id);user=byId.get(user.parentId);}
- const siblings=(children.get(user.parentId)||[]).filter(e=>e.type==='message'&&e.message?.role==='user');if(siblings.length<2)return [];
- const versions:ReplyVersion[]=[];
- for(const sibling of siblings){const walk=(entry:any,path:any[],depth:number)=>{if(depth>2000||versions.length>=12)return;const next=(children.get(entry.id)||[]).filter(e=>e.message?.role!=='user');const messages=[...path,...(entry.type==='message'?[entry.message]:[])];if(!next.length){const last=messages.findLast(m=>m.role==='assistant');if(last){const leaf=entries.find(e=>e.message===last);versions.push({id:leaf.id,message:{...last,turnMessages:messages.filter(m=>m.role==='assistant')},messages,userText:typeof sibling.message.content==='string'?sibling.message.content:(sibling.message.content||[]).filter((b:any)=>b.type==='text').map((b:any)=>b.text).join('\n')});}}else for(const child of next)walk(child,messages,depth+1);};walk(sibling,[],0);}
- return [...new Map(versions.map(v=>[v.id,v])).values()];
+  let user = current;
+  const seen = new Set<string>();
+  const activePath: any[] = [];
+  while (user?.message?.role !== "user") {
+    if (!user || seen.has(user.id) || activePath.length >= 2000) return [];
+    seen.add(user.id);
+    activePath.push(user);
+    user = byId.get(user.parentId);
+  }
+  activePath.push(user);
+  const siblings = (children.get(user.parentId) ?? []).filter(entry => entry.type === "message" && entry.message?.role === "user");
+  if (siblings.length < 2) return [];
+  function version(sibling: any, path: any[]) {
+    const leaf = path.findLast(entry => entry.type === "message" && entry.message?.role === "assistant");
+    if (!leaf) return null;
+    const messages = path.filter(entry => entry.type === "message").map(entry => entry.message);
+    const userText = typeof sibling.message.content === "string" ? sibling.message.content :
+      (sibling.message.content ?? []).filter((block: any) => block?.type === "text").map((block: any) => block.text).join("\n");
+    return { id: leaf.id, message: { ...leaf.message, turnMessages: messages.filter(message => message.role === "assistant") },
+      messages, userText };
+  }
+  const active = version(user, activePath.reverse());
+  if (!active) return [];
+  const activeId = active.id;
+  const alternatives = new Map<string, ReplyVersion>();
+  function visit(sibling: any, entry: any, path: any[]) {
+    if (path.length >= 2000 || alternatives.size >= 11) return;
+    path.push(entry);
+    const next = (children.get(entry.id) ?? []).filter(child => child.message?.role !== "user");
+    if (!next.length) {
+      const row = version(sibling, path);
+      if (row && row.id !== activeId) alternatives.set(row.id, row);
+    } else for (let i = next.length - 1; i >= 0 && alternatives.size < 11; i--) visit(sibling, next[i], path);
+    path.pop();
+  }
+  for (let i = siblings.length - 1; i >= 0 && alternatives.size < 11; i--) visit(siblings[i], siblings[i], []);
+  // Keep the active version even if native history has more entries than the display budget.
+  const positions = new Map(entries.map((entry, order) => [entry.id, order]));
+  return [...alternatives.values(), active].sort((a, b) => positions.get(a.id)! - positions.get(b.id)!);
 }

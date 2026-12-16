@@ -1,5 +1,6 @@
 import { tr } from "@/lib/language";
 import {InlineCitation} from "../InlineCitation";
+import { Lexer, type Tokens } from 'marked'
 import { Check, Copy, RotateCcw, ThumbsDown, ThumbsUp } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion, type Transition, type Variants } from 'motion/react'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -37,12 +38,17 @@ type Inline =
     | { type: 'code'; text: string }
     | { type: 'link'; href?: string; children: Inline[] }
 
+type ListBlock = {
+    type: 'ul' | 'ol'
+    start: number
+    items: { text: string; children?: ListBlock[] }[]
+}
+
 type Block =
     | { type: 'p'; text: string }
     | { type: 'quote'; text: string }
     | { type: 'h'; level: number; text: string }
-    | { type: 'ul'; start: number; items: string[] }
-    | { type: 'ol'; start: number; items: string[] }
+    | ListBlock
     | { type: 'code'; lang: string; text: string }
 
 const FENCE = /^\s*```(.*)$/
@@ -55,7 +61,44 @@ const SAFE_HREF = /^(https?:|mailto:|\/|#)/i
 const startsBlock = (line: string) =>
     FENCE.test(line) || HEADING.test(line) || QUOTE.test(line) || BULLET.test(line) || ORDERED.test(line)
 
-function parseBlocks(src: string): Block[] {
+// Use GFM indentation rules for completed, uninterrupted hierarchical lists.
+// Keep the existing inline renderer, rather than loading new Markdown images
+// or replacing code/citation controls in the rest of the response.
+function settledNestedList(src: string): ListBlock | undefined {
+    function convert(list: Tokens.List, depth = 0): ListBlock | undefined {
+        if (depth > 32) return undefined
+        const items: ListBlock['items'] = []
+        for (const item of list.items) {
+            const texts: string[] = []
+            const children: ListBlock[] = []
+            for (const token of item.tokens) {
+                if (token.type === 'list') {
+                    const child = convert(token as Tokens.List, depth + 1)
+                    if (!child) return undefined
+                    children.push(child)
+                } else if (token.type === 'text' || token.type === 'paragraph') {
+                    texts.push((token as Tokens.Text | Tokens.Paragraph).text)
+                } else if (token.type !== 'space' && token.type !== 'checkbox') {
+                    return undefined
+                }
+            }
+            let text = texts.join('\n')
+            if (item.task && !/^\[[ xX]\]/.test(text)) text = (item.checked ? '[x] ' : '[ ] ') + text
+            items.push({ text, children })
+        }
+        return { type: list.ordered ? 'ol' : 'ul', start: typeof list.start === 'number' ? list.start : 1, items }
+    }
+    try {
+        const tokens = Lexer.lex(src, { gfm: true }).filter(token => token.type !== 'space')
+        if (tokens.length !== 1 || tokens[0].type !== 'list') return undefined
+        const list = convert(tokens[0] as Tokens.List)
+        return list?.items.some(item => item.children?.length) ? list : undefined
+    } catch {
+        return undefined
+    }
+}
+
+function parseBlocks(src: string, settled: boolean): Block[] {
     const lines = src.split('\n')
     const blocks: Block[] = []
     let i = 0
@@ -83,20 +126,39 @@ function parseBlocks(src: string): Block[] {
             i += 1
             continue
         }
-        const list = BULLET.test(line) ? BULLET : ORDERED.test(line) ? ORDERED : QUOTE.test(line) ? QUOTE : null
-        if (list) {
-            const items: string[] = []
-            const start = Number.parseInt(line.match(ORDERED)?.[1] ?? '1', 10)
-            while (i < lines.length && list.test(lines[i])) {
-                const match = lines[i].match(list)!
-                items.push(match[match.length - 1])
-                i += 1
+        if (BULLET.test(line) || ORDERED.test(line)) {
+            let end = i + 1
+            let hasIndentedItem = false
+            while (end < lines.length && (BULLET.test(lines[end]) || ORDERED.test(lines[end]))) {
+                hasIndentedItem ||= /^[ \t]/.test(lines[end])
+                end += 1
             }
-            if (list === QUOTE) {
-                blocks.push({ type: 'quote', text: items.join('\n') })
-            } else {
+            const nested = settled && hasIndentedItem ? settledNestedList(lines.slice(i, end).join('\n')) : undefined
+            if (nested) {
+                blocks.push(nested)
+                i = end
+                continue
+            }
+            while (i < end) {
+                const list = BULLET.test(lines[i]) ? BULLET : ORDERED
+                const items: ListBlock['items'] = []
+                const start = Number.parseInt(lines[i].match(ORDERED)?.[1] ?? '1', 10)
+                while (i < end && list.test(lines[i])) {
+                    const match = lines[i].match(list)!
+                    items.push({ text: match[match.length - 1] })
+                    i += 1
+                }
                 blocks.push({ type: list === BULLET ? 'ul' : 'ol', start, items })
             }
+            continue
+        }
+        if (QUOTE.test(line)) {
+            const linesInQuote: string[] = []
+            while (i < lines.length && QUOTE.test(lines[i])) {
+                linesInQuote.push(lines[i].match(QUOTE)![1])
+                i += 1
+            }
+            blocks.push({ type: 'quote', text: linesInQuote.join('\n') })
             continue
         }
         const body = [line]
@@ -450,8 +512,21 @@ function StreamingResponse({
     const caretTrack = useRef<CaretTrack>(null)
     const caret = !settled ? <Caret key="caret" ink={ink} reduced={reduced} trackRef={caretTrack} /> : null
 
-    const ctx: Ctx = { i: 0, from: reduced || settled ? Infinity : 0, ink, caret }
-    const blocks = parseBlocks(visible)
+    const lastCommitted = useRef({ text: '', pastEffectsBudget: false })
+    const last = lastCommitted.current
+    const appended = visible.startsWith(last.text)
+    const batch = appended ? visible.slice(last.text.length) : visible
+    // Keep word motion for small batches only. Incoming text (and Markdown)
+    // remains authoritative and visible when the renderer stops animating.
+    const pastEffectsBudget = streaming && ((appended && last.pastEffectsBudget) ||
+        visible.length > 6000 || batch.length > 1200 || (batch.match(/\S+/g)?.length ?? 0) > 80 ||
+        (visible.match(/\S+/g)?.length ?? 0) > 1000)
+    useLayoutEffect(() => {
+        lastCommitted.current = { text: streaming ? visible : '', pastEffectsBudget }
+    }, [streaming, visible, pastEffectsBudget])
+
+    const ctx: Ctx = { i: 0, from: reduced || settled || pastEffectsBudget ? Infinity : 0, ink, caret }
+    const blocks = parseBlocks(visible, settled)
     const content = blocks.map((block, n) => (
         <React.Fragment key={n}>{renderBlock(block, ctx, n === blocks.length - 1 && !!caret, !streaming)}</React.Fragment>
     ))
@@ -597,7 +672,7 @@ function renderBlock(block: Block, ctx: Ctx, caret: boolean, final = true): Reac
             </blockquote>
         )
     }
-    if (block.type === 'ul' || block.type === 'ol') {
+    if ('items' in block) {
         const List = block.type
         return (
             <List
@@ -609,7 +684,10 @@ function renderBlock(block: Block, ctx: Ctx, caret: boolean, final = true): Reac
             >
                 {block.items.map((item, n) => (
                     <li key={n} className="pl-1">
-                        {inline(item, caret && n === block.items.length - 1)}
+                        {inline(item.text, caret && n === block.items.length - 1)}
+                        {item.children?.map((child, idx) => <React.Fragment key={idx}>
+                            {renderBlock(child, ctx, false, final)}
+                        </React.Fragment>)}
                     </li>
                 ))}
             </List>

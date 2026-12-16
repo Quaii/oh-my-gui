@@ -3,16 +3,21 @@ import { useSyncExternalStore } from "react";
 
 export const languages = {"en":"English","de":"Deutsch","zh-CN":"简体中文","ru":"Русский","es":"Español","fr":"Français"};
 type Language = keyof typeof languages;
-const key = "omg.language";
+export const interfaceLanguageKey = "omg.language";
 const event = "omg:language";
 const columns = {de:0,"zh-CN":1,ru:2,es:3,fr:4};
 const messages:Record<string,string[]> = catalog;
-function initial():Language {
-  if(typeof window==="undefined") return "en";
+function nativeInterfaceLanguage():Language | undefined {
+  if(typeof window==="undefined") return undefined;
   const native = (window as Window & {__OMG_LANGUAGE__?:string}).__OMG_LANGUAGE__;
   if(native && Object.hasOwn(languages,native))return native as Language;
+}
+function initial():Language {
+  if(typeof window==="undefined") return "en";
+  const native=nativeInterfaceLanguage();
+  if(native)return native;
   try {
-    const saved=localStorage.getItem(key);
+    const saved=localStorage.getItem(interfaceLanguageKey);
     if(saved && Object.hasOwn(languages,saved))return saved as Language;
   }catch{}
   const system=navigator.language.split("-")[0];
@@ -27,16 +32,26 @@ function subscribe(notify:()=>void) {
 export function useLanguage(){
   return useSyncExternalStore(subscribe,()=>current,()=>"en" as Language);
 }
+let nativeLanguageSaved = false;
+let nativeLanguageWrite:Promise<void> | undefined;
+export async function hasNativeInterfaceLanguage() {
+  if(!window.__OMP_DESKTOP__) return false;
+  if(nativeInterfaceLanguage() || nativeLanguageSaved) return true;
+  // The main window may have created the native preference since Tauri injected its startup snapshot.
+  await nativeLanguageWrite;
+  return nativeLanguageSaved;
+}
 function persistDesktop(next:Language){
   if(window.__OMP_DESKTOP__ && !window.__OMP_TRAY__) {
-    void import("@tauri-apps/api/core").then(({invoke})=>invoke("set_interface_language",{language:next}))
+    nativeLanguageWrite=import("@tauri-apps/api/core").then(({invoke})=>invoke("set_interface_language",{language:next}))
+      .then(()=>{nativeLanguageSaved=true;})
       .catch(error=>console.warn("Could not save interface language",error));
   }
 }
 if(typeof window!=="undefined"){
   if(!(window as any).__OMG_LANGUAGE__) persistDesktop(current);
   window.addEventListener("storage",e=>{
-    if(e.key!==key || !e.newValue || !Object.hasOwn(languages,e.newValue))return;
+    if(e.key!==interfaceLanguageKey || !e.newValue || !Object.hasOwn(languages,e.newValue))return;
     current=e.newValue as Language;
     document.documentElement.lang=current;
     window.dispatchEvent(new Event(event));
@@ -47,7 +62,7 @@ export function setLanguage(next:string){
   current=next as Language;
   document.documentElement.lang=current;
   persistDesktop(current);
-  try {localStorage.setItem(key,current);}catch{}
+  try {localStorage.setItem(interfaceLanguageKey,current);}catch{}
   window.dispatchEvent(new Event(event));
 }
 export function tr(text:string):string {

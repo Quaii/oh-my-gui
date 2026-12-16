@@ -26,9 +26,16 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{webview::NewWindowResponse, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 struct Backend {
     child: Mutex<Child>,
+    stopping: AtomicBool,
+}
+#[derive(Default)]
+struct BackendExit {
+    confirmed: AtomicBool,
+    prompting: AtomicBool,
 }
 struct InstallerBusy(AtomicBool);
 struct InstallerCloseAllowed(AtomicBool);
@@ -36,7 +43,12 @@ struct WindowMode(Mutex<Option<String>>);
 #[cfg(target_os = "linux")]
 struct TrayUnavailable;
 impl Backend {
+    fn exited(&self) -> bool {
+        self.child.try_lock().ok().and_then(|mut child| child.try_wait().ok().flatten()).is_some()
+    }
+
     fn stop(&self) {
+        self.stopping.store(true, Ordering::SeqCst);
         let Ok(mut child) = self.child.lock() else {
             return;
         };
@@ -181,6 +193,7 @@ fn start_backend(
     let stdout = child.stdout.take().ok_or("Missing backend output")?;
     let backend = Backend {
         child: Mutex::new(child),
+        stopping: AtomicBool::new(false),
     };
     let (send, receive) = mpsc::channel();
     let native_app = app.clone();
@@ -530,6 +543,7 @@ fn setup_window(app: &mut tauri::App, installer: bool) -> Result<(), Box<dyn std
     let port = if installer { 4320 } else { 4319 };
     app.manage(InstallerBusy(AtomicBool::new(false)));
     app.manage(InstallerCloseAllowed(AtomicBool::new(false)));
+    app.manage(BackendExit::default());
     app.manage(WindowMode(Mutex::new(None)));
     app.manage(updates::Updates::default());
     let uninstall = installer && std::env::args().nth(1).as_deref() == Some("--uninstaller");
@@ -625,6 +639,28 @@ fn setup_window(app: &mut tauri::App, installer: bool) -> Result<(), Box<dyn std
         #[cfg(not(target_os = "linux"))]
         tray_result?;
     }
+    if !installer {
+        let observed = window.clone();
+        thread::spawn(move || {
+            loop {
+                let handle = observed.app_handle();
+                let Some(backend) = handle.try_state::<Backend>() else { break; };
+                if backend.stopping.load(Ordering::SeqCst) { break; }
+                if backend.exited() {
+                    let display = observed.clone();
+                    let _ = observed.run_on_main_thread(move || {
+                        if display.app_handle().state::<Backend>().stopping.load(Ordering::SeqCst) { return; }
+                        display.app_handle().state::<BackendExit>().confirmed.store(true, Ordering::SeqCst);
+                        // Preserve the existing webview and in-memory drafts but make
+                        // the OS close control usable without calling the dead backend.
+                        let _ = display.set_decorations(true);
+                    });
+                    break;
+                }
+                thread::sleep(Duration::from_millis(750));
+            }
+        });
+    }
     let was_maximized = AtomicBool::new(window.is_maximized().unwrap_or(false));
     let state_window = window.clone();
     window.on_window_event(move |event| {
@@ -636,20 +672,39 @@ fn setup_window(app: &mut tauri::App, installer: bool) -> Result<(), Box<dyn std
             state_window.app_handle().exit(0);
         }
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-            if !state_window
-                .app_handle()
-                .state::<InstallerCloseAllowed>()
-                .0
-                .swap(false, Ordering::SeqCst)
-                || state_window
-                    .app_handle()
-                    .state::<InstallerBusy>()
-                    .0
-                    .load(Ordering::SeqCst)
-            {
+            let app = state_window.app_handle();
+            let allowed = app.state::<InstallerCloseAllowed>().0.swap(false, Ordering::SeqCst);
+            let busy = app.state::<InstallerBusy>().0.load(Ordering::SeqCst);
+            if !allowed || busy {
                 api.prevent_close();
-                let _ =
-                    state_window.eval("window.dispatchEvent(new Event('omp:close-requested'));");
+                let exit = app.state::<BackendExit>();
+                if !installer && !busy && app.try_state::<Backend>().is_some_and(|backend| {
+                    !backend.stopping.load(Ordering::SeqCst)
+                        && (exit.confirmed.load(Ordering::SeqCst) || backend.exited())
+                }) {
+                    if exit.prompting.swap(true, Ordering::SeqCst) { return; }
+                    let closing = state_window.clone();
+                    app.dialog()
+                        .message("The local Pi process stopped. Keep this window open to copy any unsaved drafts, or quit and reopen Oh My GUI.")
+                        .title("Pi stopped")
+                        .kind(MessageDialogKind::Warning)
+                        .buttons(MessageDialogButtons::OkCancelCustom("Quit".into(), "Keep open".into()))
+                        .show(move |quit| {
+                            let window = closing.clone();
+                            let _ = closing.run_on_main_thread(move || {
+                                let app = window.app_handle();
+                                app.state::<BackendExit>().prompting.store(false, Ordering::SeqCst);
+                                if quit {
+                                    app.state::<InstallerCloseAllowed>().0.store(true, Ordering::SeqCst);
+                                    if window.close().is_err() {
+                                        app.state::<InstallerCloseAllowed>().0.store(false, Ordering::SeqCst);
+                                    }
+                                }
+                            });
+                        });
+                } else {
+                    let _ = state_window.eval("window.dispatchEvent(new Event('omp:close-requested'));");
+                }
             }
         }
         if matches!(
@@ -721,6 +776,35 @@ fn main() {
     } else {
         builder
     };
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .menu(|app| {
+            use tauri::menu::{Menu, MenuItem};
+            let menu = Menu::default(app)?;
+            let top = menu.items()?;
+            if let Some(app_menu) = top.first().and_then(|item| item.as_submenu()) {
+                // In the pinned Tauri default this is the application submenu
+                // with About, Services, Hide and Quit. Preserve the other items.
+                for item in app_menu.items()? {
+                    if let Some(quit) = item.as_predefined_menuitem() {
+                        let label = quit.text()?;
+                        if label == "Quit" || label.starts_with("Quit ") {
+                            let guarded = MenuItem::with_id(app, "omp-safe-quit", label, true, Some("Command+Q"))?;
+                            app_menu.remove(quit)?;
+                            app_menu.append(&guarded)?;
+                            break;
+                        }
+                    }
+                }
+            }
+            Ok(menu)
+        })
+        .on_menu_event(|app, event| {
+            if event.id() == "omp-safe-quit" {
+                // Run the same main-window close/unsaved-work path as tray Quit.
+                tray::action(app, serde_json::json!({ "action": "quit" }));
+            }
+        });
     #[cfg(not(target_os = "macos"))]
     let builder = builder.plugin(tauri_plugin_notification::init());
     let result = builder

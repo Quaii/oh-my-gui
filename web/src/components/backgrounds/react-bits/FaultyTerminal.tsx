@@ -692,7 +692,7 @@ export default function FaultyTerminal({
     const seedOffset = settingsRef.current.variation;
     const initialOffset = typeof seedOffset === 'number' ? seedOffset * 10 : Math.random() * 100;
     let iTime = initialOffset * settingsRef.current.timeScale;
-    let introClock = settingsRef.current.pageLoadAnimation && !reduce ? 0 : 1;
+    let introClock = settingsRef.current.pageLoadAnimation && !paused && !reduce ? 0 : 1;
     let raf = 0;
     let last = 0;
     let visible = true;

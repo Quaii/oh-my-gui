@@ -19,14 +19,14 @@ The [desktop implementation tracker](docs/desktop-implementation.md) records the
 storage boundaries and remaining work. These additions still need hands-on verification.
 
 The [Phase 2 controls](docs/desktop-implementation.md#phase-2-everyday-productivity) cover reusable subagent profiles,
-objectives and project memory, schedule reauthorization, named provider accounts, GitHub publishing,
+project instruction files, named provider accounts, GitHub publishing,
 repository content search, turn undo, extension dependency checks and selective backup restoration.
 
 - **Pending requests** — Page through a questionnaire above the composer. If several requests arrive, switch between them independently. Approval choices apply to one request unless Pi offers an exact match for this chat and you explicitly select it.
 - **Recovery** — Review interrupted work and uncertain deliveries before resending. The queue retains images in bounded local storage. A missing attachment blocks delivery until resolved. The Files view can undo eligible tracked changes after checking the current contents. The history retains up to 20 checkpoints per chat and 100 overall. Shell commands and other side effects cannot be undone this way.
 - **Chat search** — Ctrl+K indexes saved conversations on demand for queries of at least three characters. The local `gui-search.sqlite` file in the Pi agent directory contains plaintext user and assistant messages from the current branch of each chat. Tool blocks, thinking blocks and images are excluded. Text quoted inside a message is still searchable.
 - **Project limits** — Set maximum access and block named tools across project chats, including isolated workers. A per-chat budget uses estimated cost and can pause further turns. Check the implementation tracker for pricing limitations.
-- **Activity** — Manage saved chat notifications, reminders and opt-in scheduled read-only subagents from Home. Scheduled execution needs the same live chat and model. A runtime restart requires review.
+- **Activity** — Review saved chat notifications and open the original chat. Older schedule records and run history remain available for reference, but scheduled workflows do not run.
 - **Local recovery** — Reconnect to a surviving terminal for up to five minutes after a backend crash or restore a saved profile as a fresh shell. Schedule encrypted local backups, extract a copy or restore missing data under Installation.
 - **Terminal** — Toggle the resizable terminal below the composer with Ctrl + backtick. Select a shell, search its output and attach a selection to a draft. Ctrl+K lists live shells across chats, including chats without messages.
 - **Subagents** — Open Subagents in a saved project chat with Ctrl+Shift+D. Choose a task, model and tool scope. Open a child conversation to answer requests or follow up. A child can return to its parent through the same panel. Each chat uses its own tokens. Choose a separate Git worktree to work from committed HEAD. Review and integrate committed changes from the parent, then remove a clean checkout while keeping its branch.

@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { api } from "@/lib/api";
 import { tr } from "@/lib/language";
-import { draftContextFor, rememberContext, type DraftContext as Context } from "@/lib/use-composer-queue";
+import { deletedDraft, draftContextFor, rememberContext, subscribeDraftAttachments, type DraftContext as Context } from "@/lib/use-composer-queue";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 
@@ -19,46 +19,45 @@ export async function readDocument(file: File): Promise<Context> {
   return { label: file.name, text };
 }
 
-export function useComposerContext(key: string | null, chatKey: string | null, editing: boolean, notify: (message: string) => void, focus: () => void) {
-  const [items, setItems] = useState<Context[]>(() => draftContextFor(key ?? ""));
+export function useComposerContext(key: string | null, chatKey: string | null, sessionId: string | undefined, editing: boolean, notify: (message: string) => void, focus: () => void) {
+  const sourceKey = key ?? "";
+  const items = useSyncExternalStore(subscribeDraftAttachments, () => draftContextFor(sourceKey));
   const [review, setReview] = useState<Review | null>(null);
-  const latest = useRef(items);
   const [choices, setChoices] = useState<Excerpt[]>([]);
   const [excerptStatus, setExcerptStatus] = useState("");
   useEffect(() => {
     setChoices([]);
     setExcerptStatus("");
-    if (!review?.source || !chatKey) return;
+    if (!review?.source || !chatKey || !sessionId) return;
     const controller = new AbortController();
     setExcerptStatus(tr("Loading recent messages…"));
     void api<{ messages: Excerpt[] }>("/api/sessions/excerpts", {
-      method: "POST", body: JSON.stringify({ key: chatKey, source: review.source }), signal: controller.signal,
+      method: "POST", body: JSON.stringify({ key: chatKey, expectedSession: sessionId, source: review.source }), signal: controller.signal,
     }).then(({ messages }) => {
       if (controller.signal.aborted) return;
       setChoices(messages);
       setExcerptStatus(messages.length ? "" : tr("No recent text messages."));
     }).catch(error => { if (!controller.signal.aborted) setExcerptStatus(error.message); });
     return () => controller.abort();
-  }, [review?.source, chatKey]);
+  }, [review?.source, chatKey, sessionId]);
 
   function store(next: Context[]) {
-    latest.current = next;
-    setItems(next);
-    if (key) rememberContext(key, next);
+    if (key && !deletedDraft(key)) rememberContext(key, next);
   }
 
   function error({ text }: Context, index?: number) {
     if (!text.trim()) return tr("Enter some text to attach.");
-    if (index === undefined && latest.current.length >= maxItems) return tr("Attach up to six text items per message.");
+    if (index === undefined && draftContextFor(sourceKey).length >= maxItems) return tr("Attach up to six text items per message.");
     if (text.length > maxLength) return tr("Each text attachment can have up to 65,536 characters.");
-    const remaining = latest.current.reduce((n, item, i) => n + (index === i ? 0 : item.text.length), 0);
+    const remaining = draftContextFor(sourceKey).reduce((n, item, i) => n + (index === i ? 0 : item.text.length), 0);
     if (remaining + text.length > maxTotal) return tr("Text attachments can total up to 100,000 characters.");
   }
 
   function add(item: Context, index?: number) {
+    if (!key || deletedDraft(key)) return false;
     const problem = error(item, index);
     if (problem) { notify(problem); return; }
-    const next = [...latest.current];
+    const next = [...draftContextFor(sourceKey)];
     next[index ?? next.length] = { label: item.label, text: item.text };
     store(next);
     return true;
@@ -112,7 +111,7 @@ export function useComposerContext(key: string | null, chatKey: string | null, e
 
   return {
     items: editing ? [] : items,
-    remove: (index: number) => store(latest.current.filter((_, i) => i !== index)),
+    remove: (index: number) => store(draftContextFor(sourceKey).filter((_, i) => i !== index)),
     edit: (index: number) => setReview({ ...items[index], index }),
     add, view, review: (item: Review) => setReview(item), clear: () => store([]),
     hasContext: !editing && items.length > 0,
@@ -121,12 +120,12 @@ export function useComposerContext(key: string | null, chatKey: string | null, e
       if (editing || /^\/[^\s/]+(?:\s|$)/.test(event.currentTarget.value || pasted) ||
           event.currentTarget.selectionStart !== event.currentTarget.selectionEnd ||
           (pasted.length < 1500 && pasted.split("\n", 21).length < 21)) return;
-      event.preventDefault();
-      add({ label: tr("Pasted text"), text: pasted });
+      if (add({ label: tr("Pasted text"), text: pasted })) event.preventDefault();
     },
     compose(prompt: string) {
-      if (editing || !items.length) return prompt;
-      const blocks = items.map(({ label, text }) => {
+      const current = draftContextFor(sourceKey);
+      if (editing || !current.length) return prompt;
+      const blocks = current.map(({ label, text }) => {
         const fence = "~".repeat(1 + Math.max(2, ...Array.from(text.matchAll(/^ *~{3,}/gm), m => m[0].trim().length)));
         return [tr("Attached text") + " (" + label.replace(/[\r\n]/g, " ") + ")", fence, text, fence].join("\n");
       });

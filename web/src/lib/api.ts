@@ -60,7 +60,7 @@ export async function submitMessage(key: string, cmd: Record<string, unknown>, r
       if (receipt.status === "pending") return { ok: false, staleDelivery: true,
         error: "Delivery is uncertain. Check the original chat before sending a new copy." };
     }
-    return { ok: false, error: "Delivery uncertain. Check the original conversation before resuming." };
+    return { ok: false, uncertainDelivery: true, error: "Delivery uncertain. Check the original conversation before resuming." };
   }
 }
 

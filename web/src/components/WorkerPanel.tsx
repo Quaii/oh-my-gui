@@ -3,7 +3,7 @@ import { ArrowUpLeft, ChevronRight, CircleAlert, LoaderCircle, Paperclip, Square
 import { post } from "../lib/api";
 import { hasPendingEditorChanges } from "../lib/editor-session";
 import { hasSavedQueue } from "../lib/queue-storage";
-import { draftImagesFor, draftContextFor } from "../lib/use-composer-queue";
+import { draftImagesFor, draftContextFor, hasUnflushedDraftText, isReadingDraftAttachments } from "../lib/use-composer-queue";
 import { tr } from "../lib/language";
 import { chatModelKey, type ChatPickerModel } from "../lib/model-visibility";
 import type { WorkerChat, WorkerOverview, WorkerRequest, WorkerScope } from "../../../shared/workers";
@@ -15,6 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 type Props = {
   chatKey: string;
   sessionId: string;
+  visible?: boolean;
   models: ChatPickerModel[];
   allowChanges: boolean;
   onClose: () => void;
@@ -34,7 +35,7 @@ function savedProfiles(): Profile[] {
 
 const statuses = { running: "Working", waiting: "Needs you", failed: "Stopped", idle: "Idle", offline: "Saved" };
 
-export default function WorkerPanel({ chatKey, sessionId, models, allowChanges, onOpen, onClose, onChange }: Props) {
+export default function WorkerPanel({ chatKey, sessionId, visible = true, models, allowChanges, onOpen, onClose, onChange }: Props) {
   const [overview, setOverview] = useState<WorkerOverview>();
   const [error, setError] = useState("");
   const [syncError, setSyncError] = useState("");
@@ -83,13 +84,17 @@ export default function WorkerPanel({ chatKey, sessionId, models, allowChanges, 
   const [pending, setPending] = useState("");
   const version = useRef(0);
   const mutating = useRef(false);
+  const online = useRef(visible);
+  online.current = visible;
+  useEffect(() => () => { version.current++; }, [chatKey, sessionId]);
 
   useEffect(() => {
+    if (!visible) return;
     let closed = false;
     let timer: number;
     async function refresh() {
       const current = version.current;
-      if (!mutating.current && !document.hidden) {
+      if (online.current && !mutating.current && !document.hidden) {
         try {
           const data = await post<WorkerOverview>("/api/workers", { key: chatKey, sessionId, action: "status" });
           if (current === version.current && !closed) {
@@ -103,11 +108,11 @@ export default function WorkerPanel({ chatKey, sessionId, models, allowChanges, 
       if (!closed) timer = window.setTimeout(refresh, 2500);
     }
     void refresh();
-    return () => { closed = true; version.current++; clearTimeout(timer); };
-  }, [chatKey, sessionId]);
+    return () => { closed = true; clearTimeout(timer); };
+  }, [chatKey, sessionId, visible]);
 
   async function change(action: WorkerRequest["action"], id?: string) {
-    if (mutating.current) return;
+    if (!visible || mutating.current) return;
     setNotice("");
     setConfirm(undefined);
     const selected = models.find(m => chatModelKey(m) === model);
@@ -135,7 +140,7 @@ export default function WorkerPanel({ chatKey, sessionId, models, allowChanges, 
           const owner = "session:" + chat.id;
           const draft = "ompfe.draft." + owner;
           if (hasSavedQueue(owner) || (action === "cleanup" && (localStorage.getItem(draft)?.trim() ||
-              draftImagesFor(draft).length || draftContextFor(draft).length)))
+              hasUnflushedDraftText(draft) || isReadingDraftAttachments(draft) || draftImagesFor(draft).length || draftContextFor(draft).length)))
             throw Error("Review unsent messages and attachments in the linked chat before continuing.");
         }
         body.snapshot = review.snapshot;
@@ -146,11 +151,12 @@ export default function WorkerPanel({ chatKey, sessionId, models, allowChanges, 
       let cleanupIssue = "";
       if (action === "integrate" && removeAfterMerge && data.completed === "fastForward" && review && id) {
         try {
+          if (!online.current || current !== version.current) throw Error(tr("Refresh the worktree review."));
           const fresh = await post<WorkerOverview>("/api/workers", { key: chatKey, sessionId, action: "review", id });
           const next = fresh.review;
           if (!next || next.workerHead !== review.workerHead || next.head !== review.workerHead ||
               next.outcome !== "included" || next.ignored || next.locked || next.localChanges.length ||
-              current !== version.current || hasPendingEditorChanges()) throw Error(tr("Refresh the worktree review."));
+              current !== version.current || !online.current || hasPendingEditorChanges()) throw Error(tr("Refresh the worktree review."));
           const branch = fresh.children.find(chat => chat.id === id)?.worktree?.branch;
           if (!branch) throw Error(tr("Refresh the worktree review."));
           for (const chat of fresh.children) {
@@ -158,7 +164,7 @@ export default function WorkerPanel({ chatKey, sessionId, models, allowChanges, 
             const owner = "session:" + chat.id;
             const draft = "ompfe.draft." + owner;
             if (hasSavedQueue(owner) || localStorage.getItem(draft)?.trim() ||
-                draftImagesFor(draft).length || draftContextFor(draft).length)
+                hasUnflushedDraftText(draft) || isReadingDraftAttachments(draft) || draftImagesFor(draft).length || draftContextFor(draft).length)
               throw Error(tr("Review unsent messages and attachments in the linked chat before continuing."));
           }
           data = await post<WorkerOverview>("/api/workers", { key: chatKey, sessionId, action: "cleanup", id, snapshot: next.snapshot });
@@ -191,7 +197,7 @@ export default function WorkerPanel({ chatKey, sessionId, models, allowChanges, 
     else setError(tr("Couldn’t attach this reply. Check your draft and attachment limits."));
   }
 
-  return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
+  return <Dialog open={visible} onOpenChange={open => { if (!open) onClose(); }}>
     <DialogContent className={review ? "sm:max-w-3xl" : "sm:max-w-xl"}>
       <DialogHeader>
         <DialogTitle>{tr("Subagents")}</DialogTitle>

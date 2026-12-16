@@ -3,7 +3,7 @@ import {ErrorBoundary} from "./components/ErrorBoundary";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { applyTheme, getTheme } from "./lib/theme";
+import { applyThemeImmediately, getTheme } from "./lib/theme";
 import { DesktopStarting } from "./components/DesktopStarting";
 import "./index.css";
 const Workspace = React.lazy(() => import("./Workspace"));
@@ -17,7 +17,8 @@ if(window.__OMP_DESKTOP__)document.documentElement.dataset.desktop="true";
 if(window.__OMP_CUSTOM_CHROME__)document.documentElement.dataset.desktopChrome="true";
 if(window.__OMP_DESKTOP__&&!window.__OMP_TRAY__)document.documentElement.dataset.desktopSetup="true";
 if(window.__OMP_TRAY__)document.documentElement.dataset.tray="true";
-applyTheme(window.__OMP_INSTALLER__ ? 'carbon' : getTheme());
+// Painting a default at startup is not an explicit user preference.
+applyThemeImmediately(window.__OMP_INSTALLER__ ? 'carbon' : getTheme(), false);
 
 function Shell(){
   useLanguage();

@@ -185,14 +185,19 @@ function CopyButton({ code, floating }: { code: string; floating?: boolean }) {
                 await navigator.clipboard.writeText(code)
             } else {
                 // Fallback for non-secure contexts where the Clipboard API is unavailable.
+                const focused = document.activeElement
                 const area = document.createElement('textarea')
                 area.value = code
                 area.style.position = 'fixed'
                 area.style.opacity = '0'
                 document.body.appendChild(area)
-                area.select()
-                document.execCommand('copy')
-                area.remove()
+                try {
+                    area.select()
+                    if (!document.execCommand('copy')) return
+                } finally {
+                    area.remove()
+                    if (focused instanceof HTMLElement && focused.isConnected) focused.focus({ preventScroll: true })
+                }
             }
         } catch {
             return
@@ -294,10 +299,8 @@ export function CodeBlock({
     const pageMode = useSyncExternalStore(subscribeToPageMode, resolvePageMode, serverMode)
     const safeMode = mode === 'light' || mode === 'dark' ? mode : pageMode
     const { colors, theme } = useMemo(() => buildTheme(accent, safeMode), [accent, safeMode])
-    const trimmed = useMemo(() => {
-        const source = typeof code === 'string' ? code : String(code ?? '')
-        return source.replace(/^\n+/, '').trimEnd()
-    }, [code])
+    const source = typeof code === 'string' ? code : String(code ?? '')
+    const trimmed = useMemo(() => source.replace(/^\n+/, '').trimEnd(), [source])
     const highlighted = useMemo(
         () => new Set(Array.isArray(highlightLines) ? highlightLines : []),
         [highlightLines],
@@ -336,11 +339,11 @@ export function CodeBlock({
                     <span title={filename} className='min-w-0 flex-1 truncate font-mono text-xs text-(--cb-muted)'>
                         {filename ?? safeLanguage}
                     </span>
-                    {showCopyButton && <CopyButton code={trimmed} />}
+                    {showCopyButton && <CopyButton code={source} />}
                 </div>
             )}
 
-            {!(showFrame && showHeader) && showCopyButton && <CopyButton code={trimmed} floating />}
+            {!(showFrame && showHeader) && showCopyButton && <CopyButton code={source} floating />}
 
             <div
                 data-slot='code-block-viewport'

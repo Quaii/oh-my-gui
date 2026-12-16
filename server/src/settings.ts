@@ -1,6 +1,9 @@
+import { requiresRawNumbers } from "../../shared/json-number-precision.ts";
 import { settingLiterals } from "../../shared/setting-literals.ts";
 import { randomUUID } from "node:crypto";
-import { promises as fs, readFileSync } from "node:fs";
+import { promises as fs, readFileSync, renameSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import lockfile from "proper-lockfile";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -114,6 +117,23 @@ function parseGlobalFile(text: string): Record<string, any> {
   return data;
 }
 
+async function withNativeSettingsLock<T>(work: () => T): Promise<T> {
+  // Pi uses this exact native lock. Wait between attempts without blocking
+  // its event loop, and execute the whole callback without yielding the lock.
+  for (let attempt = 0; ; attempt++) {
+    let release: () => void;
+    try { release = lockfile.lockSync(CONFIG_PATH, { realpath: false }); }
+    catch (error: any) {
+      if (error.code !== "ELOCKED") throw error;
+      if (attempt === 19) throw Error("Pi is updating settings. Wait a moment, then try saving again.");
+      await delay(25);
+      continue;
+    }
+    try { return work(); }
+    finally { release(); }
+  }
+}
+
 // The raw editor and individual controls use one serialized write path.
 export async function replaceSettingsText(text: string, previous: string) {
   await fs.mkdir(path.dirname(CONFIG_PATH), { recursive: true });
@@ -122,11 +142,15 @@ export async function replaceSettingsText(text: string, previous: string) {
   try {
     await fs.writeFile(temp, text, { flag: "wx", mode: 0o600 });
     if (previous) await fs.writeFile(backup, previous, { flag: "wx", mode: 0o600 });
-    if (await readSettingsText() !== previous)
-      throw Error("Settings changed on disk. Reload before saving again.");
-    if (previous) await fs.rename(backup, CONFIG_PATH + ".bak");
-    await fs.rename(temp, CONFIG_PATH);
-    invalidateSettings();
+    await withNativeSettingsLock(() => {
+      let current: string;
+      try { current = readFileSync(CONFIG_PATH, "utf8"); }
+      catch (error: any) { if (error.code !== "ENOENT") throw error; current = ""; }
+      if (current !== previous) throw Error("Settings changed on disk. Reload before saving again.");
+      if (previous) renameSync(backup, CONFIG_PATH + ".bak");
+      renameSync(temp, CONFIG_PATH);
+      invalidateSettings();
+    });
   } finally {
     await Promise.all([temp, backup].map(file => fs.unlink(file).catch(() => {})));
   }
@@ -247,6 +271,30 @@ export function setSetting(key: string, value: unknown) {
   return writeSetting(() => saveValue(key, value));
 }
 
+function requireStructuredWriteSafety(text: string) {
+  if (requiresRawNumbers(text)) throw Error(
+    "This settings file contains numbers the structured editor cannot preserve. Use the raw JSON editor to save without changing them.",
+  );
+}
+
+export function setSkillDisabled(name: string, disabled: boolean) {
+  return writeSetting(async () => {
+    const key = "ohMyGui.disabledSkills";
+    const previous = await readSettingsText();
+    const data = parseGlobalFile(previous);
+    const existing: unknown = data.ohMyGui?.disabledSkills;
+    if (existing !== undefined) validateValue(key, existing, undefined);
+    const names = (existing ?? []) as string[];
+    if (names.includes(name) === disabled) return { key, value: names, explicit: existing !== undefined };
+
+    const value = disabled ? [...names, name] : names.filter(item => item !== name);
+    setNested(data, key, value);
+    requireStructuredWriteSafety(previous);
+    await replaceSettingsText(JSON.stringify(data, null, 2) + "\n", previous);
+    return { key, value, explicit: true };
+  });
+}
+
 function validateKey(key: string) {
   if (!key || key.includes("\0") || key.split(".").some(part => !part || part === "__proto__" || part === "constructor" || part === "prototype")) {
     throw new Error("Invalid setting key");
@@ -261,6 +309,7 @@ async function saveValue(key: string, value: unknown): Promise<{ ok: boolean; me
   const previous = await readSettingsText();
   const data = parseGlobalFile(previous);
   setNested(data, key, value);
+  requireStructuredWriteSafety(previous);
   await replaceSettingsText(JSON.stringify(data, null, 2) + "\n", previous);
   return { ok: true, message: `Saved ${key}. Running pi sessions pick up most changes on their next turn or reload.` };
 }
@@ -274,6 +323,7 @@ async function clearValue(key: string): Promise<{ ok: boolean; message: string }
   const previous = await readSettingsText();
   const data = parseGlobalFile(previous);
   if (!removeNested(data, key)) return { ok: true, message: `${key} already uses its default.` };
+  requireStructuredWriteSafety(previous);
   await replaceSettingsText(JSON.stringify(data, null, 2) + "\n", previous);
   return { ok: true, message: `Reset ${key} to its default.` };
 }

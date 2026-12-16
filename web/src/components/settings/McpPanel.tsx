@@ -9,6 +9,10 @@ import { X } from "lucide-react";
 import { SkeletonReveal } from "@/components/ui/skeleton-reveal";
 import { McpDiscoveryPanel } from "./McpDiscoveryPanel";
 
+// Match the values accepted by the bundled Pi SDK (the legacy alias is read-only here).
+const MCP_EXPOSURE_OPTIONS: readonly string[] = ["codemode", "deferred", "direct", "hidden"];
+const LEGACY_MCP_EXPOSURE = "codemode-deferred";
+
 type ServerCfg = {
   command?: string;
   args?: string[];
@@ -22,10 +26,47 @@ type ServerCfg = {
   description?: string;
 };
 
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// Preserve the raw settings if a stored row cannot be represented safely by the Form.
+function mcpFormProblem(value: unknown): string | null {
+  if (!isObject(value)) return tr("Expected an object of MCP servers.");
+  for (const [name, row] of Object.entries(value)) {
+    if (!isObject(row)) return `${name}: ${tr("Expected a server object.")}`;
+    const wrong = (field: string, type: string) => `${name} · ${field}: ${type}`;
+    for (const field of ["command", "url", "exposure"]) {
+      if (row[field] != null && typeof row[field] !== "string") return wrong(field, tr("Expected text."));
+    }
+    const args = row.args;
+    if (args !== undefined && (!Array.isArray(args) || args.some(arg => typeof arg !== "string"))) {
+      return wrong("args", tr("Expected a list of strings."));
+    }
+    for (const field of ["env", "headers"]) {
+      const entries = row[field];
+      if (entries != null && (!isObject(entries) || Object.values(entries).some(entry => typeof entry !== "string"))) {
+        return wrong(field, tr("Expected an object with text values."));
+      }
+    }
+    const timeout = row.timeout;
+    if (timeout != null && (typeof timeout !== "number" || !Number.isFinite(timeout) || timeout <= 0)) {
+      return wrong("timeout", tr("Expected a positive number."));
+    }
+    if (row.enabled != null && typeof row.enabled !== "boolean") return wrong("enabled", tr("Expected true or false."));
+  }
+  return null;
+}
+
+function mcpFormNotice(problem: string) {
+  return `${tr("Fix this field in JSON before switching to Form.")} ${problem}`;
+}
+
 interface ScopePayload {
   scope: "user" | "project";
   path: string;
   exists: boolean;
+  version?: string;
   servers: Record<string, ServerCfg>;
   error?: string;
   extra?: { path: string; servers: Record<string, ServerCfg>; error?: string }[];
@@ -44,7 +85,10 @@ interface ProbeResult {
 export function McpPanel({ chatKey, sessionId, cwd, projectPath, onRestart }: { chatKey?: string | null; sessionId?: string; cwd: string; projectPath?: string; onRestart: () => void }) {
   const configCwd = projectPath ?? cwd;
   const [scope, setScope] = useState<"user" | "project">("user");
-  const [data, setData] = useState<{ user: ScopePayload; project: ScopePayload } | null>(null);
+  const [snapshot, setSnapshot] = useState<{ cwd: string; data: { user: ScopePayload; project: ScopePayload } } | null>(null);
+  const data = snapshot?.cwd === configCwd ? snapshot.data : null;
+  const activeCwd = useRef(configCwd);
+  activeCwd.current = configCwd;
   const [servers, setServers] = useState<Record<string, ServerCfg>>({});
   const [dirty, setDirty] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -62,6 +106,7 @@ export function McpPanel({ chatKey, sessionId, cwd, projectPath, onRestart }: { 
   const [busy, setBusy] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const revision = useRef(0);
+  const probeRevision = useRef(0);
 
   const refreshLive = useCallback(async () => {
     const version = ++liveVersion.current;
@@ -112,25 +157,38 @@ export function McpPanel({ chatKey, sessionId, cwd, projectPath, onRestart }: { 
     setErr(null);
     try {
       const r = await get<{ user: ScopePayload; project: ScopePayload }>(`/api/mcp?cwd=${encodeURIComponent(configCwd)}`);
-      if (request !== revision.current) return;
+      if (request !== revision.current || activeCwd.current !== configCwd) return;
+      probeRevision.current++;
+      setProbes({});
       setDrafts({});
-      setData(r);
-      setServers(r[selected].servers ?? {});
-      setRaw(JSON.stringify(r[selected].servers ?? {}, null, 2));
+      setSnapshot({ cwd: configCwd, data: r });
+      const selectedServers = r[selected].servers ?? {};
+      const problem = mcpFormProblem(selectedServers);
+      setServers(selectedServers);
+      setRaw(JSON.stringify(selectedServers, null, 2));
+      if (problem) {
+        setRawMode(true);
+        setErr(mcpFormNotice(problem));
+      }
       setDirty(false);
     } catch (e: any) {
-      setErr(String(e?.message ?? e));
+      if (request === revision.current) setErr(String(e?.message ?? e));
     }
   }, [configCwd]);
 
   useEffect(() => {
+    probeRevision.current++;
+    setProbes({});
     setScope("user");void load("user");
+    return () => { revision.current++; probeRevision.current++; };
   }, [load]);
 
   const current = data?.[scope];
-  const names = useMemo(() => Object.keys(servers).sort(), [servers]);
+  const names = useMemo(() => data ? Object.keys(servers).sort() : [], [data, servers]);
 
   function mutate(next: Record<string, ServerCfg>) {
+    probeRevision.current++;
+    setProbes({});
     setServers(next);
     setRaw(JSON.stringify(next, null, 2));
     setDirty(true);
@@ -155,6 +213,8 @@ export function McpPanel({ chatKey, sessionId, cwd, projectPath, onRestart }: { 
   }
 
   async function save() {
+    if (!current?.version || activeCwd.current !== configCwd) return;
+    const target = configCwd;
     setErr(null);
     setBusy(true);
     try {
@@ -163,13 +223,14 @@ export function McpPanel({ chatKey, sessionId, cwd, projectPath, onRestart }: { 
         if (Object.hasOwn(server.env ?? {}, "") || Object.hasOwn(server.headers ?? {}, ""))
           throw Error("Complete each environment variable or header before saving.");
       }
-      const r = await put<{ ok: boolean; path: string; backup?: string }>("/api/mcp", { scope, cwd: configCwd, servers: body });
+      const r = await put<{ ok: boolean; path: string; backup?: string }>("/api/mcp", { scope, cwd: configCwd, servers: body, version: current?.version });
+      if (activeCwd.current !== target) return;
       setNote(`saved ${r.path}${r.backup ? " (backup .bak)" : ""}`);
       setDirty(false);
       await load(scope);
       refreshLive();
     } catch (e: any) {
-      setErr(String(e?.message ?? e));
+      if (activeCwd.current === target) setErr(String(e?.message ?? e));
     } finally {
       setBusy(false);
     }
@@ -178,8 +239,8 @@ export function McpPanel({ chatKey, sessionId, cwd, projectPath, onRestart }: { 
   async function importSelected(ids: string[]) {
     setBusy(true);
     try {
-      const result = await post<{ imported: string[]; skipped: string[] }>("/api/mcp/import", { cwd, scope, ids });
-      await load(scope);
+      const result = await post<{ imported: string[]; skipped: string[] }>("/api/mcp/import", { cwd: configCwd, scope, ids });
+      if (activeCwd.current === configCwd) await load(scope);
       return result;
     } finally {
       setBusy(false);
@@ -187,12 +248,15 @@ export function McpPanel({ chatKey, sessionId, cwd, projectPath, onRestart }: { 
   }
 
   async function probe(name: string) {
+    if (!data || !servers[name]) return;
+    const version = probeRevision.current;
+    const target = configCwd;
     setProbes((p) => ({ ...p, [name]: "running" }));
     try {
       const r = await post<ProbeResult>("/api/mcp/probe", { server: servers[name] });
-      setProbes((p) => ({ ...p, [name]: r }));
+      if (version === probeRevision.current && activeCwd.current === target) setProbes((p) => ({ ...p, [name]: r }));
     } catch (e: any) {
-      setProbes((p) => ({ ...p, [name]: { ok: false, error: String(e?.message ?? e), ms: 0 } }));
+      if (version === probeRevision.current && activeCwd.current === target) setProbes((p) => ({ ...p, [name]: { ok: false, error: String(e?.message ?? e), ms: 0 } }));
     }
   }
 
@@ -202,9 +266,17 @@ export function McpPanel({ chatKey, sessionId, cwd, projectPath, onRestart }: { 
         <SlidingTabs tabs={[{id:"user",label:"All projects"},{id:"project",label:"This project"}]} label={tr("Server scope")} controls="mcp-servers" value={scope} onChange={v=>{
           if(dirty){setErr("Save your changes before switching scope.");return;}
           if(!data)return;
+          probeRevision.current++;
           setErr(null);setProbes({});setDrafts({});
           const next=v as "user"|"project";
-          setServers(data[next].servers??{});setRaw(JSON.stringify(data[next].servers??{},null,2));
+          const selectedServers = data[next].servers ?? {};
+          const problem = mcpFormProblem(selectedServers);
+          setServers(selectedServers);
+          setRaw(JSON.stringify(selectedServers, null, 2));
+          if (problem) {
+            setRawMode(true);
+            setErr(mcpFormNotice(problem));
+          }
           setScope(next);setOpenName(null);setNote(null);
         }}/>
         <span className="flex-1"/>
@@ -212,7 +284,7 @@ export function McpPanel({ chatKey, sessionId, cwd, projectPath, onRestart }: { 
           {liveBusy ? tr("Checking…") : live === null ? tr("Status unavailable") : tr("Live status")}
         </Btn>
         <div className="ml-auto flex items-center gap-2">
-          <Btn disabled={rawMode}
+          <Btn disabled={rawMode || !data}
             onClick={() => {
               const name = prompt("Server name (e.g. filesystem)");
               if (!name) return;
@@ -228,15 +300,18 @@ export function McpPanel({ chatKey, sessionId, cwd, projectPath, onRestart }: { 
             if (rawMode) {
               try {
                 const parsed = JSON.parse(raw);
-                if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || Object.values(parsed).some(v => !v || typeof v !== "object" || Array.isArray(v)))
-                  throw Error("Expected an object of MCP servers.");
+                const problem = mcpFormProblem(parsed);
+                if (problem) throw Error(mcpFormNotice(problem));
+                probeRevision.current++;
+                setProbes({});
                 setServers(parsed);
                 setDrafts({});
+                setErr(null);
               } catch (error) { setErr((error as Error).message); return; }
             }
             setRawMode(!rawMode);
           }}>{rawMode ? tr("Form") : "JSON"}</Btn>
-          {dirty?<Btn tone="primary" onClick={save}>{tr("Save")}</Btn>:null}
+          {dirty?<Btn tone="primary" onClick={save} disabled={!current?.version}>{tr("Save")}</Btn>:null}
         </div>
       </div>
 
@@ -244,7 +319,7 @@ export function McpPanel({ chatKey, sessionId, cwd, projectPath, onRestart }: { 
       <Notice title={tr("Couldn’t read this configuration")} error={current?.error}/>
 
       <SkeletonReveal loading={!data && !err} skeleton={<McpSkeleton/>} label={tr("Loading MCP servers")}>
-      {rawMode ? (
+      {!data ? null : rawMode ? (
         <>
           <textarea
             value={raw}
@@ -268,6 +343,9 @@ export function McpPanel({ chatKey, sessionId, cwd, projectPath, onRestart }: { 
             const s = servers[name];
             const pr = probes[name];
             const isHttp = !!s.url;
+            const legacyExposure = s.exposure === LEGACY_MCP_EXPOSURE;
+            const unknownExposure = typeof s.exposure === "string" && !legacyExposure && !MCP_EXPOSURE_OPTIONS.includes(s.exposure);
+            const storedExposure = legacyExposure || unknownExposure;
             return (
               <div key={name} className="settings-card settings-card-flush overflow-hidden">
                 <div className="flex items-center gap-2 px-4 py-3">
@@ -353,7 +431,16 @@ export function McpPanel({ chatKey, sessionId, cwd, projectPath, onRestart }: { 
                     </Row>
                     {s.timeout != null && s.timeout >= 1000 && <p className="text-sm text-muted-foreground">{tr("Check this timeout. Older imports may have used milliseconds.")}</p>}
                     <Row label={tr("exposure")}>
-                      <input value={s.exposure ?? ""} onChange={(e) => patch(name, { exposure: e.target.value || undefined })} className={inputCls} placeholder={tr("lazy | eager (optional)")} />
+                      <select aria-label={tr("exposure")} className={inputCls}
+                        value={storedExposure ? "stored" : s.exposure ?? ""}
+                        onChange={(e) => patch(name, { exposure: e.target.value || undefined })}>
+                        {storedExposure && <option value="stored" disabled>{legacyExposure
+                          ? `${LEGACY_MCP_EXPOSURE} (${tr("legacy")})`
+                          : `${tr("Unsupported exposure")}: ${s.exposure || tr("empty value")}`}</option>}
+                        <option value="">{tr("Default")}</option>
+                        {MCP_EXPOSURE_OPTIONS.map(exposure => <option key={exposure} value={exposure}>{exposure}</option>)}
+                      </select>
+                      {unknownExposure && <p className="text-sm text-muted-foreground">{tr("Pi may not load this server until you choose a supported exposure.")}</p>}
                     </Row>
                   </div>
                 )}

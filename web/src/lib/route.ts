@@ -18,17 +18,21 @@ export function navigate(path: string) {
   window.scrollTo(0, 0);},{direction:path==="/"?"back":"forward"});
 }
 
+export function subscribeToRouteChanges(sync: () => void): () => void {
+  window.addEventListener("popstate", sync);
+  window.addEventListener(EV, sync);
+  return () => {
+    window.removeEventListener("popstate", sync);
+    window.removeEventListener(EV, sync);
+  };
+}
+
 export function useRoutePath(): string {
   const [path, setPath] = useState(() => (typeof window === "undefined" ? "/" : window.location.pathname));
 
   useEffect(() => {
     const sync = () => navigateWithTransition(()=>setPath(window.location.pathname),{direction:window.location.pathname==="/"?"back":"forward"});
-    window.addEventListener("popstate", sync);
-    window.addEventListener(EV, sync);
-    return () => {
-      window.removeEventListener("popstate", sync);
-      window.removeEventListener(EV, sync);
-    };
+    return subscribeToRouteChanges(sync);
   }, []);
 
   return path;

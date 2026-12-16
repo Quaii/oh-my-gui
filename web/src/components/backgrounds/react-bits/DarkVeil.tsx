@@ -348,14 +348,17 @@ export const DarkVeil = ({
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
-    const texture = gl.createTexture();
+    let texture: WebGLTexture | null = null;
     const framebuffer = gl.createFramebuffer();
     const target = { width: 0, height: 0 };
     const sizeTarget = (width: number, height: number) => {
-      if (target.width === width && target.height === height) return;
-      target.width = width;
-      target.height = height;
-      gl.bindTexture(gl.TEXTURE_2D, texture);
+      if (texture && target.width === width && target.height === height) return true;
+      if (!framebuffer) return false;
+      const next = gl.createTexture();
+      if (!next) return false;
+      // texStorage2D is immutable for the life of a texture. Allocate a
+      // replacement before advertising or rendering at the new dimensions.
+      gl.bindTexture(gl.TEXTURE_2D, next);
       const levels = Math.floor(Math.log2(Math.max(width, height))) + 1;
       gl.texStorage2D(gl.TEXTURE_2D, levels, floatTargets ? gl.RGBA16F : gl.RGBA8, width, height);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
@@ -363,7 +366,18 @@ export const DarkVeil = ({
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, next, 0);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.deleteTexture(next);
+        return false;
+      }
+      if (texture) gl.deleteTexture(texture);
+      texture = next;
+      target.width = width;
+      target.height = height;
+      return true;
     };
 
     const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
@@ -408,7 +422,7 @@ export const DarkVeil = ({
       const s = settingsRef.current;
       const presence = state.intro * state.intro * state.intro * (state.intro * (state.intro * 6 - 15) + 10);
       gl.bindVertexArray(vao);
-      sizeTarget(view.fieldWidth, view.fieldHeight);
+      if (!sizeTarget(view.fieldWidth, view.fieldHeight)) return;
 
       const f = fieldProgram.uniforms;
       gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);

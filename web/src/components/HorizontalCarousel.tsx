@@ -12,7 +12,10 @@ export function HorizontalCarousel({children,label,className=''}:{children:React
     const wheel=(event:WheelEvent)=>{
       if(event.ctrlKey||node.scrollWidth<=node.clientWidth)return;
       const delta=(Math.abs(event.deltaX)>Math.abs(event.deltaY)?event.deltaX:event.deltaY)*(event.deltaMode===1?16:event.deltaMode===2?node.clientWidth:1);
-      if(!delta)return;
+      const max = node.scrollWidth - node.clientWidth;
+      const rtl = getComputedStyle(node).direction === "rtl";
+      const advancing = delta > 0 ? node.scrollLeft < (rtl ? 0 : max) - 1 : node.scrollLeft > (rtl ? -max : 0) + 1;
+      if (!delta || !advancing) return;
       event.preventDefault();
       node.scrollBy({left:delta,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
     };
@@ -24,8 +27,10 @@ export function HorizontalCarousel({children,label,className=''}:{children:React
   return <div ref={ref} role="region" aria-label={label} tabIndex={0} className={`horizontal-carousel ${className}`} data-fade-start={edges.start} data-fade-end={edges.end}
     onDragStart={event=>event.preventDefault()}
     onPointerDown={event=>{if(event.pointerType!=='mouse'||event.button!==0)return;suppressClick.current=false;drag.current={id:event.pointerId,x:event.clientX,left:event.currentTarget.scrollLeft,moved:false};}}
-    onPointerMove={event=>{const state=drag.current;if(!state||state.id!==event.pointerId)return;const distance=event.clientX-state.x;if(!state.moved&&Math.abs(distance)>5){state.moved=true;event.currentTarget.setPointerCapture(event.pointerId);event.currentTarget.dataset.dragging='true';}if(state.moved){event.preventDefault();event.currentTarget.scrollLeft=state.left-distance;}}}
+    onPointerMove={event=>{const state=drag.current;if(!state||state.id!==event.pointerId)return;if(!(event.buttons&1)){drag.current=null;delete event.currentTarget.dataset.dragging;return;}const distance=event.clientX-state.x;if(!state.moved&&Math.abs(distance)>5){state.moved=true;event.currentTarget.setPointerCapture(event.pointerId);event.currentTarget.dataset.dragging='true';}if(state.moved){event.preventDefault();event.currentTarget.scrollLeft=state.left-distance;}}}
     onPointerUp={event=>{if(drag.current?.id!==event.pointerId)return;suppressClick.current=drag.current.moved;drag.current=null;delete event.currentTarget.dataset.dragging;if(event.currentTarget.hasPointerCapture(event.pointerId))event.currentTarget.releasePointerCapture(event.pointerId);}}
+    onPointerLeave={event=>{if(!event.currentTarget.hasPointerCapture(event.pointerId))drag.current=null;}}
+    onLostPointerCapture={event=>{drag.current=null;delete event.currentTarget.dataset.dragging;}}
     onPointerCancel={event=>{drag.current=null;delete event.currentTarget.dataset.dragging;}}
     onClickCapture={event=>{if(suppressClick.current){event.preventDefault();event.stopPropagation();suppressClick.current=false;}}}
     onKeyDown={event=>{if(event.target!==event.currentTarget||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();event.currentTarget.scrollTo({left:event.key==='Home'?0:event.key==='End'?event.currentTarget.scrollWidth:event.currentTarget.scrollLeft+(event.key==='ArrowRight'?200:-200),behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});}}

@@ -22,7 +22,7 @@ export function forgetSearch(dir: string, file: string) {
   try { remove(db, file); } finally { db.close(); }
 }
 
-// Index only text on the current Pi branch. Tool payloads, reasoning and attachments stay out.
+// Index text on the last persisted Pi branch. Tool payloads, reasoning and non-text blocks stay out.
 async function update(db: DatabaseSync, file: string, cancelled: () => boolean) {
   const stat = await fs.lstat(file);
   if (!stat.isFile()) return;
@@ -91,6 +91,24 @@ async function readBranch(file: string, cancelled: () => boolean) {
     }
   } finally { await handle.close(); }
   return { entries, leaf };
+}
+
+export function chatExcerptsFromBranch(branch: readonly { type: string; message?: any }[]) {
+  const messages = [];
+  let budget = 180000;
+  for (let i = branch.length - 1; i >= 0 && messages.length < 60 && budget > 0; i--) {
+    const row = branch[i];
+    const message = row.type === "message" && row.message;
+    if (!message || message.synthetic || !["user", "assistant"].includes(message.role)) continue;
+    const content = typeof message.content === "string" ? message.content : Array.isArray(message.content) ?
+      message.content.filter((block: any) => block?.type === "text" && typeof block.text === "string")
+        .map((block: any) => block.text).join("") : "";
+    if (!content.trim()) continue;
+    const text = content.slice(0, Math.min(32000, budget));
+    budget -= text.length;
+    messages.push({ role: message.role, text, truncated: content.length > text.length });
+  }
+  return messages;
 }
 
 // Read the selected chat on demand. Never add tool output or hidden reasoning.

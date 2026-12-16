@@ -86,8 +86,8 @@ export function HomeOverview({ projects, sessions, runningPaths, activePath, run
       <h1>{tr("Workspace")}</h1>
       <div className="flex flex-wrap gap-2">
         <QueueRecovery sessions={sessions} onSession={onSession}/>
-        <ImportHandoff sessions={sessions} onSession={onSession}/>
-        <ActivityCenter projects={projects} sessions={sessions} onSession={onSession}/>
+        {sessions.some(session => !!session.id) && <ImportHandoff sessions={sessions} onSession={onSession}/>}
+        <ActivityCenter sessions={sessions} onSession={onSession}/>
         <Button onClick={onNewChat}><Plus className="size-4" /> {tr("New chat")}</Button>
       </div>
     </header>

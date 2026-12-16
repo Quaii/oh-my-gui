@@ -29,11 +29,13 @@ export function ProjectDialog({
   onOpenChange,
   cwd,
   onCreated,
+  onCloseFocus,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   cwd: string;
   onCreated: (path: string) => void;
+  onCloseFocus: () => void;
 }) {
   const [mode, setMode] = useState("new");
   const [name, setName] = useState("");
@@ -129,7 +131,7 @@ export function ProjectDialog({
       open={open}
       onOpenChange={(v) => !busy && !picking && onOpenChange(v)}
     >
-      <DialogContent className="project-dialog max-h-[calc(100dvh-40px)] gap-6 overflow-y-auto rounded-xl p-6 sm:max-w-[480px]">
+      <DialogContent onCloseAutoFocus={event => { event.preventDefault(); onCloseFocus(); }} className="project-dialog max-h-[calc(100dvh-40px)] gap-6 overflow-y-auto rounded-xl p-6 sm:max-w-[480px]">
         <DialogHeader>
           <DialogTitle className="text-xl font-medium">
             {mode === "new" ? tr("Create a project") : tr("Open a project")}
@@ -175,7 +177,7 @@ export function ProjectDialog({
               className="h-full min-w-0 gap-2 rounded-lg text-[13px] max-[400px]:[&_svg]:hidden"
             >
               <Network className="size-4" />
-              {tr("Remote")}
+              {tr("Mounted")}
             </TabsTrigger>
           </TabsList>
         </Tabs>
@@ -183,7 +185,7 @@ export function ProjectDialog({
         <form className="min-w-0 space-y-5" onSubmit={e => { e.preventDefault(); void submit(location); }}>
           {remote && saved.length > 0 && !browsing && (
             <section className="space-y-2">
-              <h3 className="text-[13px] font-medium">{tr("Saved connections")}</h3>
+              <h3 className="text-[13px] font-medium">{tr("Saved mounted folders")}</h3>
               <div className="max-h-36 overflow-y-auto">
                 {saved.map(path => (
                   <div key={path} className="flex items-center gap-1">
@@ -194,7 +196,7 @@ export function ProjectDialog({
                     </Button>
                     <Button type="button" variant="outline" size="sm" disabled={busy || picking}
                       onClick={() => { setLocation(path); void submit(path); }}>
-                      {tr("Reconnect")}
+                      {tr("Open folder")}
                     </Button>
                     <Button type="button" variant="ghost" size="sm" disabled={busy || picking}
                       onClick={() => remember(saved.filter(value => value !== path))}>

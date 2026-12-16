@@ -24,7 +24,7 @@ import { PackageReleases, type Dependency } from "./PackageReleases";
 type PackageInfo = { dependencies?: Dependency[]; source: string; scope: "user" | "project"; filtered: boolean; installedPath?: string; name?: string; version?: string; description?: string; homepage?: string; repository?: string };
 type Pending = { action: "install" | "remove"; target: string; label: string };
 type Scope = "user" | "project";
-type ConfigDraft = { source: string; scope: Scope; path: string | null; text: string; exists: boolean };
+type ConfigDraft = { source: string; scope: Scope; cwd: string; path: string | null; text: string; exists: boolean; version: string };
 
 const presetPackages = (Object.keys(bundledPackages) as (keyof typeof bundledPackages)[]).map(key => ({
   name: bundledPackages[key],
@@ -211,12 +211,13 @@ export default function ExtensionsPanel({ cwd, projectPath, onRestart, onCount, 
     setConfigError("");
     setConfigBusy(true);
     try {
-      const result = await get<ConfigDraft>(`/api/packages/config?cwd=${encodeURIComponent(pkg.scope === "project" ? projectPath ?? cwd : cwd)}&source=${encodeURIComponent(pkg.source)}&scope=${pkg.scope}`);
+      const target = pkg.scope === "project" ? projectPath ?? cwd : cwd;
+      const result = await get<ConfigDraft>(`/api/packages/config?cwd=${encodeURIComponent(target)}&source=${encodeURIComponent(pkg.source)}&scope=${pkg.scope}`);
       if (!result.path) {
         setNotice(`${pkg.name || pkg.source} has no config file. Its settings, if any, appear under Extension settings below.`);
         return;
       }
-      setConfig({ source: pkg.source, scope: pkg.scope, path: result.path, text: result.text, exists: result.exists });
+      setConfig({ ...result, source: pkg.source, scope: pkg.scope, cwd: target });
     } catch (error) {
       setFailure(error instanceof Error ? error.message : "Could not read the package config.");
     } finally {
@@ -229,7 +230,7 @@ export default function ExtensionsPanel({ cwd, projectPath, onRestart, onCount, 
     setConfigBusy(true);
     setConfigError("");
     try {
-      await post(`/api/packages/config?cwd=${encodeURIComponent(config.scope === "project" ? projectPath ?? cwd : cwd)}&source=${encodeURIComponent(config.source)}&scope=${config.scope}`, { text: config.text });
+      await post(`/api/packages/config?cwd=${encodeURIComponent(config.cwd)}&source=${encodeURIComponent(config.source)}&scope=${config.scope}`, { text: config.text, version: config.version });
       setNotice("Package config saved. Reload the session to apply it.");
       setConfig(null);
     } catch (error) {
@@ -396,7 +397,7 @@ export default function ExtensionsPanel({ cwd, projectPath, onRestart, onCount, 
       <DialogContent className="max-w-2xl">
         <DialogHeader><DialogTitle>{tr("Package config")}</DialogTitle><DialogDescription className="break-all">{config?.path}</DialogDescription></DialogHeader>
         <Notice error={configError} />
-        <Textarea aria-label={tr("Package config JSON")} rows={14} value={config?.text ?? ""} onChange={e => setConfig(current => current && { ...current, text: e.target.value })} className="font-mono text-xs" />
+        <Textarea aria-label={tr("Package config JSON")} rows={14} readOnly={configBusy} value={config?.text ?? ""} onChange={e => setConfig(current => current && { ...current, text: e.target.value })} className="font-mono text-xs" />
         <p className="text-xs text-muted-foreground">{tr("Saved with a .bak backup. The owning extension reads this file; reload the session to apply changes.")}</p>
         <DialogFooter>
           <Button variant="outline" disabled={configBusy} onClick={() => { setConfig(null); setConfigError(""); }}>{tr("Cancel")}</Button>

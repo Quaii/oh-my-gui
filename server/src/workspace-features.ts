@@ -1,7 +1,9 @@
 import {gitLoginActivity} from "./github-activity.ts";
 import { execFile } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import { AGENT_DIR } from "./sessions.ts";
 
 export function runCommand(bin: string, args: string[], cwd?: string, timeout = 60_000): Promise<string> {
@@ -10,9 +12,11 @@ export function runCommand(bin: string, args: string[], cwd?: string, timeout = 
 
 export async function contextFiles(cwd: string) {
   const roots = [{ scope: "project", root: path.resolve(cwd) }, { scope: "user", root: AGENT_DIR }];
-  const files: { id: string; scope: string; name: string; path: string; exists: boolean; template:boolean; enabled:boolean }[] = [];
+  const files: { id: string; scope: string; name: string; path: string; exists: boolean; template:boolean; enabled:boolean; memory?:boolean }[] = [];
   for (const { scope, root } of roots) {
-    const names = ["AGENTS.md", "CLAUDE.md", ...(scope === "user" ? ["AGENTS.override.md"] : [])];
+    const entries = await fs.readdir(root).catch(() => [] as string[]);
+    const names = ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"].filter(name => entries.includes(name) || (name === "AGENTS.md" && !entries.includes("AGENTS.MD")) || (name === "CLAUDE.md" && !entries.includes("CLAUDE.MD")) || (name === "AGENTS.override.md" && scope === "user"));
+    let hasInstructions = false;
     const promptDir = path.join(root, scope === "project" ? ".pi/prompts" : "prompts");
     const prompts = await fs.readdir(promptDir, { withFileTypes: true }).catch(() => []);
     for (const prompt of prompts) if (prompt.isFile() && /\.md(?:\.disabled)?$/.test(prompt.name)) names.push(path.relative(root, path.join(promptDir, prompt.name)));
@@ -20,8 +24,15 @@ export async function contextFiles(cwd: string) {
       const file = path.join(root, name);
       const stat = await fs.lstat(file).catch(() => null);
       // Editing a symlink could write outside the selected project/user context roots.
+      const instructions = path.dirname(name) === ".";
+      const memory = instructions && !hasInstructions && !!stat?.isFile();
+      if (instructions && (stat?.isFile() || stat?.isSymbolicLink())) hasInstructions = true;
       if (stat?.isSymbolicLink()) continue;
-      files.push({ id: Buffer.from(`${scope}:${name}`).toString("base64url"), scope, name:name.replace(/\.disabled$/,""), template:path.dirname(name)!==".", enabled:!name.endsWith(".disabled"), path: file, exists: !!stat?.isFile() });
+      files.push({ memory, id: Buffer.from(`${scope}:${name}`).toString("base64url"), scope, name:name.replace(/\.disabled$/,""), template:path.dirname(name)!==".", enabled:!name.endsWith(".disabled"), path: file, exists: !!stat?.isFile() });
+    }
+    if (!hasInstructions) {
+      const target = files.find(f => f.scope === scope && f.name === "AGENTS.md");
+      if (target) target.memory = true;
     }
   }
   return files;
@@ -47,38 +58,96 @@ export async function createRole(cwd:string, scope:string, name:string, persona:
   return {files, id:files.find(f=>path.resolve(f.path)===file)?.id};
 }
 
-export async function contextFile(cwd: string, id: string, text?: string, enabled?: boolean) {
+export class ContextFileConflict extends Error {
+  constructor() { super("This context file changed. Copy your draft before reopening the file."); }
+}
+
+const contextWrites = new Map<string, Promise<unknown>>();
+async function readContextFile(file: string) {
+  try {
+    const bytes = await fs.readFile(file);
+    return { bytes, text: bytes.toString("utf8"), version: createHash("sha256").update(bytes).digest("hex") };
+  } catch (error: any) {
+    if (error.code !== "ENOENT") throw error;
+    return { bytes: null, text: "", version: "missing" };
+  }
+}
+
+export async function contextFile(cwd: string, id: string, text?: string, enabled?: boolean, expectedVersion?: string) {
   const file = (await contextFiles(cwd)).find(entry => entry.id === id);
   if (!file) throw new Error("Choose a listed context file");
   const realRoot = await fs.realpath(file.scope === "project" ? cwd : AGENT_DIR);
   const parent = await fs.realpath(path.dirname(file.path)).catch(() => path.dirname(file.path));
   const relative = path.relative(realRoot, parent);
   if (relative.startsWith("..") || path.isAbsolute(relative)) throw new Error("Context file is outside the selected root");
-  if (enabled !== undefined) {
-    if(!file.template || !file.exists || typeof enabled!=="boolean") throw Error("Choose a local prompt template.");
-    if(file.enabled!==enabled){
-      const target=enabled?file.path.slice(0,-".disabled".length):file.path+".disabled";
-      // Link first so a different template at the destination can never be overwritten.
-      await fs.link(file.path,target).catch(error=>{
-        if(error.code==="EEXIST")throw Error("A template with that name already exists.");
-        throw error;
-      });
-      await fs.unlink(file.path);
-      const updated=(await contextFiles(cwd)).find(entry=>entry.path===target);
-      if(!updated)throw Error("Refresh the prompt list.");
-      return updated;
+  const target = path.join(parent, path.basename(file.path));
+  if (text === undefined && enabled === undefined) {
+    const { bytes, ...content } = await readContextFile(target);
+    return { ...file, ...content, exists: bytes !== null };
+  }
+  // Serialize edits and enable/disable operations on the same logical template.
+  const key = target.replace(/\.md\.disabled$/, ".md");
+  const work = (contextWrites.get(key) ?? Promise.resolve()).catch(() => {}).then(async () => {
+    const current = (await contextFiles(cwd)).find(entry => entry.id === id);
+    if (!current) throw new ContextFileConflict();
+    if (enabled !== undefined) {
+      if(!current.template || !current.exists || typeof enabled!=="boolean") throw Error("Choose a local prompt template.");
+      if(current.enabled!==enabled){
+        // Share the source path lock with Explorer and Pi so no successful
+        // content save can be overtaken by the unlink. The other name is
+        // reserved exclusively by link(), never overwritten.
+        return withFileMutationQueue(target, async () => {
+          const latest = (await contextFiles(cwd)).find(entry => entry.id === id);
+          if (!latest?.template || !latest.exists || latest.enabled !== current.enabled ||
+              path.basename(latest.path) !== path.basename(target) ||
+              await fs.realpath(path.dirname(latest.path)) !== parent) throw new ContextFileConflict();
+          const destination = enabled ? target.slice(0, -".disabled".length) : target + ".disabled";
+          const listedDestination = enabled ? latest.path.slice(0, -".disabled".length) : latest.path + ".disabled";
+          await fs.link(target,destination).catch(error=>{
+            if(error.code==="EEXIST")throw Error("A template with that name already exists.");
+            throw error;
+          });
+          await fs.unlink(target);
+          const updated=(await contextFiles(cwd)).find(entry=>entry.path===listedDestination);
+          if(!updated)throw Error("Refresh the prompt list.");
+          return updated;
+        });
+      }
+      return current;
     }
-    return file;
-  }
-  if (text !== undefined) {
-    if (Buffer.byteLength(text) > 512_000) throw new Error("Context file is too large");
-    await fs.mkdir(path.dirname(file.path), { recursive: true });
-    await fs.copyFile(file.path, file.path + ".bak").catch(() => {});
-    await fs.writeFile(file.path + ".tmp", text, "utf8");
-    await fs.rename(file.path + ".tmp", file.path);
-  }
-  const content = await fs.readFile(file.path, "utf8").catch(error => { if (error.code === "ENOENT") return ""; throw error; });
-  return { ...file, exists: text !== undefined || file.exists, text: content };
+
+    if (text === undefined || Buffer.byteLength(text) > 512_000) throw Error("Context file is too large");
+    // Context Settings and the file editor can both address AGENTS.md.
+    // Share Pi's file mutation queue across the complete content check/write.
+    return withFileMutationQueue(target, async () => {
+      const before = await readContextFile(target);
+      if (before.version !== expectedVersion) throw new ContextFileConflict();
+      const temporary = path.join(parent, "." + path.basename(target) + "." + randomUUID() + ".tmp");
+      const backup = temporary + ".bak";
+      try {
+        const mode = before.bytes !== null ? (await fs.stat(target)).mode & 0o777 : 0o600;
+        await fs.writeFile(temporary, text, { flag: "wx", mode, encoding: "utf8" });
+        if (before.bytes !== null) {
+          await fs.writeFile(backup, before.bytes, { flag: "wx", mode });
+          if ((await readContextFile(target)).version !== expectedVersion) throw new ContextFileConflict();
+          await fs.rename(backup, target + ".bak");
+          if ((await readContextFile(target)).version !== expectedVersion) throw new ContextFileConflict();
+          await fs.rename(temporary, target);
+        } else {
+          await fs.link(temporary, target).catch(error => {
+            if (error.code === "EEXIST") throw new ContextFileConflict();
+            throw error;
+          });
+        }
+      } finally {
+        await Promise.all([temporary, backup].map(file => fs.unlink(file).catch(() => {})));
+      }
+      return { ...current, exists: true, text, version: createHash("sha256").update(text).digest("hex") };
+    });
+  });
+  contextWrites.set(key, work);
+  try { return await work; }
+  finally { if (contextWrites.get(key) === work) contextWrites.delete(key); }
 }
 
 export async function projectActivity(cwd: string) {

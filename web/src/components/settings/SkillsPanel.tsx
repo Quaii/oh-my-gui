@@ -37,6 +37,7 @@ export function SkillsPanel({
   settingsLoading=false,
   onSave,
   onReset,
+  onSaveSkillMode,
 }: {
   settings: Setting[];
   cwd: string;
@@ -44,6 +45,7 @@ export function SkillsPanel({
   settingsLoading?:boolean;
   onSave: (key: string, value: unknown) => Promise<boolean>;
   onReset: (key: string) => void;
+  onSaveSkillMode: (name: string, disabled: boolean) => Promise<boolean>;
 }) {
   const [scanned, setScanned] = useState<SkillInfo[]>([]);
   const [loaded, setLoaded] = useState<SkillInfo[] | null>(null);
@@ -135,18 +137,16 @@ export function SkillsPanel({
 
   async function changeMode(skill: SkillInfo, mode: string) {
     if (saving || !preference || stateOf(skill.name) === mode) return;
-    if (excluded.has(skill.name) !== (mode === "disabled")) {
-      const next = new Set(excluded);
-      if (mode === "disabled") next.add(skill.name);
-      else next.delete(skill.name);
+    const disabled = mode === "disabled";
+    if (excluded.has(skill.name) !== disabled) {
       setSaving(true);
       try {
-        if (!await onSave(disabledKey, [...next])) return;
+        if (!await onSaveSkillMode(skill.name, disabled)) return;
         setStatus(tr("Skill loading changed for all projects in Oh My GUI. Restart open sessions to apply."));
       } finally {
         setSaving(false);
       }
-      if (mode === "disabled") return;
+      if (disabled) return;
     }
     const overrides = { ...getPalettePrefs().overrides };
     const key = `skill:${skill.name}`;

@@ -3,6 +3,7 @@
 declare module "proper-lockfile" {
   const lockfile: {
     lock(file: string, options: { stale: number; retries: number }): Promise<() => Promise<void>>;
+    lockSync(file: string, options: { realpath: boolean }): () => void;
   };
   export default lockfile;
 }

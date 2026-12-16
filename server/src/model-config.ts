@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
 import { AGENT_DIR } from "./sessions.ts";
+import { ConfigConflict, observedBytes, opaqueVersion, replaceObservedFile } from "./versioned-file.ts";
 
 export const modelsPath = (agentDir = AGENT_DIR) =>
   process.env.PI_MODELS_PATH || process.env.OMP_MODELS_PATH || path.join(agentDir, "models.json");
@@ -14,7 +14,8 @@ const PROVIDER_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 let pendingWrite = Promise.resolve();
 
 async function document(file = modelsPath()) {
-  const text = await fs.readFile(file, "utf8").catch(error => { if (error.code === "ENOENT") return ""; throw error; });
+  const bytes = await observedBytes(file);
+  const text = (bytes?.toString("utf8") ?? "").replace(/^\uFEFF/, "");
   let data: any;
   try {
     data = text.trim() ? JSON.parse(text) : {};
@@ -23,7 +24,7 @@ async function document(file = modelsPath()) {
   }
   if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("models.json must contain a JSON object");
   data.providers ??= {};
-  return { file, data };
+  return { file, data, bytes };
 }
 
 // Older GUI saves omitted apiKey entirely. Only infer keyless mode for local
@@ -40,6 +41,8 @@ export async function legacyLocalProviders(file: string): Promise<string[]> {
   });
 }
 
+const providerVersion = (id: string, value: any) => opaqueVersion("provider:" + id, JSON.stringify(value));
+
 export async function readModelConfig() {
   const { file, data } = await document();
   const providers = data.providers ?? {};
@@ -48,7 +51,7 @@ export async function readModelConfig() {
     providers: Object.entries<any>(providers).map(([id, p]) => {
       const apiKeyConfigured = !!p.apiKey && p.apiKey !== KEYLESS_PLACEHOLDER;
       return {
-        id, baseUrl: p.baseUrl ?? "", api: p.api ?? "openai-completions",
+        id, version: providerVersion(id, p), baseUrl: p.baseUrl ?? "", api: p.api ?? "openai-completions",
         auth: apiKeyConfigured ? "apiKey" : "none", discovery: "", apiKeyConfigured,
         models: (p.models ?? []).map((m: any) => ({
           id: m.id, name: m.name ?? m.id, cost: m.cost, contextWindow: m.contextWindow,
@@ -84,16 +87,8 @@ export function validateProvider(value: any) {
 
 function updateConfig(update: (data: Record<string, any>) => boolean) {
   const result = pendingWrite.then(async () => {
-    const { file, data } = await document();
-    if (update(data)) {
-      await fs.mkdir(path.dirname(file), { recursive: true });
-      await fs.copyFile(file, file + ".bak").catch(error => { if (error.code !== "ENOENT") throw error; });
-      const tmp = file + "." + randomUUID() + ".tmp";
-      try {
-        await fs.writeFile(tmp, JSON.stringify(data, null, 2) + "\n", { mode: 0o600, flag: "wx" });
-        await fs.rename(tmp, file);
-      } finally { await fs.unlink(tmp).catch(() => {}); }
-    }
+    const { file, data, bytes } = await document();
+    if (update(data)) await replaceObservedFile(file, bytes, JSON.stringify(data, null, 2) + "\n", { privateFile: true });
     return readModelConfig();
   });
   pendingWrite = result.then(() => {}, () => {});
@@ -103,7 +98,10 @@ function updateConfig(update: (data: Record<string, any>) => boolean) {
 export async function saveProvider(input: unknown) {
   const value = validateProvider(input);
   return updateConfig(data => {
-    const previous: any = data.providers?.[value.id] ?? {};
+    const exists = Object.hasOwn(data.providers ?? {}, value.id);
+    const previous: any = exists ? data.providers[value.id] : {};
+    if ((exists && value.version !== providerVersion(value.id, previous)) || (!exists && value.version !== undefined))
+      throw new ConfigConflict("This provider changed. Copy your draft before reopening it.");
     const byId = new Map<string, object>((previous.models ?? []).map((model: any) => [model.id, model]));
     const models = value.models.map((m: any) => {
       const model = { ...byId.get(m.id), ...m };
@@ -122,10 +120,12 @@ export async function saveProvider(input: unknown) {
   });
 }
 
-export async function removeProvider(id: string) {
+export async function removeProvider(id: string, version?: string) {
   if (!PROVIDER_ID.test(id)) throw new Error("Choose a valid custom provider");
   return updateConfig(data => {
-    if (!(id in (data.providers ?? {}))) return false;
+    if (!Object.hasOwn(data.providers ?? {}, id)) return false;
+    if (version !== providerVersion(id, data.providers[id]))
+      throw new ConfigConflict("This provider changed. Reopen its settings before removing it.");
     delete data.providers[id];
     return true;
   });

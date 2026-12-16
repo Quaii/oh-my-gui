@@ -122,7 +122,8 @@ async function create(stage: string, password: string, preferences: unknown) {
   await add("web-control.json", CONTROL_PATH);
   const custom = customSessionDir();
   await tree(custom || SESSIONS_DIR, "sessions", custom ? 0 : 1, /\.jsonl$/);
-  for (const folder of ["prompts","skills"]) await tree(path.join(AGENT_DIR, folder),folder,5,/\.md$/i);
+  await tree(path.join(AGENT_DIR, "prompts"), "prompts", 5, /\.md(?:\.disabled)?$/i);
+  await tree(path.join(AGENT_DIR, "skills"), "skills", 5, /\.md$/i);
   for (const name of databases) {
     const file = path.join(AGENT_DIR, name);
     if (!(await inspect(file))?.isFile()) continue;
@@ -185,15 +186,23 @@ export async function runScheduledBackup() {
 async function restoreFiles(entries: Entry[], stage: string, groups?: string[]) {
   const custom = customSessionDir();
   const counts: Record<string, number> = {};
-  let skipped = 0, count = 0, failed = 0;
+  let skipped = 0, count = 0, failed = 0, foreignLayoutSessions = 0;
   let preferences: unknown;
   for (const { name, size } of entries) {
     const parts = name.split("/");
     let root = AGENT_DIR;
     let group: string;
-    if (parts[0] === "sessions" && parts.length === (custom ? 2 : 3) && name.endsWith(".jsonl")) {
+    if (parts[0] === "sessions" && (parts.length === 2 || parts.length === 3) && name.endsWith(".jsonl")) {
+      // The archive may have used a different session layout. Keep these
+      // files extractable without guessing their destination or flattening
+      // project directories into potentially colliding session names.
+      if (parts.length !== (custom ? 2 : 3)) {
+        foreignLayoutSessions++;
+        continue;
+      }
       group = "sessions"; root = custom || SESSIONS_DIR; parts.shift();
-    } else if (["prompts", "skills"].includes(parts[0]) && parts.length >= 2 && parts.length <= 7 && /\.md$/i.test(name)) {
+    } else if (parts.length >= 2 && parts.length <= 7 &&
+      (parts[0] === "prompts" && /\.md(?:\.disabled)?$/i.test(name) || parts[0] === "skills" && /\.md$/i.test(name))) {
       group = parts[0];
     } else if (configs.includes(name) || (name === "web-control.json" && CONTROL_PATH === path.join(root,name))) {
       group = "settings";
@@ -230,7 +239,7 @@ async function restoreFiles(entries: Entry[], stage: string, groups?: string[]) 
       count++;
     } catch { failed++; }
   }
-  return { counts, skipped, count, failed, preferences };
+  return { counts, skipped, count, failed, foreignLayoutSessions, preferences };
 }
 
 export async function backupAction(body: any) {

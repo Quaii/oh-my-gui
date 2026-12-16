@@ -17,30 +17,45 @@ const KEY = "ompfe.sessionmeta";
 type MetaMap = Record<string, SessionMeta>;
 const listeners = new Set<() => void>();
 
+const emptyMap: MetaMap = Object.freeze({});
+let cachedRaw: string | null | undefined;
+let cached: MetaMap = emptyMap;
+
 function read(): MetaMap {
   try {
     const raw = localStorage.getItem(KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" ? (parsed as MetaMap) : {};
+    if (raw === cachedRaw) return cached;
+    cachedRaw = raw;
+    cached = emptyMap;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) cached = parsed as MetaMap;
+    }
+    return cached;
   } catch {
-    return {};
+    return emptyMap;
   }
 }
 
 function write(map: MetaMap) {
   try {
-    localStorage.setItem(KEY, JSON.stringify(map));
+    const raw = JSON.stringify(map);
+    localStorage.setItem(KEY, raw);
+    cachedRaw = raw;
+    // Keep the cache in exactly the same shape as persisted JSON (including
+    // omission of undefined properties), not as the caller's mutable draft.
+    cached = JSON.parse(raw) as MetaMap;
   } catch {}
   listeners.forEach((fn) => fn());
 }
 
 export function getSessionMeta(path: string): SessionMeta {
-  return read()[path] ?? {};
+  const snapshot = read();
+  return Object.hasOwn(snapshot, path) ? { ...snapshot[path] } : {};
 }
 
 export function setSessionMeta(path: string, patch: SessionMeta) {
-  const map = read();
+  const map = { ...read() };
   const next = { ...map[path], ...patch };
   if (patch.archived !== undefined) {
     delete next.autoArchived;
@@ -52,15 +67,22 @@ export function setSessionMeta(path: string, patch: SessionMeta) {
 }
 
 export function clearSessionMeta(path: string) {
-  const map = read();
-  if (!(path in map)) return;
+  const map = { ...read() };
+  if (!Object.hasOwn(map, path)) return;
   delete map[path];
   write(map);
 }
 
 export function subscribeSessionMeta(fn: () => void): () => void {
   listeners.add(fn);
-  return () => listeners.delete(fn);
+  const fromAnotherWindow = (event: StorageEvent) => {
+    if (event.key === KEY || event.key === null) fn();
+  };
+  if (typeof window !== "undefined") window.addEventListener("storage", fromAnotherWindow);
+  return () => {
+    listeners.delete(fn);
+    if (typeof window !== "undefined") window.removeEventListener("storage", fromAnotherWindow);
+  };
 }
 
 export function sidebarProjectForSession<T extends { id: string; path: string }>(
@@ -92,10 +114,11 @@ export function groupSessions(sessions: any[], includeArchived = false): Group[]
     { label: "Older", items: [] },
   ];
   const now = dayStart(new Date());
+  const metadata = read();
 
   const time = (item:any) => Date.parse(item.updatedAt ?? item.timestamp ?? "") || 0;
   for (const s of [...sessions].sort((a,b)=>time(b)-time(a))) {
-    const m = getSessionMeta(s.path);
+    const m = metadata[s.path] ?? {};
     if (m.archived && !includeArchived) continue;
     if (m.pinned && !m.archived) {
       pinned.push(s);
@@ -116,7 +139,8 @@ export function groupSessions(sessions: any[], includeArchived = false): Group[]
 }
 
 export function archivedCount(sessions: any[]): number {
-  return sessions.reduce((n, s) => n + (getSessionMeta(s.path).archived ? 1 : 0), 0);
+  const metadata = read();
+  return sessions.reduce((n, s) => n + (metadata[s.path]?.archived ? 1 : 0), 0);
 }
 
 export const archivePolicyKey = "ompfe.archiveDays";
@@ -131,7 +155,7 @@ export function archiveInactive(rows: ArchiveRow[], protectedChat: (row: Archive
   const days = archiveDays();
   if (!days) return;
   const cutoff = Date.now() - days * 86400000;
-  const map = read();
+  const map = { ...read() };
   let changed = false;
   for (const row of rows) {
     const meta = map[row.path];
@@ -144,16 +168,15 @@ export function archiveInactive(rows: ArchiveRow[], protectedChat: (row: Archive
 }
 
 export function automaticArchiveCount() {
-  return Object.values(read()).filter(m => m.autoArchived).length;
+  return Object.values(read()).filter(m => m?.autoArchived).length;
 }
 
 export function restoreAutomaticArchives() {
-  const map = read();
-  for (const meta of Object.values(map)) {
-    if (!meta.autoArchived) continue;
-    delete meta.autoArchived;
-    meta.archived = false;
-    meta.restoredAt = Date.now();
+  const map = { ...read() };
+  for (const [path, meta] of Object.entries(map)) {
+    if (!meta?.autoArchived) continue;
+    const { autoArchived: _autoArchived, ...saved } = meta;
+    map[path] = { ...saved, archived: false, restoredAt: Date.now() };
   }
   write(map);
 }

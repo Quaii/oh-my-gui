@@ -28,7 +28,7 @@ function compactTitle(title: string) {
 export interface TopBarProps {actions?:ReactNode;home?:boolean;showWindowControls?:boolean;title:string;onOpenFiles?:()=>void;filesOpen?:boolean;showWorkspaceCards?:boolean;inProject?:boolean;onLeaveProject?:()=>void;cwd?:string;connected?:boolean;chatKey?:string;modelId?:string;provider?:string;running:boolean;notice?:string|null;contextPercent?:number;railOpen:boolean;onOpenSidebar:()=>void;onToggleRail:()=>void;inspector?:React.ReactNode;}
 export function TopBar(p:TopBarProps){
   const title = useMemo(() => compactTitle(p.title), [p.title]);
-  return <header onMouseDown={dragDesktopWindow} className="workspace-header relative z-20 flex shrink-0 items-center"><Button variant="ghost" size="icon" aria-label={tr("Open navigation")} onClick={p.onOpenSidebar} className="floating-toolbar-button size-9 text-muted-foreground md:hidden"><Menu className="size-4"/></Button>{!p.home && <div className="workspace-breadcrumb flex min-w-0 items-center gap-2 text-[13px]">
+  return <header onMouseDown={dragDesktopWindow} className="workspace-header relative z-20 flex shrink-0 items-center"><div className="md:hidden"><Button variant="ghost" size="icon" aria-label={tr("Open navigation")} onClick={p.onOpenSidebar} className="floating-toolbar-button size-9 text-muted-foreground"><Menu className="size-4"/></Button></div>{!p.home && <div className="workspace-breadcrumb flex min-w-0 items-center gap-2 text-[13px]">
     {!p.home && p.inProject && <>
       <Folder className="hidden size-3.5 shrink-0 text-muted-foreground sm:block" />
       <span className="hidden max-w-36 truncate text-muted-foreground sm:block">

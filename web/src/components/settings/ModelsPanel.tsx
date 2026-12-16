@@ -79,13 +79,47 @@ export function ModelRolesPanel({ models, settings, settingsLoading=false, onSav
   settingsLoading?: boolean;
   onSave: (key: string, value: unknown) => Promise<boolean>;
 }) {
-  const roleSetting = settings.find(s => s.key === "modelRoles");
-  const [roles, setRoles] = useState<Record<string, string>>({}); const [busy, setBusy] = useState(false); const [saved, setSaved] = useState(false);
-  useEffect(() => setRoles((roleSetting?.value as Record<string, string>) ?? {}), [roleSetting?.value]);
-  const parse = (selector: string) => { const match = selector.match(/:(inherit|off|minimal|low|medium|high|xhigh|max)$/); const base = match ? selector.slice(0, -match[0].length) : selector; const slash = base.indexOf("/"); return { provider: slash >= 0 ? base.slice(0, slash) : "", modelId: slash >= 0 ? base.slice(slash + 1) : "", thinking: match?.[1] || "inherit" }; };
-  const value = parse(roles.smol || "");
-  const setSmol = (next: string) => { const rolesNext = { ...roles }; if (next) rolesNext.smol = next; else delete rolesNext.smol; setRoles(rolesNext); setSaved(false); };
-  return <section className="settings-card-stack"><SettingsHeading title={tr("Follow-up suggestions")} description={tr("Choose the model that suggests what to ask next. This leaves your chat model unchanged.")} /><Notice text={saved ? "Saved. New suggestion requests use this model." : ""} /><SkeletonReveal loading={settingsLoading} skeleton={<ModelsSkeleton/>} label={tr("Loading available models")}><div className="settings-stack"><div className="settings-card settings-card-list divide-y divide-border"><div className="grid gap-3 py-4 lg:grid-cols-[100px_minmax(0,1fr)_128px]"><Label>{tr("Model")}</Label><div className="flex min-w-0 gap-2"><div className="min-w-0 flex-1"><ModelPicker models={models} {...value} label={tr("Suggestion model")} onChange={(provider, modelId) => setSmol(`${provider}/${modelId}${value.thinking === "inherit" ? "" : ":" + value.thinking}`)} /></div>{roles.smol && <Button variant="ghost" size="sm" onClick={() => setSmol("")}>{tr("Reset")}</Button>}</div><ThinkingPicker value={value.thinking} label={tr("Suggestion thinking level")} onChange={thinking => { if (!value.modelId) return; setSmol(`${value.provider}/${value.modelId}${thinking === "inherit" ? "" : ":" + thinking}`); }} /></div></div><Button className="self-start" disabled={busy} onClick={async () => { setBusy(true); try { setSaved(await onSave("modelRoles", roles)); } finally { setBusy(false); } }}>{busy ? tr("Saving…") : tr("Save")}</Button></div></SkeletonReveal></section>;
+  const roleSetting = settings.find(setting => setting.key === "modelRoles.smol");
+  const savedValue = typeof roleSetting?.value === "string" ? roleSetting.value : "";
+  const [smol, setSmol] = useState(savedValue);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  useEffect(() => setSmol(savedValue), [savedValue]);
+  const match = smol.match(/:(inherit|off|minimal|low|medium|high|xhigh|max)$/);
+  const base = match ? smol.slice(0, -match[0].length) : smol;
+  const slash = base.indexOf("/");
+  const value = { provider: slash >= 0 ? base.slice(0, slash) : "",
+    modelId: slash >= 0 ? base.slice(slash + 1) : "", thinking: match?.[1] || "inherit" };
+  function choose(provider: string, modelId: string, thinking = value.thinking) {
+    if (busy) return;
+    setSmol(modelId ? `${provider}/${modelId}${thinking === "inherit" ? "" : ":" + thinking}` : "");
+    setSaved(false);
+  }
+  return <section className="settings-card-stack">
+    <SettingsHeading title={tr("Follow-up suggestions")} description={tr("Choose the model that suggests what to ask next. This leaves your chat model unchanged.")} />
+    <Notice text={saved ? "Saved. New suggestion requests use this model." : ""} />
+    <SkeletonReveal loading={settingsLoading} skeleton={<ModelsSkeleton />} label={tr("Loading available models")}>
+      <fieldset disabled={busy} className="settings-stack min-w-0">
+        <div className="settings-card settings-card-list divide-y divide-border">
+          <div className="grid gap-3 py-4 lg:grid-cols-[100px_minmax(0,1fr)_128px]">
+            <Label>{tr("Model")}</Label>
+            <div className="flex min-w-0 gap-2">
+              <div className="min-w-0 flex-1"><ModelPicker models={models} {...value}
+                label={tr("Suggestion model")} onChange={choose} /></div>
+              {smol && <Button variant="ghost" size="sm" onClick={() => choose("", "")}>{tr("Reset")}</Button>}
+            </div>
+            <ThinkingPicker value={value.thinking} label={tr("Suggestion thinking level")}
+              onChange={thinking => { if (value.modelId) choose(value.provider, value.modelId, thinking); }} />
+          </div>
+        </div>
+        <Button className="self-start" disabled={busy || smol === savedValue} onClick={async () => {
+          setBusy(true);
+          try { setSaved(await onSave("modelRoles.smol", smol || null)); }
+          finally { setBusy(false); }
+        }}>{busy ? tr("Saving…") : tr("Save")}</Button>
+      </fieldset>
+    </SkeletonReveal>
+  </section>;
 }
 
 const newProvider = () => ({ id: "", originalId: "", baseUrl: "", api: "openai-completions", auth: "apiKey", apiKey: "", apiKeyConfigured: false, models: [] as any[] });
@@ -223,7 +257,7 @@ export function CustomProvidersPanel({ onRestart }: { onRestart: () => void }) {
     setBusy(true);
     setFailure("");
     try {
-      setData(await del(`/api/model-config?provider=${encodeURIComponent(draft.originalId)}`));
+      setData(await del(`/api/model-config?${new URLSearchParams({ provider: draft.originalId, version: draft.version })}`));
       setConfirmRemove(false);
       setDraft(null);
       setNotice("Provider removed from Pi. Restart the session to refresh its model catalog.");
@@ -237,7 +271,7 @@ export function CustomProvidersPanel({ onRestart }: { onRestart: () => void }) {
     <Dialog open={!!draft} onOpenChange={v => { if (!v && !busy) { setConfirmRemove(false); setDraft(null); } }}><DialogContent className="provider-config-dialog max-h-[85vh] max-w-2xl overflow-y-auto overflow-x-hidden"><DialogHeader><DialogTitle>{confirmRemove ? tr("Remove provider?") : draft?.originalId ? tr("Edit provider") : tr("Add provider")}</DialogTitle><DialogDescription>{confirmRemove ? `Remove ${draft?.originalId} and its model registrations from Pi. Files stored by the provider stay on disk.` : tr("Choose the protocol your endpoint supports. Review the detected models before saving.")}</DialogDescription></DialogHeader><Notice error={failure} />{confirmRemove ? <DialogFooter>
       <Button variant="outline" autoFocus disabled={busy} onClick={() => { setConfirmRemove(false); setFailure(""); }}>{tr("Cancel")}</Button>
       <Button variant="destructive" disabled={busy} onClick={remove}>{busy ? tr("Removing…") : tr("Remove provider")}</Button>
-    </DialogFooter> : draft && <div className="space-y-5">
+    </DialogFooter> : draft && <fieldset disabled={busy} className="min-w-0 space-y-5">
       {!draft.originalId && <><Label>{tr("Compatible with")}</Label>
       <div className="grid gap-2 sm:grid-cols-3">{protocols.map(([label,api,icon])=>
         <Button key={api} variant={draft.api===api || (icon==="openai" && draft.api==="openai-responses")?"default":"outline"}
@@ -272,6 +306,6 @@ export function CustomProvidersPanel({ onRestart }: { onRestart: () => void }) {
         {draft.originalId && <Button variant="ghost" className="text-destructive" disabled={busy} onClick={() => { setFailure(""); setConfirmRemove(true); }}>{tr("Remove provider")}</Button>}
         <Button className="sm:ml-auto" onClick={save} disabled={busy || (draft.auth==="apiKey" && !draft.apiKeyConfigured && !draft.apiKey?.trim()) || !providerName(draft.id) || !draft.baseUrl.trim() || !hasModels || draft.models.some((m:any)=>!m.id.trim()) || (!draft.originalId && data?.providers.some((p:any)=>p.id===providerName(draft.id)))}>{busy ? tr("Saving…") : tr("Save provider")}</Button>
       </DialogFooter>
-    </div>}</DialogContent></Dialog>
+    </fieldset>}</DialogContent></Dialog>
   </section>;
 }

@@ -66,7 +66,7 @@ export interface ChatState {
   error: string | null;
   notice: string | null;
   outputs: { id: string; text: string; kind: string; at: number }[];
-  editorUpdate: { id: string; text: string } | null;
+  editorUpdate: { id: string; sessionId: string; text: string; replayed: boolean } | null;
   authLinks: { id: string; url: string; instructions?: string; authProvider?: string }[];
 }
 
@@ -189,10 +189,11 @@ export function chatReducer(s: ChatState, rec: AnyRec): ChatState {
         messages: rec.messages ?? [],
         live: rec.live ?? null,
         tools: rec.tools ?? {},
-        title: st?.sessionName ?? s.title,
+        title: st?.sessionName ?? (changed ? null : s.title),
         running: !!st?.isStreaming || st?.isSettled === false,
         error: null,
-        ...(changed ? { outputs: [], authLinks: [], statuses: {}, widgets: {}, editorUpdate: null } : {}),
+        editorUpdate: st?.sessionId && s.editorUpdate?.sessionId === st.sessionId ? s.editorUpdate : null,
+        ...(changed ? { outputs: [], authLinks: [], statuses: {}, widgets: {} } : {}),
       };
     }
     case "snapshot_error":
@@ -217,7 +218,9 @@ export function chatReducer(s: ChatState, rec: AnyRec): ChatState {
       return { ...s, running: false, live: null, tools: {}, state: s.state && { ...s.state, isStreaming: false, isSettled: true, isCompacting: false, isRetrying: false } };
     case "message_start": {
       const m = rec.message ?? {};
-      if (m.role === "assistant") return { ...s, live: m, running: true };
+      // Pi can emit a populated start object followed by that same first delta.
+      // Incremental events own live content; message_end installs the final copy.
+      if (m.role === "assistant") return { ...s, live: { ...m, content: [] }, running: true };
       return s;
     }
     case "message_update": {
@@ -308,7 +311,11 @@ export function chatReducer(s: ChatState, rec: AnyRec): ChatState {
         return { ...s, widgets };
       }
       if (method === "setTitle") return { ...s, title: rec.title ?? s.title };
-      if (method === "set_editor_text") return { ...s, editorUpdate: { id: String(rec.uiEventId ?? rec.id ?? Date.now()), text: String(rec.text ?? '') } };
+      if (method === "set_editor_text") {
+        if (typeof rec.sessionId !== "string" || !rec.sessionId) return s;
+        return { ...s, editorUpdate: { id: `${rec.uiReceivedAt ?? 0}:${rec.uiEventId ?? rec.id ?? Date.now()}`,
+          sessionId: rec.sessionId, text: String(rec.text ?? ''), replayed: rec.replayed === true } };
+      }
       if (!['select', 'confirm', 'input', 'editor', 'ask'].includes(method)) return pushToast(s, 'warning', `Unsupported native dialog: ${method}`);
       if (s.dialogs.some(dialog => dialog.id === rec.id)) return s;
       return {

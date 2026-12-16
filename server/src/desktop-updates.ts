@@ -46,6 +46,8 @@ export class DesktopUpdates {
   private prefs: Preferences = {};
   private loaded?: Promise<void>;
   private writes: Promise<void> = Promise.resolve();
+  private preferenceWarning?: string;
+  private preservePreferences = false;
   private directory: string | undefined;
   private enabled: boolean;
   private send: (action: string) => void;
@@ -71,13 +73,14 @@ export class DesktopUpdates {
         const saved = JSON.parse(
           await fs.readFile(path.join(this.directory, "updates.json"), "utf8"),
         );
+        if (!saved || typeof saved !== "object" || Array.isArray(saved)) throw Error("Invalid update preferences.");
         this.prefs = {
           lastChecked:
-            typeof saved.lastChecked === "number"
+            Number.isFinite(saved.lastChecked) && saved.lastChecked >= 0
               ? saved.lastChecked
               : undefined,
           remindUntil:
-            typeof saved.remindUntil === "number"
+            Number.isFinite(saved.remindUntil) && saved.remindUntil >= 0
               ? saved.remindUntil
               : undefined,
           remindVersion:
@@ -86,12 +89,18 @@ export class DesktopUpdates {
               : undefined,
         };
       } catch (error: any) {
-        if (error.code !== "ENOENT")
-          throw Error("Could not read update preferences.");
+        if (error?.code !== "ENOENT") {
+          this.preferencesUnavailable();
+          this.preservePreferences = true;
+        }
       }
     })());
   }
+  private preferencesUnavailable() {
+    this.preferenceWarning = "Update preferences could not be saved to disk. Update checks still work.";
+  }
   private save() {
+    if (this.preservePreferences) return Promise.resolve();
     const value = JSON.stringify(this.prefs);
     const directory = this.directory;
     this.writes = this.writes
@@ -103,10 +112,11 @@ export class DesktopUpdates {
         try {
           await fs.writeFile(temporary, value, { flag: "wx", mode: 0o600 });
           await fs.rename(temporary, path.join(directory, "updates.json"));
+          this.preferenceWarning = undefined;
         } finally {
           await fs.rm(temporary, { force: true });
         }
-      });
+      }).catch(() => this.preferencesUnavailable());
     return this.writes;
   }
   async status() {
@@ -115,6 +125,7 @@ export class DesktopUpdates {
       ...this.native,
       ...this.prefs,
       configured: this.enabled,
+      preferencesWarning: this.preferenceWarning,
       notify: updateReminderVisible(this.native, this.prefs),
     };
   }
@@ -172,15 +183,7 @@ export class DesktopUpdates {
         return this.status();
       this.prefs.lastChecked = Date.now();
       this.native = { phase: "checking", message: "Checking for updates…" };
-      try {
-        await this.save();
-      } catch (error) {
-        this.native = {
-          phase: "error",
-          message: "Could not save update preferences. Please retry.",
-        };
-        throw error;
-      }
+      await this.save();
     } else if (action === "download") {
       if (this.native.phase !== "available")
         throw Error("Check for an available update first.");

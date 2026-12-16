@@ -14,7 +14,7 @@
 import { mcpAction } from "./mcp-actions.ts";
 import { chatCost } from "./chat-cost.ts";
 import { EventEmitter } from "node:events";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import {
   createAgentSessionRuntime,
@@ -751,6 +751,7 @@ export class SdkBridge extends EventEmitter {
     const { policy, history, features, jobs, context } = state;
     const model = session.model ? session.model.provider + "/" + session.model.id : null;
     const kinds = policy && features.includes("background") ? jobs.available(session, policy) : [];
+    let restoreReceipt: { restoredOnDisk: string[]; rewound: boolean } | undefined;
     switch (cmd.action) {
       case "status": break;
       case "dismissInterrupted":
@@ -806,6 +807,7 @@ export class SdkBridge extends EventEmitter {
           if (navigating) this.#statsCache = this.#branchCache = undefined;
           this.#restoring = false;
         }
+        restoreReceipt = { restoredOnDisk: cmd.ids, rewound: !!nav };
         break;
       }
       case "start":
@@ -832,16 +834,25 @@ export class SdkBridge extends EventEmitter {
         }
         if (cmd.confirm !== true || typeof cmd.id !== "string") throw new Error("Confirm the file change first.");
         this.#restoring = true;
-        try { await history.restore(cmd.id); } finally { this.#restoring = false; }
+        try {
+          const cleaned = await history.restore(cmd.id);
+          restoreReceipt = { restoredOnDisk: [cmd.id], rewound: false };
+          if (!cleaned) return restoreReceipt;
+        } finally { this.#restoring = false; }
         break;
       default: throw new Error("Unknown session control.");
     }
-    return {
-      features, model, context, kinds, jobs: jobs.list(), directory: session.sessionManager.getCwd(),
-      recentJobs: history.recentJobs,
-      persistent: session.sessionManager.isPersisted(), changes: history.list(), checks: [...history.checks.values()].reverse(),
-      notice: history.notice,
-    };
+    try {
+      return {
+        features, model, context, kinds, jobs: jobs.list(), directory: session.sessionManager.getCwd(),
+        recentJobs: history.recentJobs,
+        persistent: session.sessionManager.isPersisted(), changes: history.list(), checks: [...history.checks.values()].reverse(),
+        notice: history.notice,
+      };
+    } catch (error) {
+      if (restoreReceipt !== undefined) return restoreReceipt;
+      throw error;
+    }
   }
 
   #sessionStats(session: AgentSession) {
@@ -1016,8 +1027,19 @@ export class SdkBridge extends EventEmitter {
             throw Error("Chat changed. Check the original conversation.");
           }
         }
-        // Respond after preflight admission, not after the run finishes (RPC parity).
+        // Apply an explicit composer effort in the same admission as the prompt,
+        // after routing/model selection and before the SDK captures the turn options.
+        // Pi's regular setter still owns persistence and extension events.
         checkQueue();
+        if (cmd.thinkingLevel !== undefined) {
+          if (slash || cmd.queuedDraft || cmd.streamingBehavior ||
+              !session.getAvailableThinkingLevels().includes(cmd.thinkingLevel)) {
+            throw Error("The selected thinking level isn’t available. Review the draft and select it again.");
+          }
+          if (!session.isIdle || session.isRetrying) throw Error("Pi is busy. Review the draft before sending.");
+          session.setThinkingLevel(cmd.thinkingLevel);
+        }
+        // Respond after preflight admission, not after the run finishes (RPC parity).
         return await new Promise((resolve, reject) => {
           let preflight = false;
           const release = reserveAgentRun(this);
@@ -1051,6 +1073,18 @@ export class SdkBridge extends EventEmitter {
       case "abort":
         await session.abort();
         return {};
+      case "get_pending_input":
+      case "discard_pending_input": {
+        if (cmd.expectedSession !== session.sessionId || !session.isIdle || session.isRetrying || !session.pendingMessageCount)
+          throw Error("The pending input changed or is no longer available.");
+        const steering = [...session.getSteeringMessages()];
+        const followUp = [...session.getFollowUpMessages()];
+        const version = createHash("sha256").update(JSON.stringify([steering, followUp])).digest("hex");
+        if (cmd.type === "get_pending_input") return { version, steering, followUp };
+        if (cmd.version !== version) throw Error("The pending input changed or is no longer available.");
+        session.clearQueue();
+        return {};
+      }
       case "clear_queue":
         return session.clearQueue();
       case "new_session": {

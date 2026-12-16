@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createModels } from "@earendil-works/pi-ai";
-import { AccountConflict, accountName, changeAccount } from "./provider-accounts.ts";
+import { AccountConflict, accountName, changeAccount, removeActiveAccount } from "./provider-accounts.ts";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { LoginMethod, LoginState } from "../../shared/provider-login.ts";
 
@@ -20,7 +20,8 @@ export function requireNoLogin(provider: string) {
 // Only present Pi's interaction events to the window. Pi owns credentials and callback handling.
 export function beginLogin(runtime: ModelRuntime, provider: string, method: LoginMethod,
   getDeviceId: () => string, finished: (changed: boolean) => void,
-  account?: { name: string; expected: string; checkIdle: () => void }): LoginState {
+  account?: { name: string; expected: string; checkIdle: () => void },
+  logout?: { expected: unknown; checkIdle: () => void }): LoginState {
   const auth = runtime.getProvider(provider)?.auth;
   if (!auth || !(method === "oauth" ? auth.oauth?.login : method === "api_key" ? auth.apiKey?.login :
       method === "logout" && runtime.getProviderAuthStatus(provider).source === "stored")) {
@@ -79,8 +80,10 @@ export function beginLogin(runtime: ModelRuntime, provider: string, method: Logi
   };
   void (async () => {
     try {
-      if (method === "logout") await runtime.logout(provider, { signal: controller.signal });
-      else if (account && name) {
+      if (method === "logout") {
+        await removeActiveAccount(provider, logout?.expected, controller.signal, logout?.checkIdle);
+        await runtime.refresh({ providers: [provider], allowNetwork: false, signal: AbortSignal.timeout(15_000) }).catch(() => {});
+      } else if (account && name) {
         // Complete Pi's interaction in memory. Cancellation leaves the existing login intact.
         const models = createModels();
         models.setProvider(runtime.getProvider(provider)!);

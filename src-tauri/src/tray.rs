@@ -240,6 +240,25 @@ pub fn update(app: &tauri::AppHandle, data: &serde_json::Value) -> tauri::Result
                 } = event
                 {
                     let app = tray.app_handle();
+                    // A dead backend cannot open or service the web tray menu.
+                    // An explicit tray click can still reveal the original window and its drafts.
+                    let recover = app.try_state::<crate::Backend>().is_some_and(|backend| {
+                        !backend.stopping.load(Ordering::SeqCst)
+                            && !app.state::<crate::InstallerBusy>().0.load(Ordering::SeqCst)
+                            && (app.state::<crate::BackendExit>().confirmed.load(Ordering::SeqCst)
+                                || backend.exited())
+                    });
+                    if recover {
+                        if let Some(popup) = app.get_webview_window("tray") {
+                            let _ = popup.hide();
+                        }
+                        if let Some(main) = app.get_webview_window("main") {
+                            let _ = main.show();
+                            let _ = main.unminimize();
+                            let _ = main.set_focus();
+                        }
+                        return;
+                    }
                     if let Some(window) = app.get_webview_window("tray") {
                         // Clicking the icon can blur/hide the popup before its click event arrives.
                         // Treat that same click as dismissal instead of immediately reopening it.

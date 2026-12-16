@@ -19,8 +19,9 @@ export type GitHubTarget = {
 export type PullDraft = { title: string; base: string; draft: boolean; body: string };
 const emptyPull: PullDraft = { title: "", base: "", draft: true, body: "" };
 
-export function GitHubPublish({ target, comment, pullDraft, update, anchor, inlineBody }: {
+export function GitHubPublish({ target, comment, pullDraft, update, anchor, inlineBody, onPullPublished }: {
   anchor?: ReviewAnchor; inlineBody?: string;
+  onPullPublished?: (url: string) => void;
   target: GitHubTarget; comment?: string; pullDraft?: PullDraft; update?: (next: PullDraft) => void;
 }) {
   const { chatKey, sessionId, commit, repository, branch, busy, setBusy } = target;
@@ -44,8 +45,11 @@ export function GitHubPublish({ target, comment, pullDraft, update, anchor, inli
       const result = await post<{url: string}>("/api/workspace-review", {
         key: chatKey, sessionId, expectedHead: commit, expectedBranch: branch, publish: { ...item, confirm: true },
       });
-      setLink(result.url);
-      if (item.kind === "pull") update?.(emptyPull);
+      if (item.kind === "pull" && onPullPublished) onPullPublished(result.url);
+      else {
+        setLink(result.url);
+        if (item.kind === "pull") update?.(emptyPull);
+      }
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); setPreview(undefined); }
   }

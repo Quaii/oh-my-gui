@@ -1,9 +1,10 @@
 import { localMessage, tr } from "@/lib/language";
-import { deletedDraft, draftImagesFor, rememberImages, useSteeringDefault } from "../lib/use-composer-queue";
+import { beginDraftAttachmentRead, deletedDraft, draftImagesFor, isReadingDraftAttachments, rememberImages, rememberUnflushedDraft, subscribeDraftAttachments, useSteeringDefault } from "../lib/use-composer-queue";
 import { PermissionControl } from "./PermissionControl";
 import { ComposerAnchor } from "./ComposerMenu";
 import { PlanReview } from "./PlanReview";
 import { QueuedMessages } from "./QueuedMessages";
+import { PendingPiInputs, type PendingInputs } from "./PendingPiInputs";
 
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@/components/ui/dropdown-menu";
 import { ContextUsage } from "./ContextUsage";
@@ -12,13 +13,15 @@ import { VoiceInput } from "./VoiceInput";
 import { useComposerContext, readDocument, textFileTypes } from "./ComposerContext";
 import { localPanel, useComposerSuggestions, type SessionRef } from "./ComposerMentions";
 import { ComposerAttachments, readImage } from "./ComposerAttachments";
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, type SetStateAction } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type SetStateAction } from "react";
 import { PromptBox } from "@/components/ui/prompt-box";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import type { ChatState } from "../lib/store";
 import { Brain, ChevronDown, Pencil, Square, X } from "lucide-react";
 import type { DraftImage } from "../lib/composer-queue";
+import { beginHistoryAttachmentRead, getHistoryDraft, startHistoryDraft, subscribeHistoryDrafts, writeHistoryDraft,
+  type HistoryEdit, type HistoryDraft } from "../lib/history-drafts";
 import { WorkflowLibrary } from "./WorkflowLibrary";
 import type { ComposerQueue } from "../lib/use-composer-queue";
 import { ComposerStatus, type ComposerReports } from "./ComposerStatus";
@@ -26,9 +29,8 @@ import { ChatModelPicker, type ChatModelOption } from "./ChatModelPicker";
 
 export interface ComposerEditor {
   begin(user: any, text: string): void;
+  focus(): boolean;
 }
-
-type HistoryEdit = { user: any; text: string; images: DraftImage[]; leaf?: string };
 
 export interface ComposerProps {
   reports: ComposerReports;
@@ -43,9 +45,11 @@ export interface ComposerProps {
   hiddenModels: string[];
   onModelVisibilityChange: (hidden: string[]) => void;
   thinkingLevels: string[];
-  onSend: (text: string, images: any[]) => Promise<boolean>;
+  onSend: (text: string, images: any[], thinkingLevel?: string) => Promise<boolean>;
   onPlanCommand: (command: string) => Promise<boolean>;
   onAbort: () => void;
+  onReadPending: () => Promise<PendingInputs | null>;
+  onDiscardPending: (version: string) => Promise<boolean>;
   queue: ComposerQueue;
   onModelChange: (provider: string, id: string) => void;
   onCompact: () => Promise<unknown>;
@@ -71,6 +75,23 @@ const temporaryStorage = {
   },
 };
 const DRAFT_PREFIX = "ompfe.draft.";
+const editorUpdatesSeen = new Map<string, string>();
+const editorUpdateKey = "ompfe.editor-updates";
+function markEditorUpdate(sessionId: string, id: string, persistent: boolean) {
+  if (editorUpdatesSeen.get(sessionId) === id) return false;
+  editorUpdatesSeen.delete(sessionId);
+  editorUpdatesSeen.set(sessionId, id);
+  if (editorUpdatesSeen.size > 48) editorUpdatesSeen.delete(editorUpdatesSeen.keys().next().value!);
+  if (persistent) {
+    try {
+      const pairs = JSON.parse(sessionStorage.getItem(editorUpdateKey) ?? "[]") as [string, string][];
+      if (pairs.some(([owner, event]) => owner === sessionId && event === id)) return false;
+      const next = [...pairs.filter(([owner]) => owner !== sessionId), [sessionId, id]].slice(-48);
+      sessionStorage.setItem(editorUpdateKey, JSON.stringify(next));
+    } catch { /* The in-memory marker still prevents replay on route changes. */ }
+  }
+  return true;
+}
 
 function draftKey(key: string | null | undefined) {
   return key ? DRAFT_PREFIX + key : null;
@@ -79,29 +100,40 @@ function draftKey(key: string | null | undefined) {
 export function Composer(props: ComposerProps) {
   const { chat, models, thinkingLevels, onSend, onAbort, queue } = props;
   const [submitting,setSubmitting]=useState(false);
-  const [reading, setReading] = useState(false);
+  const [readingEdit, setReadingEdit] = useState(false);
   const [permissionsPending,setPermissionsPending]=useState(false);
   const [compacting, setCompacting] = useState(false);
   const anchor = useRef<HTMLDivElement>(null);
   const [draftText, setDraftText] = useState("");
-  const [draftImages, setDraftImages] = useState<DraftImage[]>(() => draftImagesFor(draftKey(chat.state?.sessionId ? "session:" + chat.state.sessionId : chat.key) ?? ""));
-  const [historyEdit, setHistoryEdit] = useState<HistoryEdit | null>(null);
+  const key = draftKey(chat.state?.sessionId ? "session:" + chat.state.sessionId : chat.key);
+  const draftImages = useSyncExternalStore(subscribeDraftAttachments, () => draftImagesFor(key ?? ""));
+  const readingDraft = useSyncExternalStore(subscribeDraftAttachments, () => isReadingDraftAttachments(key ?? ""));
+  const historyOwner: string | undefined = chat.state?.sessionId;
+  const historyEdit = useSyncExternalStore(subscribeHistoryDrafts,
+    () => getHistoryDraft(historyOwner));
+  const reading = readingEdit || readingDraft || !!historyEdit?.attachmentRead;
+  const historyPending = !!historyEdit?.pending;
+  function reviseHistory(update: (draft: HistoryDraft) => HistoryDraft | null) {
+    if (!historyOwner || !historyEdit) return;
+    writeHistoryDraft(historyOwner, current => current && current.token === historyEdit.token ? update(current) : current);
+  }
   const editId = historyEdit ? "history" : queue.editing?.id;
   const text = historyEdit?.text ?? queue.editing?.text ?? draftText;
   const images = historyEdit?.images ?? queue.editing?.images ?? draftImages;
   function setText(next: SetStateAction<string>) {
-    if (historyEdit) setHistoryEdit(item => item && ({ ...item, text: typeof next === "function" ? next(item.text) : next }));
+    if (historyEdit) reviseHistory(item => item.pending ? item : { ...item, text: typeof next === "function" ? next(item.text) : next });
     else if (!editId) setDraftText(next);
     else queue.updateEdit(editId, item => ({ ...item, text: typeof next === "function" ? next(item.text) : next }));
   }
   function setImages(next: SetStateAction<DraftImage[]>) {
-    if (historyEdit) setHistoryEdit(item => item && ({ ...item, images: typeof next === "function" ? next(item.images) : next }));
-    else if (!editId) setDraftImages(next);
+    if (historyEdit) reviseHistory(item => item.pending ? item : { ...item, images: typeof next === "function" ? next(item.images) : next });
+    else if (!editId) {
+      if (key) rememberImages(key, typeof next === "function" ? next(draftImagesFor(key)) : next);
+    }
     else queue.updateEdit(editId, item => ({ ...item, images: typeof next === "function" ? next(item.images) : next }));
   }
   const [notice, setNotice] = useState<string | null>(null);
   const [extensionBackup, setExtensionBackup] = useState<string | null>(null);
-  const editorEvent = useRef<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [thinkOpen, setThinkOpen] = useState(false);
   const taRef = useRef<HTMLTextAreaElement>(null);
@@ -113,7 +145,7 @@ export function Composer(props: ComposerProps) {
   const st = chat.state;
   const running = !!st?.isStreaming || chat.running || st?.isSettled === false;
   const blocked = !!(chat.dialogs.length || st?.toolPolicy?.proposal);
-  const busy = running || submitting || !!st?.interruptedTurn || !!st?.interruptedJobs || !!st?.isCompacting || !!st?.pendingMessageCount || blocked ||
+  const busy = running || submitting || historyPending || !!st?.interruptedTurn || !!st?.interruptedJobs || !!st?.isCompacting || !!st?.pendingMessageCount || blocked ||
     !!queue.sendingId || queue.items.length > 0;
   const enqueue = !editId && busy;
   const [steeringDefault] = useSteeringDefault();
@@ -121,26 +153,29 @@ export function Composer(props: ComposerProps) {
     !queue.sendingId && !/^\s*\/[^\s/]+(?:\s|$)/.test(text));
   const steer = canSteer && steeringDefault;
   const model = st?.model;
-  const key = draftKey(chat.state?.sessionId ? "session:" + chat.state.sessionId : chat.key);
-  const legacyKey = draftKey(chat.key);
+
+  // An old bridge-based draft can only migrate when the bridge still identifies
+  // its original saved file. A clone can reuse the bridge with a new session.
+  const legacyKey = st?.sessionFile && chat.key === "s:" + st.sessionFile ? draftKey(chat.key) : null;
   const temporary = st?.persistent === false || !st?.sessionId;
   const draftStorage = () => temporary ? temporaryStorage : localStorage;
-  const context = useComposerContext(key, chat.loaded && st?.sessionId ? chat.key : null, !!editId, setNotice, () => taRef.current?.focus());
+  const context = useComposerContext(key, chat.loaded && st?.sessionId ? chat.key : null, st?.sessionId, !!editId, setNotice, () => taRef.current?.focus());
   const suggestions = useComposerSuggestions(props, taRef, text, setText, context.review, !!editId);
-  const disabled = queue.restoring || compacting || permissionsPending || !chat.loaded || !st?.sessionId || (!!historyEdit && submitting);
+  const disabled = queue.restoring || compacting || permissionsPending || !chat.loaded || !st?.sessionId || historyPending;
   const hasDraft = !!text.trim() || !!images.length || context.hasContext;
   const showStop = running && !hasDraft && !editId;
-  useEffect(() => { if (key) rememberImages(key, draftImages); }, [draftImages, key]);
 
   /* ---- per-thread draft persistence (spec §2.3 / §6.2) ---- */
   useEffect(() => {
     if (!key) return;
     try {
-      const saved = draftStorage().getItem(key) ?? (legacyKey && draftStorage().getItem(legacyKey)) ?? "";
+      const direct = draftStorage().getItem(key);
+      const old = legacyKey && key !== legacyKey ? draftStorage().getItem(legacyKey) : null;
+      const saved = direct ?? old ?? "";
       latestDraft.current = saved;
       setDraftText(saved);
-      if (legacyKey && key !== legacyKey && saved && !draftStorage().getItem(key)) {
-        draftStorage().setItem(key, saved);
+      if (legacyKey && old !== null) {
+        if (direct === null && old) draftStorage().setItem(key, old);
         draftStorage().removeItem(legacyKey);
       }
     } catch {
@@ -154,7 +189,8 @@ export function Composer(props: ComposerProps) {
       try {
         if (latestDraft.current) draftStorage().setItem(key, latestDraft.current);
         else draftStorage().removeItem(key);
-      } catch {}
+        rememberUnflushedDraft(key, temporary && !!latestDraft.current);
+      } catch { rememberUnflushedDraft(key, !!latestDraft.current); }
     }
     const saveHidden = () => { if (document.hidden) flush(); };
     window.addEventListener("pagehide", flush);
@@ -166,15 +202,17 @@ export function Composer(props: ComposerProps) {
     };
   }, [key, temporary]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!key) return;
+    rememberUnflushedDraft(key, !!draftText);
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => {
       if (deletedDraft(key)) return;
       try {
         if (draftText) draftStorage().setItem(key, draftText);
         else draftStorage().removeItem(key);
-      } catch {}
+        rememberUnflushedDraft(key, temporary && !!draftText);
+      } catch { rememberUnflushedDraft(key, !!draftText); }
     }, 400);
     return () => {
       if (saveTimer.current) window.clearTimeout(saveTimer.current);
@@ -186,21 +224,30 @@ export function Composer(props: ComposerProps) {
   }, [editId]);
 
   useImperativeHandle(props.editorRef, () => ({
+    focus: () => {
+      const field = taRef.current;
+      if (!field || field.disabled || getComputedStyle(field).visibility !== "visible") return false;
+      field.focus({ preventScroll: true });
+      return document.activeElement === field;
+    },
     begin(user, text) {
       if (editId || busy || reading || disabled) {
         setNotice(tr("Finish the current edit or pending messages first."));
         return;
       }
       const images = Array.isArray(user.content) ? user.content.filter((part: any) => part.type === "image") : [];
-      setHistoryEdit({ user, text, images, leaf: st?.leafId });
+      if (!historyOwner || !startHistoryDraft(historyOwner, { user, text, images, leaf: st?.leafId })) {
+        setNotice(tr("Finish an existing history edit before starting another."));
+        return;
+      }
       suggestions.close();
       requestAnimationFrame(() => taRef.current?.setSelectionRange(text.length, text.length));
     },
   }));
 
   function cancelEdit() {
-    if (reading || (historyEdit && submitting)) return;
-    if (historyEdit) setHistoryEdit(null);
+    if (reading || historyPending) return;
+    if (historyEdit) reviseHistory(item => item.pending ? item : null);
     else queue.finishEdit(false);
     suggestions.close();
     taRef.current?.focus();
@@ -208,12 +255,16 @@ export function Composer(props: ComposerProps) {
 
   useEffect(() => {
     const update = chat.editorUpdate;
-    if (!update || editorEvent.current === `${chat.key}:${update.id}`) return;
-    editorEvent.current = `${chat.key}:${update.id}`;
-    setExtensionBackup(draftText);
+    if (!chat.loaded || !update || update.sessionId !== st?.sessionId ||
+        !markEditorUpdate(update.sessionId, update.id, !temporary)) return;
+    const previous = latestDraft.current;
+    // A replayed extension suggestion must not replace a draft the user already typed.
+    if (update.replayed && previous) return;
+    setExtensionBackup(previous);
+    latestDraft.current = update.text;
     setDraftText(update.text);
-    requestAnimationFrame(() => taRef.current?.focus());
-  }, [chat.editorUpdate, chat.key, draftText]);
+    if (!update.replayed) requestAnimationFrame(() => taRef.current?.focus());
+  }, [chat.editorUpdate, chat.loaded, st?.sessionId, temporary]);
   useEffect(() => {
     if (!notice) return;
     const t = window.setTimeout(() => setNotice(null), 4000);
@@ -221,7 +272,7 @@ export function Composer(props: ComposerProps) {
   }, [notice]);
 
   const submit = useCallback(
-    (value?: string, alternate = false) => {
+    (value?: string, alternate = false, thinkingLevel?: string) => {
       const message = (value ?? text).trim();
       if (context.hasContext && /^\/[^\s/]+(?:\s|$)/.test(message)) {
         setNotice(tr("Send slash commands separately from text attachments."));
@@ -244,12 +295,15 @@ export function Composer(props: ComposerProps) {
           setNotice(tr("Wait for the current turn to finish before resending."));
           return;
         }
-        setSubmitting(true);
+        // A second view mount or rapid submit can reuse this component's old closure.
+        const current = getHistoryDraft(historyOwner);
+        if (!current || current.token !== historyEdit.token || current.pending) return;
+        reviseHistory(draft => ({ ...draft, pending: true }));
         void props.onReplay(historyEdit.user, message, historyEdit).then(ok => {
-          if (ok) setHistoryEdit(null);
+          if (ok) reviseHistory(() => null);
           else setNotice(tr("The conversation changed. Your edit is still here."));
         }).catch(() => setNotice(tr("Couldn’t resend. Check the conversation before retrying.")))
-          .finally(() => setSubmitting(false));
+          .finally(() => reviseHistory(draft => ({ ...draft, pending: false })));
         return;
       }
       if (editId) {
@@ -269,7 +323,7 @@ export function Composer(props: ComposerProps) {
       } else {
         setSubmitting(true);
         // The parent keeps failed submissions with their original chat even if this editor unmounts.
-        void onSend(prompt, images).then(ok => {
+        void onSend(prompt, images, /^\/[^\s/]+/.test(message) ? undefined : thinkingLevel).then(ok => {
           if (ok) setExtensionBackup(null);
         }).finally(() => setSubmitting(false));
       }
@@ -278,14 +332,13 @@ export function Composer(props: ComposerProps) {
       suggestions.close();
       if (key) rememberImages(key, []);
       setDraftText("");
-      setDraftImages([]);
       if (key) {
         try {
           draftStorage().removeItem(key);
         } catch {}
       }
     },
-    [text, images, onSend, key, temporary, busy, enqueue, canSteer, steer, blocked, disabled, editId, queue, reading, context, suggestions, historyEdit, props.onReplay, props.onSlash, chat.commands]
+    [text, images, onSend, key, temporary, busy, enqueue, canSteer, steer, blocked, disabled, editId, queue, reading, context, suggestions, historyEdit, historyOwner, props.onReplay, props.onSlash, chat.commands]
   );
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -314,30 +367,42 @@ export function Composer(props: ComposerProps) {
     if (!files?.length || reading || disabled) return;
     const selected = Array.from(files);
     if (fileRef.current) fileRef.current.value = "";
-    setReading(true);
+    const finish = historyEdit && historyOwner ? beginHistoryAttachmentRead(historyOwner, historyEdit.token)
+      : !editId && key ? beginDraftAttachmentRead(key) : null;
+    if ((historyEdit || !editId) && !finish) return;
+    if (editId && !historyEdit) setReadingEdit(true);
     const next: DraftImage[] = [];
-    for (const f of selected) {
-      try {
-        if (!f.type.startsWith("image/")) {
-          if (editId) setNotice(tr("Finish editing the message first."));
-          else context.add(await readDocument(f));
-          continue;
+    try {
+      for (const f of selected) {
+        try {
+          if (!f.type.startsWith("image/")) {
+            if (editId) setNotice(tr("Finish editing the message first."));
+            else {
+              const item = await readDocument(f);
+              if (!key || !deletedDraft(key)) context.add(item);
+            }
+            continue;
+          }
+          if (images.length + next.length >= MAX_IMAGES) {
+            setNotice(`up to ${MAX_IMAGES} images per message`);
+            continue;
+          }
+          if (f.size > MAX_BYTES) {
+            setNotice(`${f.name}: over ${MAX_BYTES / 1024 / 1024} MB`);
+            continue;
+          }
+          next.push(await readImage(f));
+        } catch (error) {
+          setNotice(f.name + " · " + (error instanceof TypeError ? tr("Choose a UTF-8 text file.") : error instanceof Error ? error.message : tr("Couldn’t read this file.")));
         }
-        if (images.length + next.length >= MAX_IMAGES) {
-          setNotice(`up to ${MAX_IMAGES} images per message`);
-          continue;
-        }
-        if (f.size > MAX_BYTES) {
-          setNotice(`${f.name}: over ${MAX_BYTES / 1024 / 1024} MB`);
-          continue;
-        }
-        next.push(await readImage(f));
-      } catch (error) {
-        setNotice(f.name + " · " + (error instanceof TypeError ? tr("Choose a UTF-8 text file.") : error instanceof Error ? error.message : tr("Couldn’t read this file.")));
+      }
+    } finally {
+      if (finish) finish(next, MAX_IMAGES);
+      else {
+        if (next.length) setImages(prev => [...prev, ...next].slice(0, MAX_IMAGES));
+        setReadingEdit(false);
       }
     }
-    if (next.length) setImages((prev) => [...prev, ...next].slice(0, MAX_IMAGES));
-    setReading(false);
     requestAnimationFrame(() => taRef.current?.focus());
   }
 
@@ -370,8 +435,10 @@ export function Composer(props: ComposerProps) {
           }} />
       </div>}
       <div ref={props.interactionAnchor} className="composer-interactions empty:hidden" />
-      <QueuedMessages queue={queue} running={!!st?.isStreaming} pending={st?.pendingMessageCount ?? 0}
-        blocked={blocked} focusEditor={() => taRef.current?.focus()} />
+      <QueuedMessages queue={queue} running={chat.loaded && !!st?.isStreaming} pending={st?.pendingMessageCount ?? 0}
+        blocked={!chat.loaded || blocked} focusEditor={() => taRef.current?.focus()}
+        pendingAction={!running && !blocked && !disabled && !submitting && !queue.sendingId && !!st?.pendingMessageCount &&
+          <PendingPiInputs read={props.onReadPending} discard={props.onDiscardPending} />} />
       <ComposerAnchor.Provider value={anchor}>
       {suggestions.menu}
       <div ref={anchor}>
@@ -386,7 +453,7 @@ export function Composer(props: ComposerProps) {
                   {tr("Resending starts a new branch here. Later replies stay in the original branch. Files on disk stay as they are.")}
                 </p>}
               </div>
-              <Button variant="ghost" size="xs" disabled={reading || (!!historyEdit && submitting)} onClick={cancelEdit}>
+              <Button variant="ghost" size="xs" disabled={reading || historyPending} onClick={cancelEdit}>
                 {tr("Cancel")}
               </Button>
             </div>}
@@ -409,7 +476,7 @@ export function Composer(props: ComposerProps) {
             void attach(event.dataTransfer.files);
           }}
           trailingActions={<>
-            <WorkflowLibrary key={key ?? chat.key} target="draft" text={text} disabled={disabled || submitting || !!editId}
+            <WorkflowLibrary key={key ?? chat.key} text={text} disabled={disabled || submitting || !!editId}
               onInsert={value => setText(value)} />
             <VoiceInput key={editId ?? "draft"} disabled={disabled || submitting} onText={value => {
               setText(previous => previous + (previous && !/\s$/.test(previous) ? " " : "") + value);
@@ -435,8 +502,9 @@ export function Composer(props: ComposerProps) {
         value={text}
         onValueChange={setText}
         onSubmit={(prompt, effort) => {
-          if (!editId && !enqueue && effort && thinkingLevels.includes(effort.id) && effort.id !== st?.thinkingLevel) props.onThinkingChange(effort.id);
-          submit(prompt);
+          const selectedLevel = !editId && !enqueue && effort && thinkingLevels.includes(effort.id) &&
+            effort.id !== st?.thinkingLevel ? effort.id : undefined;
+          submit(prompt, false, selectedLevel);
         }}
         hasContent={images.length>0 || context.hasContext}
         status={showStop ? "streaming" : "idle"}
@@ -475,9 +543,9 @@ export function Composer(props: ComposerProps) {
               onVisibilityChange={props.onModelVisibilityChange} onSelect={props.onModelChange} />
             {thinkingLevels.length>1 && <DropdownMenu open={thinkOpen} onOpenChange={setThinkOpen}><DropdownMenuTrigger asChild><button className={chip} aria-label={`Thinking level: ${st?.thinkingLevel ?? "Default"}`}><Brain className="size-3.5"/><span>{st?.thinkingLevel ?? tr("Default")}</span><ChevronDown className="size-3"/></button></DropdownMenuTrigger><DropdownMenuContent side="top" align="start" className="w-52 rounded-2xl p-2"><DropdownMenuLabel className="px-3 pb-2 pt-1 text-xs font-medium text-muted-foreground">{tr("Thinking level")}</DropdownMenuLabel><DropdownMenuRadioGroup value={st?.thinkingLevel || ""} onValueChange={props.onThinkingChange}>{thinkingLevels.map(level=><DropdownMenuRadioItem key={level} value={level} className="min-h-9 rounded-lg text-[13px] capitalize">{level}</DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu>}
 
-            <PermissionControl key={chat.key} chatKey={chat.key} sessionId={st?.sessionId} policy={st?.toolPolicy}
+            {chat.loaded && <PermissionControl key={chat.key} chatKey={chat.key} sessionId={st?.sessionId} policy={st?.toolPolicy}
               canPlan={st?.sessionFeatures?.includes("planning")} onCommand={command => st?.toolPolicy?.planning ? props.onPlanCommand(command) : onSend(command, [])}
-              running={running || compacting || st?.isSettled === false || submitting || !!queue.items.length} projectTrusted={st?.projectTrusted} override={st?.trustOverride} onPendingChange={setPermissionsPending}/>
+              running={running || compacting || st?.isSettled === false || submitting || !!queue.items.length} projectTrusted={st?.projectTrusted} override={st?.trustOverride} onPendingChange={setPermissionsPending}/>}
           </>
         }
       />

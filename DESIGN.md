@@ -132,9 +132,9 @@ between each form label and input.
 
 Headers are transparent layout layers. Breadcrumb, search, restart and toolbar buttons own their
 surfaces. Content scrolls behind them; there is no opaque full-width navigation slab cutting it off.
-Use [ToolbarBlur](web/src/components/ToolbarBlur.tsx) and the existing masked gradient. The current
-component renders **one** span: its final rule uses 14px blur and a continuous alpha mask; the texture
-overlay helps suppress visible banding. Older three-span CSS is not a recipe to reconstruct.
+Use the existing floating controls and semantic surface tokens in [index.css](web/src/index.css).
+Keep the workspace header transparent so open space never becomes an opaque toolbar or blocks the
+content underneath. Do not restore a separate multi-layer toolbar blur.
 
 The composer also floats over the transcript. Its blur begins gradually above the input and fades
 at the sides; it is bounded to the composer frame, not a screen-wide solid footer. Transcript bottom

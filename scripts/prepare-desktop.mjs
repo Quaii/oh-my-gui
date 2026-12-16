@@ -65,22 +65,23 @@ if (windows) {
   // (quickjs-wasi, photon), loads .ts extensions through jiti and reads files via
   // import.meta.url, none of which survive being inlined into a single bundle.
   const serverPkg=JSON.parse(await fs.readFile(path.join(root,'server/package.json'),'utf8'));
-  await fs.mkdir(destModules,{recursive:true});
-  const copied=new Set();
-  async function copyDep(name){
-    if(copied.has(name))return;
-    const src=path.join(root,'node_modules',name);
-    if(!(await fs.stat(src).catch(()=>null))?.isDirectory())return; // optional dep not installed
-    copied.add(name);
-    await fs.cp(src,path.join(destModules,name),{recursive:true});
-    const pkg=JSON.parse(await fs.readFile(path.join(src,'package.json'),'utf8').catch(()=> '{}'));
-    const deps={...(pkg.dependencies||{}),...(pkg.optionalDependencies||{})};
-    for(const dep of Object.keys(deps)){
-      if(await fs.stat(path.join(src,'node_modules',dep)).catch(()=>null))continue; // nested copy already shipped
-      await copyDep(dep);
+  const { copyRuntimeDependencies } = await import('./copy-runtime-dependencies.mjs');
+  const resolution = await copyRuntimeDependencies({ root, dest: destModules, entryNames: Object.keys(serverPkg.dependencies || {}) });
+  console.log(`Verified ${resolution.edges} dependency links in ${resolution.packages} packaged modules.`);
+  if (process.platform === 'linux') {
+    // node-pty only loads the prebuild for the current platform and architecture.
+    // Keep the installed Linux build and all licenses; don't copy other platforms' binaries into the .deb.
+    const prebuilds = path.join(destModules, 'node-pty', 'prebuilds');
+    const entries = await fs.readdir(prebuilds, { withFileTypes: true }).catch(error => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    });
+    for (const entry of entries) {
+      if (entry.isDirectory() && entry.name !== `linux-${process.arch}`) {
+        await fs.rm(path.join(prebuilds, entry.name), { recursive: true, force: true });
+      }
     }
   }
-  for(const name of Object.keys(serverPkg.dependencies||{}))await copyDep(name);
 }
 const generatedWeb=path.resolve(runtime,'web/dist');
 if(path.dirname(path.dirname(generatedWeb))!==runtime)throw Error('Generated web resource path escaped its runtime directory.');
@@ -91,7 +92,14 @@ const digest=async file=>{const hash=createHash('sha256');for await(const chunk 
 let sameRuntime=false;
 try{sameRuntime=await digest(process.execPath)===await digest(runtimeNode);}catch(error){if(error.code!=='ENOENT')throw error;}
 if(!sameRuntime)await fs.copyFile(process.execPath,runtimeNode);
-if(process.platform!=='win32')await fs.chmod(runtimeNode,0o755);
+if(!windows){
+  await fs.chmod(runtimeNode,0o755);
+  try {
+    execFileSync(runtimeNode,['-e','require(process.argv[1])',path.join(destModules,'node-pty')],{cwd:root,stdio:'inherit'});
+  } catch (error) {
+    throw new Error('The bundled terminal backend is unavailable. Reinstall dependencies with npm ci including lifecycle scripts on the target platform.',{cause:error});
+  }
+}
 if (process.platform === 'darwin') {
   // Tauri signs external binaries with the app. Files in Resources are only sealed as data.
   const arch = { arm64: 'aarch64', x64: 'x86_64' }[process.arch];

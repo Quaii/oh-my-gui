@@ -140,13 +140,13 @@ export function AppearanceControls({expanded=false}:{expanded?:boolean}={}) {
 export function WorkspaceBackground({preview = false}: {preview?: boolean} = {}) {
   const { ambience, animated, theme, custom } = useAppearance();
   const reduced = useReducedMotion();
+  if (custom.backgroundOpacity === 0) return null;
   if (custom.image) return <div className="workspace-ambience workspace-image" aria-hidden="true"><img src={custom.image} alt="" /><div className="workspace-background-tint"/><div className="workspace-background-dither"/></div>;
   if (ambience === "off") return null;
-  if(custom.backgroundOpacity===0)return null;
   const options=custom.shaders?.[ambience] as {colors?:string[];speed?:number;intensity?:number;grain?:number}|undefined;
   const moving=!preview&&animated&&!reduced&&custom.backgroundOpacity>0;
   return <div className={`workspace-ambience ambience-${ambience}`} aria-hidden="true">
-    {ambience.startsWith("rb-")?<ReactBitsBackground value={ambience as ReactBitsBackgroundId} animated={moving} settings={custom.shaders?.[ambience]} light={isLightTheme(theme)}/>:<Suspense fallback={null}><ShaderGradient colors={options?.colors ?? palettes[ambience as Exclude<ClassicAmbience,"off">]} speed={moving ? (options?.speed ?? .08) : 0} interactive={false} theme={isLightTheme(theme)?"light":"dark"} intensity={options?.intensity ?? .55} grain={options?.grain ?? .2}/></Suspense>}
+    {ambience.startsWith("rb-")?<ReactBitsBackground value={ambience as ReactBitsBackgroundId} animated={moving} reducedMotion={Boolean(reduced)} settings={custom.shaders?.[ambience]} light={isLightTheme(theme)}/>:<Suspense fallback={null}><ShaderGradient colors={options?.colors ?? palettes[ambience as Exclude<ClassicAmbience,"off">]} speed={moving ? (options?.speed ?? .08) : 0} interactive={false} theme={isLightTheme(theme)?"light":"dark"} intensity={options?.intensity ?? .55} grain={options?.grain ?? .2}/></Suspense>}
     <div className="workspace-background-tint"/><div className="workspace-background-dither"/>
   </div>;
 }

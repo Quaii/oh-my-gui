@@ -1,6 +1,6 @@
 import { localMessage, tr } from "@/lib/language";
 import { settingLiterals } from "../../../../shared/setting-literals";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Setting } from "../../lib/settings";
 import { descriptionOf, labelOf } from "../../lib/settings";
 import { Button } from "@/components/ui/button";
@@ -78,35 +78,67 @@ export function SettingRow({
   onReset,
 }: {
   setting: Setting;
-  onSave: (value: unknown) => void;
+  onSave: (value: unknown) => unknown;
   onReset: () => void;
   compact?: boolean;
 }) {
-  const [text, setText] = useState(() => toText(setting.value));
+  const valueText = toText(setting.value);
+  const [text, setText] = useState(valueText);
   const [err, setErr] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [conflict, setConflict] = useState(false);
+  const source = useRef({ key: setting.key, value: valueText });
+  const pending = useRef<string | null>(null);
 
   useEffect(() => {
-    setText(toText(setting.value));
-    setErr(null);
-  }, [setting]);
+    const old = source.current;
+    if (old.key === setting.key && old.value === valueText) return;
+    source.current = { key: setting.key, value: valueText };
+    if (old.key !== setting.key || text === old.value || text === valueText || pending.current === valueText) {
+      setText(valueText);
+      setErr(null);
+      setConflict(false);
+    } else {
+      setConflict(true);
+    }
+  }, [setting.key, valueText, text]);
 
-  const commitText = () => {
+  const useCurrentValue = () => {
+    setText(valueText);
+    setConflict(false);
+    setErr(null);
+  };
+
+  const commitText = async () => {
+    if (pending.current !== null || conflict || text === valueText) return;
     const raw = setting.key === "markdown.codeBlockIndent" ? text : text.trim();
+    let value: unknown;
     try {
       if (setting.type === "number" || setting.ui?.numberOk && !setting.ui.values?.includes(raw)) {
         if (raw === "") return setErr(null);
-        const n = Number(raw);
-        if (!Number.isFinite(n)) throw new Error("not a number");
-        if (n !== setting.value) onSave(n);
+        value = Number(raw);
+        if (!Number.isFinite(value)) throw new Error("not a number");
       } else if (setting.type === "array" || setting.type === "record" || setting.type === "object") {
-        const parsed = raw === "" ? (setting.type === "array" ? [] : {}) : JSON.parse(raw);
-        onSave(parsed);
-      } else if (raw !== String(setting.value ?? "")) {
-        onSave(raw);
+        value = raw === "" ? (setting.type === "array" ? [] : {}) : JSON.parse(raw);
+      } else value = raw;
+      const next = toText(value);
+      if (next === valueText) {
+        useCurrentValue();
+        setOpen(false);
+        return;
       }
-      setErr(null);
-      setOpen(false);
+      pending.current = next;
+      setSaving(true);
+      try {
+        if (await onSave(value) === false) return;
+        setText(next);
+        setErr(null);
+        setOpen(false);
+      } finally {
+        pending.current = null;
+        setSaving(false);
+      }
     } catch (e: any) {
       setErr(String(e?.message ?? e));
     }
@@ -139,7 +171,7 @@ export function SettingRow({
           <Toggle value={!!setting.value} onChange={onSave} label={localMessage(label)} />
         ) : setting.ui?.numberOk ? (
           <>
-            <Input aria-label={localMessage(label)} list={`choices-${setting.key}`} value={text}
+            <Input aria-label={localMessage(label)} list={`choices-${setting.key}`} value={text} readOnly={saving}
               onChange={event => setText(event.target.value)} onBlur={commitText}
               onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }}
               className="h-9 w-40 text-[13px]" />
@@ -175,16 +207,19 @@ export function SettingRow({
             <PopoverContent align="end" className="w-80 p-2">
               <Textarea
                 value={text}
+                readOnly={saving}
+                aria-label={localMessage(label)}
                 onChange={(e) => setText(e.target.value)}
                 rows={Math.min(12, Math.max(3, text.split("\n").length + 1))}
                 spellCheck={false}
                 className="resize-y font-mono text-xs leading-relaxed"
               />
               <div className="mt-1.5 flex items-center gap-2">
-                <Button size="sm" onClick={commitText} className="h-7 text-xs">
+                <Button size="sm" onClick={commitText} disabled={conflict || saving} className="h-7 text-xs">
                   {tr("apply")}
                 </Button>
                 {err && <span className="truncate text-xs text-destructive">{localMessage(err)}</span>}
+                {conflict && <Button size="sm" variant="ghost" onClick={useCurrentValue}>{tr("Use current value")}</Button>}
               </div>
             </PopoverContent>
           </Popover>
@@ -193,21 +228,27 @@ export function SettingRow({
             type="number"
             aria-label={localMessage(label)}
             value={text}
+            readOnly={saving}
             onChange={(e) => setText(e.target.value)}
             onBlur={commitText}
-            onKeyDown={(e) => e.key === "Enter" && commitText()}
+            onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
             className="h-9 w-24 max-w-full text-[13px]"
           />
         ) : (
           <Input
             aria-label={localMessage(label)}
             value={text}
+            readOnly={saving}
             onChange={(e) => setText(e.target.value)}
             onBlur={commitText}
-            onKeyDown={(e) => e.key === "Enter" && commitText()}
+            onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
             className="h-9 w-56 max-w-full text-[13px]"
           />
         )}
+        {conflict && <span role="alert" className="text-xs text-destructive">
+          {tr("This setting changed while you were editing. Your draft is still here.")}
+          {!complex && <Button size="sm" variant="ghost" onClick={useCurrentValue}>{tr("Use current value")}</Button>}
+        </span>}
         {!complex && err && <span role="alert" className="text-xs text-destructive">{localMessage(err)}</span>}
         {setting.explicit && (
           <Button

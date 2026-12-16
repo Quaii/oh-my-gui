@@ -44,7 +44,7 @@ export function Onboarding({ version, replay, onDone }: {
   const returnFocus = useRef(document.activeElement);
   const tools = usePiPresets();
   const [custom, setCustom] = useState<Feature[] | null>(null);
-  const busy = saving || permissionPending;
+  const busy = saving || permissionPending || tools.reloading;
   const last = step === steps.length - 1;
   const available = !!catalog?.count;
   const palette = APP_THEMES.find(option => option.value === theme) ?? APP_THEMES[0];
@@ -201,7 +201,11 @@ export function Onboarding({ version, replay, onDone }: {
               </div>
             </>}
           </div>
-          {error && <p className="intro-error" role="alert">{localMessage(error)}</p>}
+          {(error || (tools.loaded && tools.error)) && <div>
+            <p className="intro-error" role="alert">{localMessage(error || tools.error)}</p>
+            {tools.loaded && tools.error && <Button variant="outline" disabled={busy}
+              onClick={() => {setError(""); tools.retry();}}>{tr("Discard preset changes and reload")}</Button>}
+          </div>}
           <footer>
             {step ? <Button variant="ghost" disabled={busy} onClick={() => go(step - 1)}><ArrowLeft />{tr("Back")}</Button> :
               <Button variant="ghost" disabled={busy} onClick={replay ? cancel : () => finish("workspace", true)}>

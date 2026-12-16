@@ -1,13 +1,32 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { createHash, randomUUID } from "node:crypto";
 import { AGENT_DIR } from "./sessions.ts";
 import { responseLanguages, DEFAULT_CONTROL_CONFIG, type WebControlConfig } from "../../shared/control.ts";
 import { presets, validateFeatures } from "../../shared/presets.ts";
 
 export const CONTROL_PATH = process.env.OMP_WEB_CONTROL_PATH || path.join(AGENT_DIR, "web-control.json");
-export async function readControl(): Promise<WebControlConfig> {
-  try { return {features: [...presets.Recommended], ...validateControl(JSON.parse(await fs.readFile(CONTROL_PATH, "utf8")))}; }
-  catch (error: any) { if (error.code === "ENOENT") return {...structuredClone(DEFAULT_CONTROL_CONFIG),features:[...presets.Recommended]}; throw error; }
+async function readControlText() {
+  return fs.readFile(CONTROL_PATH, "utf8").catch(error => {
+    if (error.code !== "ENOENT") throw error;
+    return null;
+  });
+}
+function controlConfig(raw: string | null): WebControlConfig {
+  return { features: [...presets.Recommended],
+    ...(raw === null ? structuredClone(DEFAULT_CONTROL_CONFIG) : validateControl(JSON.parse(raw))) };
+}
+export async function readControl() { return controlConfig(await readControlText()); }
+export class ControlConflict extends Error {}
+export function routingRevision(routing: WebControlConfig["routing"]) {
+  return createHash("sha256").update(JSON.stringify(routing)).digest("hex");
+}
+export function featuresRevision(features: WebControlConfig["features"]) {
+  const values = validateFeatures(features ?? presets.Recommended);
+  return createHash("sha256").update(JSON.stringify(values)).digest("hex");
+}
+export function controlResponse(config: WebControlConfig) {
+  return { ...config, routingVersion: routingRevision(config.routing), featuresVersion: featuresRevision(config.features) };
 }
 export function validateControl(value: any): WebControlConfig {
   // Legacy OMP-era configs may still carry personas/defaultPersona; ignore them.
@@ -48,16 +67,29 @@ export function validateControl(value: any): WebControlConfig {
     throw Error("Choose a supported response language.");
   return { routing: r, projects, ...(value.responseLanguage ? { responseLanguage: value.responseLanguage } : {}), ...(value.features === undefined ? {} : { features: validateFeatures(value.features) }) };
 }
-export async function writeControl(value: unknown) {
-  const config = validateControl(value);
-  await fs.mkdir(path.dirname(CONTROL_PATH), { recursive: true });
-  const previous = await fs.readFile(CONTROL_PATH, "utf8").catch(error => {
-    if (error.code !== "ENOENT") throw error;
-    return null;
+let pendingControl = Promise.resolve();
+export function updateControl(change: (current: WebControlConfig) => unknown | Promise<unknown>) {
+  const operation = pendingControl.then(async () => {
+    const previous = await readControlText();
+    const current = controlConfig(previous);
+    const next = await change(current);
+    if (next === undefined) return current;
+    const config = validateControl(next);
+    const stored = { ...(previous === null ? {} : JSON.parse(previous)), ...config };
+    await fs.mkdir(path.dirname(CONTROL_PATH), { recursive: true });
+    const staging = CONTROL_PATH + "." + randomUUID() + ".tmp";
+    try {
+      await fs.writeFile(staging, JSON.stringify(stored, null, 2), { encoding: "utf8", mode: 0o600, flag: "wx" });
+      if (await readControlText() !== previous)
+        throw new ControlConflict("Settings changed on disk. Reload before saving.");
+      if (previous !== null) await fs.writeFile(CONTROL_PATH + ".bak", previous, "utf8");
+      await fs.rename(staging, CONTROL_PATH);
+    } finally { await fs.rm(staging, { force: true }); }
+    return config;
   });
-  const stored = { ...(previous === null ? {} : JSON.parse(previous)), ...config };
-  if (previous !== null) await fs.writeFile(CONTROL_PATH + ".bak", previous, "utf8");
-  await fs.writeFile(CONTROL_PATH + ".tmp", JSON.stringify(stored, null, 2), "utf8");
-  await fs.rename(CONTROL_PATH + ".tmp", CONTROL_PATH);
-  return config;
+  pendingControl = operation.then(() => undefined, () => undefined);
+  return operation;
+}
+export async function writeControl(value: unknown) {
+  return updateControl(() => value);
 }

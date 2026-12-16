@@ -34,6 +34,7 @@ async function capture(scene, width, theme, ambience) {
     reducedMotion: "reduce", extraHTTPHeaders: { "X-Scene": scene },
   });
   const panel = ["appearance", "presets", "providers"].includes(scene) ? scene : null;
+  const permissionsMenu = page.getByRole("dialog", { name: "Permissions", exact: true });
   await page.route("**/*", route => new URL(route.request().url()).origin === gallery.origin
     ? route.continue() : route.abort());
   await page.addInitScript(({ theme, ambience, scene, panel }) => {
@@ -76,8 +77,8 @@ async function capture(scene, width, theme, ambience) {
           await click('[aria-label="Open file import.ts"]');
           await page.locator(".cm-content").filter({ hasText: "parseCsv" }).waitFor();
         } else if (scene === "permissions") {
-          await click('[aria-label^="Permissions:"]');
-          await page.waitForSelector(".permission-menu");
+          await page.getByRole("button", { name: /^Permissions · / }).click();
+          await permissionsMenu.waitFor();
         }
       }
     }
@@ -88,7 +89,7 @@ async function capture(scene, width, theme, ambience) {
       await page.locator(".transcript-region > div").first().evaluate(node => node.scrollTo({ top: 0, behavior: "instant" }));
     }
     if (scene === "providers") await save(scene, page.locator(".provider-grid"), false);
-    else if (scene === "permissions") await save(scene, page.locator(".permission-menu"), false);
+    else if (scene === "permissions") await save(scene, permissionsMenu, false);
     else await save(scene);
     if (scene === "appearance") {
       await save("themes", page.locator('[data-slot="theme-selector"]'));

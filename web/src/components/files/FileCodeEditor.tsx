@@ -7,7 +7,8 @@ import {tr} from '@/lib/language';
 import {Popover,PopoverTrigger,PopoverContent} from '../ui/popover';
 import {Button} from '../ui/button';
 import {EditorView,keymap} from '@codemirror/view';
-import {EditorState,Compartment,Text} from '@codemirror/state';
+import {Annotation,EditorState,Compartment,Transaction} from '@codemirror/state';
+import {applyEditorEdits,normalizedEditorText} from '../../lib/editor-line-endings';
 import {basicSetup} from 'codemirror';
 import {HighlightStyle,syntaxHighlighting} from '@codemirror/language';
 import {tags} from '@lezer/highlight';
@@ -17,7 +18,7 @@ import {cpp} from '@codemirror/lang-cpp';
 import {css} from '@codemirror/lang-css';
 import {html} from '@codemirror/lang-html';
 import {markdown} from '@codemirror/lang-markdown';
-import {containsPath,fileName,type EditorDocument} from '../../lib/editor-session';
+import {editorRelativePath,fileName,type EditorDocument} from '../../lib/editor-session';
 function language(file:string){const ext=file.split('.').pop()?.toLowerCase();return ['js','jsx','ts','tsx','mjs'].includes(ext||'')?javascript({typescript:ext==='ts'||ext==='tsx',jsx:ext==='jsx'||ext==='tsx'}):ext==='json'?json():['c','cpp','h','hpp','cc'].includes(ext||'')?cpp():ext==='css'?css():ext==='html'?html():ext==='md'?markdown():[];}
 const syntax = {
   classic: {dark: ["#b4a5df","#a8c99b","#858990","#d8b990","#91b7d4","#b4bdc5"], light:["#6b418d","#386c32","#73767d","#845813","#275c82","#59646e"]},
@@ -43,6 +44,7 @@ type Props = {
   onSave: () => void;
 };
 const preferenceKey = "ompfe.editor.display";
+const synchronizeDocument = Annotation.define<boolean>();
 function displaySettings() {
   try {
     const saved = JSON.parse(localStorage.getItem(preferenceKey) || "{}");
@@ -53,6 +55,9 @@ function displaySettings() {
 export function FileCodeEditor({ document: doc, active, onChange, onSave, chatKey, cwd, statusHost }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
+  const originals = useRef(doc.content);
+  const savedSource = useRef(doc.savedContent);
+  savedSource.current = doc.savedContent;
   const callbacks = useRef({ onChange, onSave });
   callbacks.current = { onChange, onSave };
   const [cursor, setCursor] = useState({ line: 1, column: 1, selected: false });
@@ -65,17 +70,30 @@ export function FileCodeEditor({ document: doc, active, onChange, onSave, chatKe
     let preferences = displaySettings();
     setDisplay(preferences);
     setCursor({ line: 1, column: 1, selected: false });
+    originals.current = doc.content;
     const editor = new EditorView({
       parent: host.current,
       state: EditorState.create({
-        doc: Text.of(doc.content.split(/\r\n|\r|\n/)),
+        doc: normalizedEditorText(doc.content),
         extensions: [
           basicSetup, language(doc.path), appearance.of(theme(preferences.size, preferences.wrap)),
-          EditorState.lineSeparator.of(doc.content.includes('\r\n') ? '\r\n' : '\n'),
           EditorView.contentAttributes.of({ 'aria-label': 'Code editor: ' + fileName(doc.path) }),
           keymap.of([{ key: 'Mod-s', run: () => { callbacks.current.onSave(); return true; } }]),
           EditorView.updateListener.of(update => {
-            if (update.docChanged) callbacks.current.onChange(update.state.sliceDoc());
+            if (update.docChanged && !update.transactions.some(t => t.annotation(synchronizeDocument))) {
+              const edits: { from: number; to: number; insert: string }[] = [];
+              update.changes.iterChanges((from, to, _newFrom, _newTo, text) => {
+                edits.push({ from, to, insert: text.toString() });
+              });
+              originals.current = applyEditorEdits(originals.current, edits);
+              // CodeMirror history keeps logical line breaks. When undo/redo
+              // returns to the saved document, recover its exact original bytes.
+              if (update.transactions.some(t => t.isUserEvent("undo") || t.isUserEvent("redo")) &&
+                  normalizedEditorText(savedSource.current) === update.state.sliceDoc()) {
+                originals.current = savedSource.current;
+              }
+              callbacks.current.onChange(originals.current);
+            }
             if (update.selectionSet || update.docChanged) {
               const selection = update.state.selection.main;
               const line = update.state.doc.lineAt(selection.head);
@@ -107,8 +125,12 @@ export function FileCodeEditor({ document: doc, active, onChange, onSave, chatKe
 
   useEffect(() => {
     const editor = view.current;
-    if (editor && editor.state.sliceDoc() !== doc.content) {
-      editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: doc.content } });
+    if (!editor) return;
+    originals.current = doc.content;
+    const normalized = normalizedEditorText(doc.content);
+    if (editor.state.sliceDoc() !== normalized) {
+      editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: normalized },
+        annotations: [synchronizeDocument.of(true), Transaction.addToHistory.of(false)] });
     }
   }, [doc.content]);
   useEffect(() => {
@@ -126,8 +148,7 @@ export function FileCodeEditor({ document: doc, active, onChange, onSave, chatKe
     const { from, to } = state.selection.main;
     const text = state.sliceDoc(from, to);
     if (!text.trim() || text.length > 65536) return toast.error(tr("Select up to 65,536 characters of code."));
-    const name = containsPath(cwd, doc.path)
-      ? doc.path.slice(cwd.length).replaceAll("\\", "/").replace(/^\/+/, "") : fileName(doc.path);
+    const name = editorRelativePath(cwd, doc.path) || fileName(doc.path);
     const start = state.doc.lineAt(from).number;
     const end = state.doc.lineAt(to - 1).number;
     const label = name + " · L" + start + (end === start ? "" : "–" + end);
@@ -136,8 +157,7 @@ export function FileCodeEditor({ document: doc, active, onChange, onSave, chatKe
     else toast.error(tr("Could not attach the selection. Check your chat draft."));
   }
 
-  return <div role="tabpanel" id={'editor-' + encodeURIComponent(doc.path)} aria-label={fileName(doc.path)}
-    hidden={!active} className="file-editor-content">
+  return <div hidden={!active} className="file-editor-content">
     <div ref={host} className="h-full"/>
     {active && statusHost && createPortal(<>
       {cursor.selected && <button className="me-1 inline-flex align-middle text-primary" type="button" onClick={attach}

@@ -8,31 +8,39 @@ import { Switch } from "./ui/switch";
 import { featureKeys, features, presets, type Feature } from "../../../shared/presets";
 import type { WebControlConfig } from "../../../shared/control";
 
+type VersionedControl = WebControlConfig & { featuresVersion: string };
+
 export function usePiPresets(onApplied?:()=>void) {
   const [saved, setSaved] = useState<Feature[] | null>(null);
   const [selected, setSelected] = useState<Feature[]>([]);
+  const [featuresVersion, setFeaturesVersion] = useState("");
+  const [reloading, setReloading] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [updated, setUpdated] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
-    get<WebControlConfig>("/api/control").then(config => {
+    get<VersionedControl>("/api/control").then(config => {
       if (!active) return;
       setSelected(config.features ?? presets.Recommended);
       setSaved(config.features ?? presets.Recommended);
-    }).catch(error => { if (active) setError(error.message); });
+      setFeaturesVersion(config.featuresVersion);
+    }).catch(error => { if (active) setError(error.message); })
+      .finally(() => { if (active) setReloading(false); });
     return () => { active = false; };
   }, [attempt]);
-  const retry = () => { setError(""); setAttempt(value => value + 1); };
+  const retry = () => { setError(""); setUpdated(false); setReloading(true); setAttempt(value => value + 1); };
   const dirty = saved !== null && selected.join() !== saved.join();
   async function save() {
     if (!dirty) return;
     setBusy(true);
     setError("");
     try {
-      const result = await put<WebControlConfig>("/api/control", { features: selected });
+      if (reloading || !featuresVersion) throw Error("Reload Pi presets before saving.");
+      const result = await put<VersionedControl>("/api/control", { features: selected, featuresVersion });
       setSaved(result.features ?? []);
+      setFeaturesVersion(result.featuresVersion);
       setUpdated(true);
       onApplied?.();
     } catch (error) {
@@ -40,7 +48,7 @@ export function usePiPresets(onApplied?:()=>void) {
       throw error;
     } finally { setBusy(false); }
   }
-  return { selected, setSelected, dirty, busy, updated, save, error, retry, loaded: saved !== null };
+  return { selected, setSelected, dirty, busy: busy || reloading, reloading, updated, save, error, retry, loaded: saved !== null };
 }
 
 const groups: { title: string; keys: Feature[] }[] = [
@@ -102,7 +110,10 @@ export function PiPresets({ state, setup = false }: { state: ReturnType<typeof u
         </label>)}
       </fieldset>)}
     </div>
-    {!setup && error && <p role="alert" className="text-xs text-destructive">{localMessage(error)}</p>}
+    {!setup && error && <div className="flex flex-wrap items-center gap-2">
+      <p role="alert" className="text-xs text-destructive">{localMessage(error)}</p>
+      <Button size="sm" variant="outline" disabled={busy} onClick={state.retry}>{tr("Discard preset changes and reload")}</Button>
+    </div>}
     </div>}
   </SkeletonReveal>;
 }

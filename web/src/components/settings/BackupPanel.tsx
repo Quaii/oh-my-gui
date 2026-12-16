@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { get, post } from "@/lib/api";
-import { tr } from "@/lib/language";
+import { hasNativeInterfaceLanguage, interfaceLanguageKey, tr } from "@/lib/language";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 
 type Inventory = { directory: string; snapshots: string[]; active: boolean; schedule?: { hours: number; next: number; error?: string } };
-type Result = { scheduleId?: string; destination: string; count: number; counts: Record<string,number>; skipped: number; failed: number; preferences?: Record<string,unknown> };
+type Result = { scheduleId?: string; destination: string; count: number; counts: Record<string,number>; skipped: number; failed: number; foreignLayoutSessions?: number; preferences?: Record<string,unknown> };
 import { backupPreferences, keys } from "@/lib/backup-preferences";
 const labels: Record<string,string> = { sessions: "Saved chats", settings: "Pi settings and instructions", prompts: "Prompts", skills: "Skills", interface: "Interface preferences and profiles" };
 const endpoint = "/api/backups";
@@ -54,13 +54,20 @@ export function BackupPanel() {
       if (action === "stop") setResult(tr("Scheduled backups stopped."));
       else if (action === "restore") {
         let restored = 0;
+        let keptNativeLanguage = false;
         for (const key of keys) {
           const value = response.preferences?.[key];
-          if (typeof value !== "string" || localStorage.getItem(key) !== null) continue;
+          if (typeof value !== "string") continue;
+          if (key === interfaceLanguageKey && await hasNativeInterfaceLanguage()) {
+            keptNativeLanguage = true;
+            continue;
+          }
+          if (localStorage.getItem(key) !== null) continue;
           try { localStorage.setItem(key,value); restored++; } catch { response.failed++; }
         }
         setResult([tr("Files restored") + " · " + response.count, tr("Preferences restored") + " · " + restored,
           tr("Skipped") + " · " + response.skipped, tr("Failed") + " · " + response.failed,
+          ...(keptNativeLanguage ? [tr("Existing desktop interface language kept.")] : []),
           tr("Restart the app to load restored data.")].join("\n"));
       } else setResult(tr(create ? "Backup saved" : "Recovered to a separate folder") + " · " + response.count + " " + tr("files") + "\n" + response.destination);
       await refresh();
@@ -110,6 +117,11 @@ export function BackupPanel() {
         placeholder={tr("Confirm passphrase")} aria-label={tr("Confirm passphrase")} onChange={event => setConfirm(event.target.value)}/>}
       {preview && <fieldset className="grid gap-2 rounded-xl bg-secondary p-3" disabled={busy}>
         <p>{tr("Restore missing files only. Select data from a trusted snapshot. Settings and skills can change how Pi runs.")}</p>
+        <p className="text-xs">{tr("Preview checks the passphrase, archive index, and file sizes. File contents are verified when you restore or extract.")}</p>
+        {!!preview.foreignLayoutSessions && <p className="text-xs">
+          {tr("Saved chats in a different session directory layout:")} {preview.foreignLayoutSessions}.{" "}
+          {tr("Choose Extract to folder to recover these chats separately.")}
+        </p>}
         {Object.entries(preview.counts).map(([id,count]) => <label key={id} className="flex justify-between gap-2">
           {tr(labels[id])} · {count}
           <input type="checkbox" checked={groups.includes(id)} onChange={e => setGroups(e.target.checked ? [...groups,id] : groups.filter(g => g !== id))}/>

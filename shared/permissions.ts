@@ -75,7 +75,7 @@ export function toggleToolSelection(selection: unknown, name: string, on: boolea
     const kept = list.filter(entry => entry !== `+${name}` && entry !== `-${name}`);
     return [...kept, `${on ? '+' : '-'}${name}`];
   }
-  const base = list.length ? list : [...DEFAULT_TOOLS];
+  const base = Array.isArray(selection) ? list : [...DEFAULT_TOOLS];
   const set = new Set(base);
   if (on) set.add(name); else set.delete(name);
   return [...set];

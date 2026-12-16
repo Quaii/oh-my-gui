@@ -10,6 +10,7 @@ import { invalidateSettings } from "./settings.ts";
 import { packageMatches, type GalleryPackage, type GalleryPage } from "../../shared/marketplace.ts";
 import { availableVersions, packageDependencies, catalogRelease, verifyInstall } from "./marketplace.ts";
 import { invalidateSkills } from "./skills.ts";
+import { ConfigConflict, observedBytes, opaqueVersion, replaceObservedFile } from "./versioned-file.ts";
 
 const sdkPeers = new Set(["@earendil-works/pi-coding-agent", "@earendil-works/pi-ai", "@earendil-works/pi-agent-core", "@earendil-works/pi-tui"]);
 type Deps = ReturnType<typeof packageDependencies>;
@@ -228,34 +229,39 @@ export function packageAction(body: any, cwd: string): Promise<PackageActionResu
 const CONFIG_NAMES = new Set(["config.json", "pi.config.json", "settings.json"]);
 
 /** Guarded read/write of a package's own config file inside its installed root. */
-export async function packageConfig(cwd: string, source: string, scope: "user" | "project", text?: string) {
-  const manager = managerFor(cwd, scope);
-  const installedPath = manager.getInstalledPath(validateSource(source), scope);
-  if (!installedPath) throw new Error("This package is not installed in the selected scope.");
-  const root = await fs.realpath(installedPath);
-  const candidates = [...CONFIG_NAMES].map(name => path.join(root, name));
-  let file: string | null = null;
-  for (const candidate of candidates) {
-    const stat = await fs.lstat(candidate).catch(() => null);
-    if (stat?.isFile()) { file = candidate; break; }
-  }
-  if (!file) {
-    if (text === undefined) return { path: null, exists: false, text: "" };
-    file = path.join(root, "config.json");
-  }
-  const real = await fs.realpath(file).catch(() => file);
-  const relative = path.relative(root, real);
-  if (relative.startsWith("..") || path.isAbsolute(relative)) throw new Error("Config file is outside the package root");
-  if (text !== undefined) {
+export function packageConfig(cwd: string, source: string, scope: "user" | "project", text?: string, version?: string) {
+  const run = async () => {
+    const manager = managerFor(cwd, scope);
+    const installedPath = manager.getInstalledPath(validateSource(source), scope);
+    if (!installedPath) throw new Error("This package is not installed in the selected scope.");
+    const root = await fs.realpath(installedPath);
+    if (!(await fs.stat(root)).isDirectory()) {
+      if (text !== undefined) throw Error("This single-file extension does not have a package config.");
+      return { path: null, exists: false, text: "", version: opaqueVersion(root, null) };
+    }
+    let file: string | null = null;
+    for (const name of CONFIG_NAMES) {
+      const candidate = path.join(root, name);
+      const stat = await fs.lstat(candidate).catch(error => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+      if (stat?.isFile()) { file = candidate; break; }
+    }
+    const identity = JSON.stringify([root, file]);
+    const before = file ? await observedBytes(file) : null;
+    const currentVersion = opaqueVersion(identity, before);
+    if (text === undefined)
+      return { path: file, exists: before !== null, text: before?.toString("utf8") ?? "", version: currentVersion };
+    if (version !== currentVersion) throw new ConfigConflict();
     if (Buffer.byteLength(text) > 512_000) throw new Error("Config file is too large");
     try { JSON.parse(text); } catch (error: any) { throw new Error(`Config is not valid JSON: ${error.message}`); }
-    await fs.copyFile(file, file + ".bak").catch(() => {});
-    await fs.writeFile(file + ".tmp", text, "utf8");
-    await fs.rename(file + ".tmp", file);
+    const destination = file ?? path.join(root, "config.json");
+    await replaceObservedFile(destination, before, text);
     invalidateSettings();
-  }
-  const content = await fs.readFile(file, "utf8").catch(error => { if (error.code === "ENOENT") return ""; throw error; });
-  return { path: file, exists: true, text: content };
+    return { path: destination, exists: true, text, version: opaqueVersion(JSON.stringify([root, destination]), text) };
+  };
+  return text === undefined ? run() : serialized(run);
 }
 
 /**

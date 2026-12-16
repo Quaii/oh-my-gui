@@ -1,3 +1,4 @@
+import { requiresRawNumbers, unsafeJsonNumber } from "../../../shared/json-number-precision.ts";
 import { localMessage, useLanguage, tr } from "@/lib/language";
 import {LanguagePicker, ResponseLanguagePicker} from "../components/LanguagePicker";
 import {ShortcutSettings} from "../components/WorkspaceCommands";
@@ -100,7 +101,8 @@ export interface SettingsPageProps {
   thinkingLevels: string[];
   config: any;
   onConfigSaved: (c: any) => void;
-  onSend: (text: string) => void;
+  onSuggestionRoleSaved?: (value: string | null) => void;
+  onRunCommand: (text: string) => void;
   flags: string[];
   setFlags: (f: string[]) => void;
   onRestart: () => void;
@@ -116,7 +118,7 @@ const noRuntimeAction = () => {};
 const appearancePreviewProps: SettingsPageProps = {
   onBack: noRuntimeAction, sidebarCollapsed: false, onToggleSidebar: noRuntimeAction,
   chat: { key: null, loaded: false }, thinkingLevels: [], config: null,
-  onConfigSaved: noRuntimeAction, onSend: noRuntimeAction, flags: [], setFlags: noRuntimeAction,
+  onConfigSaved: noRuntimeAction, onRunCommand: noRuntimeAction, flags: [], setFlags: noRuntimeAction,
   onRestart: noRuntimeAction, info: null, onRefreshState: noRuntimeAction, onRefreshModels: noRuntimeAction,
   chatModels: [], hiddenChatModels: [], onChatModelsVisibilityChange: noRuntimeAction,
 };
@@ -125,7 +127,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
   useLanguage();
   const preview = "appearancePreview" in input;
   const props = preview ? appearancePreviewProps : input;
-  const { onBack, sidebarCollapsed, onToggleSidebar, chat, config, onConfigSaved, onSend, flags, setFlags, onRestart, info, onRefreshState, onRefreshModels } = props;
+  const { onBack, sidebarCollapsed, onToggleSidebar, chat, config, onConfigSaved, onRunCommand, flags, setFlags, onRestart, info, onRefreshState, onRefreshModels } = props;
 
   const contentRef=useRef<HTMLDivElement>(null);
   const [selectedPanel,setPanel]=useState<PanelId>(() => preview ? "appearance" : savedSettingsPanel());
@@ -163,9 +165,11 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
   const [savingCfg, setSavingCfg] = useState(false);
 
   useEffect(() => {
-    if (raw !== (cfg?.text ?? "")) return;
+    // Bootstrap may arrive after the raw editor has already loaded its own
+    // version. Never replace that fresher snapshot with the general workspace copy.
+    if (!config || cfg?.revision || raw !== (cfg?.text ?? "")) return;
     setCfg(config);
-    setRaw(config?.text ?? "");
+    setRaw(config.text ?? "");
   }, [config]);
 
   useEffect(() => {
@@ -242,19 +246,38 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
   const save = useCallback(async (key: string, value: unknown) => {
     setErr(null);
     try {
-      const result = await saveSetting(key, value);
+      const isSuggestion = key === "modelRoles.smol";
+      const result = isSuggestion && value === null ? await resetSetting(key) : await saveSetting(key, value);
       if (!result.ok) throw new Error(result.message);
-      setPayload(current => current && ({ ...current, settings: current.settings.map(setting =>
-        setting.key === key ? { ...setting, value, explicit: true } : setting
-      ) }));
+      setPayload(current => {
+        if (!current) return current;
+        if (isSuggestion && value === null) return { ...current, settings: current.settings.filter(setting => setting.key !== key) };
+        if (isSuggestion && !current.settings.some(setting => setting.key === key)) return {
+          ...current, settings: [...current.settings, { key, type: "string", description: "", value, explicit: true }],
+        };
+        return { ...current, settings: current.settings.map(setting =>
+          setting.key === key ? { ...setting, value, explicit: true } : setting) };
+      });
+      if (isSuggestion) props.onSuggestionRoleSaved?.(typeof value === "string" ? value : null);
       setNote(null);
       return true;
     } catch (error) {
       setErr(error instanceof Error ? error.message : String(error));
-      // Reset the local draft of just the failed control.
-      setPayload(current => current && ({ ...current, settings: current.settings.map(setting =>
-        setting.key === key ? { ...setting } : setting
-      ) }));
+      // Keep the draft in the control so the user can correct or copy it.
+      return false;
+    }
+  }, [props.onSuggestionRoleSaved]);
+
+  const saveSkillMode = useCallback(async (name: string, disabled: boolean) => {
+    setErr(null);
+    try {
+      const { key, value, explicit } = await post<{ key: string; value: string[]; explicit: boolean }>(
+        "/api/settings/skill-disabled", { name, disabled });
+      setPayload(current => current && { ...current, settings: current.settings.map(setting =>
+        setting.key === key ? { ...setting, value, explicit } : setting) });
+      return true;
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : String(error));
       return false;
     }
   }, []);
@@ -389,9 +412,9 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
             ) : panel === "usage" ? (<UsagePanel title={current} description={pageDescription} />
             ) : panel === "routing" ? (<RoutingPanel chatKey={chat.loaded ? chat.key : null} />
             ) : panel === "extensions" ? (<ExtensionsPanel openInstalled={destination === "Installed packages" && !searching} onPresets={() => selectPanel("presets")} onCount={setPackageCount} cwd={info?.cwd || ""} projectPath={info?.projectPath} onRestart={onRestart} />
-            ) : panel === "context-files" ? (<ContextFilesPanel flags={flags} setFlags={next=>{setFlags(next);setFlagDraft(formatLaunchArgs(next))}} cwd={info?.cwd || ""} onRestart={onRestart} chatKey={chat.loaded ? chat.key : null} />
+            ) : panel === "context-files" ? (<ContextFilesPanel key={info?.cwd || ""} flags={flags} setFlags={next=>{setFlags(next);setFlagDraft(formatLaunchArgs(next))}} cwd={info?.cwd || ""} onRestart={onRestart} chatKey={chat.loaded ? chat.key : null} />
             ) : panel === "capabilities" ? (<CapabilitiesPanel chatKey={chat.loaded ? chat.key : null} />
-            ) : panel === "models" ? (<div className="settings-stack"><ChatModelVisibility models={props.chatModels} providers={providers} connect={() => selectPanel("providers")} hidden={props.hiddenChatModels} onChange={props.onChatModelsVisibilityChange}/><ProjectModels models={props.chatModels} cwd={info?.projectPath}/><ModelRolesPanel settingsLoading={loading && !payload} models={props.chatModels} settings={settings} onSave={save} /><ConfigList settings={tabSettings.filter(s=>s.key!=="modelRoles")} onSave={save} onReset={reset} /></div>
+            ) : panel === "models" ? (<div className="settings-stack"><ChatModelVisibility models={props.chatModels} providers={providers} connect={() => selectPanel("providers")} hidden={props.hiddenChatModels} onChange={props.onChatModelsVisibilityChange}/><ProjectModels models={props.chatModels} cwd={info?.projectPath}/><ModelRolesPanel settingsLoading={loading && !payload} models={props.chatModels} settings={settings} onSave={save} /><ConfigList settings={tabSettings.filter(s=>s.key!=="modelRoles" && s.key!=="modelRoles.smol")} onSave={save} onReset={reset} /></div>
             ) : panel === "notifications" ? (<div className="settings-stack">
               <section className="settings-card settings-card-row">
                 <label className="settings-heading-title" htmlFor="interface-language">{tr("Interface language")}</label>
@@ -429,7 +452,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
             ) : panel === "tools" ? (
               <ToolsPanel settingsLoading={loading && !payload} settings={settings} chatKey={chat.loaded ? chat.key : null} onSave={save} onReset={reset} />
             ) : panel === "skills" ? (
-              <SkillsPanel cwd={info?.cwd ?? ""} chatKey={chat.loaded ? chat.key : null} settingsLoading={loading && !payload} settings={settings} onSave={save} onReset={reset} />
+              <SkillsPanel cwd={info?.cwd ?? ""} chatKey={chat.loaded ? chat.key : null} settingsLoading={loading && !payload} settings={settings} onSave={save} onReset={reset} onSaveSkillMode={saveSkillMode} />
             ) : panel === "mcp" ? (
               <McpPanel key={chat.state?.sessionId ?? "pending"} chatKey={chat.key} sessionId={chat.state?.sessionId} cwd={info?.cwd ?? ""} projectPath={info?.projectPath} onRestart={onRestart} />
             ) : panel === "commands" ? (
@@ -438,10 +461,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
                 settings={settings}
                 onSave={save}
                 onReset={reset}
-                onRun={(name) => {
-                  onBack();
-                  onSend(`/${name} `);
-                }}
+                onRun={(name) => onRunCommand(`/${name} `)}
               />
             ) : panel === "all" ? (
               <div className="settings-stack">
@@ -626,6 +646,8 @@ function ProvidersPanel({
   );
 }
 
+const rawNumberNotice = "This number can’t be safely written by the form. Use JSON to preserve its precision.";
+
 function RawConfigPanel({
   cfg,
   raw,
@@ -648,12 +670,20 @@ function RawConfigPanel({
   const [mode, setMode] = useState<"form" | "json">("form");
   const [discard, setDiscard] = useState(false);
   useEffect(() => setDiscard(false), [raw]);
-  let draft: any;
-  try {
-    draft = raw.trim() ? JSON.parse(raw) : {};
-    if (!draft || Array.isArray(draft) || typeof draft !== "object") draft = null;
-  } catch { draft = null; }
+  const { draft, rawNumbers } = useMemo(() => {
+    try {
+      const value = raw.trim() ? JSON.parse(raw) : {};
+      if (value && !Array.isArray(value) && typeof value === "object") {
+        return { draft: value, rawNumbers: requiresRawNumbers(raw) };
+      }
+    } catch { /* Invalid drafts can still be repaired in the JSON editor. */ }
+    return { draft: null, rawNumbers: false };
+  }, [raw]);
+  // When the user repairs a number in JSON, stay in that editor instead of
+  // switching back to Form as soon as the draft happens to be safe again.
+  useEffect(() => { if (rawNumbers) setMode("json"); }, [rawNumbers]);
   async function saveConfig(next: { text?: string; data?: any }) {
+    if (rawNumbers && next.text === undefined) return;
     setSaving(true);
     onErr(null);
     try {
@@ -673,13 +703,13 @@ function RawConfigPanel({
         <span className="truncate font-mono text-xs text-muted-foreground">{cfg?.path}</span>
         <ToggleGroup
           type="single"
-          value={mode}
-          onValueChange={(v) => v && setMode(v as "form" | "json")}
+          value={rawNumbers ? "json" : mode}
+          onValueChange={(v) => v && !rawNumbers && setMode(v as "form" | "json")}
           variant="outline"
           size="sm"
           className="ml-auto"
         >
-          <ToggleGroupItem value="form" className="px-2 text-xs">
+          <ToggleGroupItem value="form" disabled={rawNumbers} className="px-2 text-xs">
             {tr("form")}
           </ToggleGroupItem>
           <ToggleGroupItem value="json" className="px-2 text-xs">
@@ -687,9 +717,11 @@ function RawConfigPanel({
           </ToggleGroupItem>
         </ToggleGroup>
       </div>
-      {mode === "json" || !draft ? (
+      {rawNumbers && <p role="status" className="text-xs text-muted-foreground">{tr(rawNumberNotice)}</p>}
+      {mode === "json" || rawNumbers || !draft ? (
         <>
           <Textarea
+            aria-label={tr("Settings JSON")}
             value={raw}
             disabled={saving}
             onChange={(e) => setRaw(e.target.value)}
@@ -774,9 +806,16 @@ function AboutPanel() {
 
 function ConfigTree({ value, onChange, path = "" }: { value: any; onChange: (v: any) => void; path?: string }) {
   if (value === null || typeof value !== "object") {
-    return <PrimitiveInput value={value} onChange={onChange} />;
+    return <PrimitiveInput label={path || tr("Value")} value={value} onChange={onChange} />;
   }
   const isArray = Array.isArray(value);
+  const replace = (key: string, next: unknown) =>
+    onChange(isArray ? value.map((item, index) => String(index) === key ? next : item) : { ...value, [key]: next });
+  const remove = (key: string) => {
+    if (isArray) onChange(value.filter((_, index) => String(index) !== key));
+    else onChange(Object.fromEntries(Object.entries(value).filter(([name]) => name !== key)));
+  };
+  const pathFor = (key: string) => path ? (isArray ? `${path}[${key}]` : `${path}.${key}`) : key;
   return (
     <div className={`space-y-1.5 ${path ? "border-l border-border pl-3" : ""}`}>
       {Object.entries(value).map(([k, v]) => (
@@ -789,11 +828,8 @@ function ConfigTree({ value, onChange, path = "" }: { value: any; onChange: (v: 
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => {
-                const next = { ...value };
-                delete next[k];
-                onChange(next);
-              }}
+              aria-label={tr("Remove") + " " + pathFor(k)}
+              onClick={() => remove(k)}
               className="ml-auto h-6 px-1.5 text-xs font-normal text-muted-foreground hover:text-destructive"
             >
               {tr("remove")}
@@ -801,9 +837,9 @@ function ConfigTree({ value, onChange, path = "" }: { value: any; onChange: (v: 
           </div>
           <div className="mt-1.5">
             {v !== null && typeof v === "object" ? (
-              <ConfigTree value={v} path={`${path}.${k}`} onChange={(nv) => onChange({ ...value, [k]: nv })} />
+              <ConfigTree value={v} path={pathFor(k)} onChange={(nv) => replace(k, nv)} />
             ) : (
-              <PrimitiveInput value={v} onChange={(nv) => onChange({ ...value, [k]: nv })} />
+              <PrimitiveInput label={pathFor(k)} value={v} onChange={(nv) => replace(k, nv)} />
             )}
           </div>
         </div>
@@ -812,24 +848,28 @@ function ConfigTree({ value, onChange, path = "" }: { value: any; onChange: (v: 
         variant="outline"
         size="sm"
         onClick={() => {
-          const key = prompt("New key name");
-          if (!key) return;
-          onChange({ ...value, [key]: isArray ? [] : "" });
+          if (isArray) { onChange([...value, ""]); return; }
+          const key = prompt(tr("New key name"));
+          if (!key || Object.hasOwn(value, key)) return;
+          onChange({ ...value, [key]: "" });
         }}
         className="h-7 border-dashed text-xs font-normal"
       >
-        {tr("+ add key")}
+        {tr(isArray ? "+ add item" : "+ add key")}
       </Button>
     </div>
   );
 }
 
-function PrimitiveInput({ value, onChange }: { value: any; onChange: (v: any) => void }) {
+function PrimitiveInput({ label, value, onChange }: { label: string; value: any; onChange: (v: any) => void }) {
+  const [unsafe, setUnsafe] = useState(false);
   if (typeof value === "boolean") {
     return (
       <Button
         variant={value ? "default" : "outline"}
         size="sm"
+        aria-label={label}
+        aria-pressed={value}
         onClick={() => onChange(!value)}
         className="h-6 px-2 text-xs font-mono"
       >
@@ -839,26 +879,27 @@ function PrimitiveInput({ value, onChange }: { value: any; onChange: (v: any) =>
   }
   if (typeof value === "number") {
     return (
-      <Input
-        type="number"
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="h-7 w-40 font-mono text-[12px]"
-      />
-    );
-  }
-  if (Array.isArray(value)) {
-    return (
-      <Textarea
-        value={value.map((v) => (typeof v === "string" ? v : JSON.stringify(v))).join("\n")}
-        onChange={(e) => onChange(e.target.value.split("\n").filter(Boolean))}
-        rows={Math.min(6, Math.max(2, value.length))}
-        className="resize-y font-mono text-[12px]"
-      />
+      <>
+        <Input
+          aria-label={label}
+          aria-invalid={unsafe || undefined}
+          type="number"
+          value={value}
+          onChange={(e) => {
+            const text = e.target.value;
+            const rejected = e.target.validity.badInput || (!!text && unsafeJsonNumber(text));
+            setUnsafe(rejected);
+            if (!rejected) onChange(Number(text));
+          }}
+          className="h-7 w-40 font-mono text-[12px]"
+        />
+        {unsafe && <p role="alert" className="mt-1 text-xs text-destructive">{tr(rawNumberNotice)}</p>}
+      </>
     );
   }
   return (
     <Input
+      aria-label={label}
       value={value ?? ""}
       onChange={(e) => onChange(e.target.value)}
       className="h-7 font-mono text-[12px]"

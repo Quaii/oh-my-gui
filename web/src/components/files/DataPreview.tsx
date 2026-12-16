@@ -1,39 +1,8 @@
 import { useMemo, useState } from "react";
 import { tr } from "@/lib/language";
 import { Input } from "../ui/input";
+import { parsePreviewRows } from "../../lib/data-preview";
 
-function parseRows(source: string, separator: string) {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = "";
-  let quoted = false;
-  let cells = 0;
-  let truncated = false;
-  for (let i = 0; i <= source.length; i++) {
-    if (rows.length >= 500 || cells >= 12000 || row.length >= 128) {
-      truncated = true;
-      break;
-    }
-    const ch = source[i];
-    if (quoted) {
-      if (ch === undefined) throw Error("Unclosed quote");
-      if (ch !== '"') field += ch;
-      else if (source[i+1] === '"') {field += ch; i++;}
-      else quoted = false;
-    } else if (ch === '"' && !field) quoted = true;
-    else if (ch === separator || ch === "\r" || ch === "\n" || ch === undefined) {
-      if (ch === undefined && !field && !row.length) break;
-      row.push(field);
-      field = "";
-      cells++;
-      if (ch === separator) continue;
-      if (ch === "\r" && source[i+1] === "\n") i++;
-      rows.push(row);
-      row = [];
-    } else field += ch;
-  }
-  return { rows, truncated };
-}
 
 function parse(source: string, format: string) {
   if (source.length > 1024 * 1024) return;
@@ -55,7 +24,7 @@ function parse(source: string, format: string) {
       });
       return {pretty};
     }
-    return parseRows(input, format === "tsv" ? "\t" : ",");
+    return parsePreviewRows(input, format === "tsv" ? "\t" : ",");
   } catch { return; }
 }
 

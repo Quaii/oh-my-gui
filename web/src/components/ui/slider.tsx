@@ -10,6 +10,9 @@ function Slider({
   value,
   min = 0,
   max = 100,
+  "aria-label": label,
+  "aria-labelledby": labelledBy,
+  "aria-valuetext": valueText,
   ...props
 }: React.ComponentProps<typeof SliderPrimitive.Root>) {
   const _values = React.useMemo(
@@ -50,8 +53,9 @@ function Slider({
       </SliderPrimitive.Track>
       {Array.from({ length: _values.length }, (_, index) => (
         <SliderPrimitive.Thumb
-          aria-label={props["aria-label"]}
-          aria-labelledby={props["aria-labelledby"]}
+          aria-label={label}
+          aria-labelledby={labelledBy}
+          aria-valuetext={valueText}
           data-slot="slider-thumb"
           key={index}
           className="block size-4 shrink-0 rounded-full border-0 bg-primary shadow-sm ring-ring/50 transition-[color,box-shadow] hover:ring-4 focus-visible:ring-4 focus-visible:outline-hidden disabled:pointer-events-none disabled:opacity-50"

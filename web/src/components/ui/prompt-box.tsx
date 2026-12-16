@@ -502,6 +502,10 @@ function PromptBox({
 
                 {trailingActions}
                 <div className="relative flex size-9 shrink-0 items-center justify-center">
+                    {charging && <span aria-hidden="true" data-slot="prompt-box-effort-compact"
+                      className="pointer-events-none absolute bottom-full right-0 z-10 mb-1 whitespace-nowrap rounded-md border bg-popover px-2 py-1 text-xs font-medium text-popover-foreground xl:hidden">
+                        {effort.label}
+                    </span>}
                     <AnimatePresence>
                         {streaming && (
                             <motion.span

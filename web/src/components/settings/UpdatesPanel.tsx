@@ -91,6 +91,9 @@ export default function UpdatesPanel() {
                 </Button>
               )}
             </div>
+            {updates.status?.preferencesWarning && (
+              <p role="status" className="mt-2 text-sm text-muted-foreground">{tr(updates.status.preferencesWarning)}</p>
+            )}
             <Notice error={updates.error} />
           </>
         ) : (

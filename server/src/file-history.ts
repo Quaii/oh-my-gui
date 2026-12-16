@@ -6,7 +6,7 @@ import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { JobReceipt } from "../../shared/session-tools.ts";
-import type { SessionManager } from "@earendil-works/pi-coding-agent";
+import { withFileMutationQueue, type SessionManager } from "@earendil-works/pi-coding-agent";
 import { readEditorFile, saveEditorFile } from "./editor.ts";
 
 type FileState = Awaited<ReturnType<typeof readEditorFile>>;
@@ -217,6 +217,7 @@ export class FileHistory {
   private session: string;
   private persistent: boolean;
   private pending = new Map<string, Capture>();
+  private restoredPendingCleanup = new Set<string>();
   readonly checks = new Map<string, { file: string; messages: string[]; version: string }>();
   notice = "";
 
@@ -249,8 +250,17 @@ export class FileHistory {
 
   list() {
     if (!this.persistent) return [];
-    return this.use(db => db.prepare(`SELECT id, file, before IS NULL AS added, created, (SELECT turn FROM gui_turn_files WHERE checkpoint=history.id) AS turn FROM history
-      WHERE session=? AND root=? ORDER BY rowid DESC`).all(this.session, this.root));
+    return this.use(db => {
+      if (this.restoredPendingCleanup.size) {
+        const remove = db.prepare("DELETE FROM history WHERE id=? AND session=? AND root=?");
+        for (const id of this.restoredPendingCleanup) {
+          remove.run(id, this.session, this.root);
+          this.restoredPendingCleanup.delete(id);
+        }
+      }
+      return db.prepare(`SELECT id, file, before IS NULL AS added, created, (SELECT turn FROM gui_turn_files WHERE checkpoint=history.id) AS turn FROM history
+        WHERE session=? AND root=? ORDER BY rowid DESC`).all(this.session, this.root);
+    });
   }
 
   async capture(id: string, requested: string) {
@@ -308,6 +318,7 @@ export class FileHistory {
 
   private async checkpoint(id: string) {
     if (!this.persistent) throw new Error("File history is disabled.");
+    if (this.restoredPendingCleanup.has(id)) throw Error("This checkpoint was already restored. Refresh the list.");
     const entry = this.use(db => db.prepare(`SELECT * FROM history AS h WHERE session=? AND root=? AND id=?
       AND NOT EXISTS (SELECT 1 FROM history newer WHERE newer.session=h.session AND newer.root=h.root
         AND newer.file=h.file AND newer.rowid>h.rowid)`)
@@ -321,6 +332,7 @@ export class FileHistory {
 
   async reviewTurn(turn: string, preview = true) {
     if (!this.persistent) throw Error("File history is disabled.");
+    if (this.restoredPendingCleanup.size) throw Error("Refresh the checkpoint list before reviewing an undo.");
     const { info, rows } = this.use(db => ({
       info: db.prepare("SELECT changes, untracked, started FROM gui_turns WHERE id=? AND session=? AND root=? AND active=0")
         .get(turn, this.session, this.root),
@@ -375,14 +387,21 @@ export class FileHistory {
         const backup = path.join(path.dirname(current.path), ".omp-undo-" + randomUUID());
         const step: (typeof plan)[number] = { current, backup };
         plan.push(step);
-        const { mode } = await fs.lstat(current.path);
+        const { mode, uid, gid } = await fs.lstat(current.path);
         const staged = backup + ".new";
-        const handle = await fs.open(staged, "wx", mode & 0o777);
+        const handle = await fs.open(staged, "wx", process.platform === "win32" ? mode & 0o777 : 0o600);
         step.staged = staged;
         try {
           if (first.before !== null) {
             step.version = createHash("sha256").update(first.before).digest("hex");
             await handle.writeFile(first.before, "utf8");
+            if (process.platform !== "win32") {
+              // Restore ordinary permissions on the original owner/group, not
+              // those inherited by the replacement inode or masked by umask.
+              const stagedStat = await handle.stat();
+              if (stagedStat.uid !== uid || stagedStat.gid !== gid) await handle.chown(uid, gid);
+              await handle.chmod(mode & 0o777);
+            }
           }
         } finally { await handle.close(); }
         // Verify hard link support before moving any originals. An exclusive
@@ -465,13 +484,30 @@ export class FileHistory {
     const { entry, root, current } = await this.checkpoint(id);
     const owner = activeEdits.get(this.editKey(entry.file));
     if (owner && owner !== this) throw Error("Another chat is editing this file.");
+    const committed = () => {
+      this.checks.delete(entry.file);
+      try {
+        this.use(db => db.prepare("DELETE FROM history WHERE id=? AND session=? AND root=?").run(id, this.session, this.root));
+        return true;
+      } catch {
+        // The disk operation succeeded. A later list request can retry metadata cleanup only.
+        this.restoredPendingCleanup.add(id);
+        return false;
+      }
+    };
     if (entry.before === null) {
-      // Only remove a file newly created by the original write, with its exact recorded content.
-      await fs.unlink(current.path);
-    } else {
-      await saveEditorFile([root], current.path, entry.before, entry.version);
+      // A GUI save or Pi tool must not overtake validation of the file being removed.
+      return withFileMutationQueue(current.path, async () => {
+        const latest = await this.checkpoint(id);
+        if (latest.current.path !== current.path || latest.entry.before !== null)
+          throw Error("The file changed on disk. Review the checkpoint before undoing it.");
+        const editing = activeEdits.get(this.editKey(latest.entry.file));
+        if (editing && editing !== this) throw Error("Another chat is editing this file.");
+        await fs.unlink(latest.current.path);
+        return committed();
+      });
     }
-    this.use(db => db.prepare("DELETE FROM history WHERE id=?").run(id));
-    this.checks.delete(entry.file);
+    await saveEditorFile([root], current.path, entry.before, entry.version);
+    return committed();
   }
 }

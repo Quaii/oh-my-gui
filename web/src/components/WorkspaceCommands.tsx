@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { TerminalOwner } from "../../../shared/terminal";
 import { FolderPlus, MessageSquare, Settings2, SquareTerminal } from "lucide-react";
 import { api } from "../lib/api";
@@ -167,6 +167,7 @@ type Props = {
 };
 
 export function WorkspaceCommands(props: Props) {
+  const opener = useRef<HTMLElement | null>(null);
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const bindings = useBindings();
@@ -191,6 +192,7 @@ export function WorkspaceCommands(props: Props) {
   }, [open, search]);
   function launch() {
     if (document.documentElement.dataset.desktopSetup === "true" || document.querySelector('[aria-modal="true"], [role="dialog"][data-state="open"]')) return;
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setSearch("");
     setOpen(true);
   }
@@ -220,12 +222,17 @@ export function WorkspaceCommands(props: Props) {
     return () => { controller.abort(); setOwners([]); };
   }, [open]);
   if (!open) return null;
-  const choose = (run: () => void) => () => { setOpen(false); run(); };
+  const choose = (run: () => void) => () => { opener.current = null; setOpen(false); run(); };
   const query = search.trim().toLowerCase();
   const matches = (title: string) => query.split(/\s+/).every(word => title.toLowerCase().includes(word));
   const planLabel = tr(props.planning ? "Exit plan mode" : "Start plan mode");
   return <Dialog open onOpenChange={setOpen}>
-    <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-xl">
+    <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-xl" onCloseAutoFocus={event => {
+      event.preventDefault();
+      const target = opener.current;
+      opener.current = null;
+      if (target?.isConnected && target.getClientRects().length) target.focus({ preventScroll: true });
+    }}>
       <DialogTitle className="sr-only">{tr("Command palette")}</DialogTitle>
       <DialogDescription className="sr-only">{tr("Search actions, chats, projects and settings.")}</DialogDescription>
       <Command shouldFilter={false}>

@@ -73,6 +73,7 @@ function sample(url) {
       usingOAuth: false, loginLabel: login || name, extension: false,
     })) };
     case "/api/permissions": return { trust: { stored: true, default: "ask", requiresDecision: false } };
+    case "/api/activity": return { schedules: [], objectives: [], events: [], runs: [] };
     case "/api/bootstrap": return { cwd: atlas, sessions, allSessions: sessions, control: { projects } };
     case "/api/sessions/running": return { paths: [sessions[1].path] };
     case "/api/overview": return { work: sessions.slice(0, 2).map((session, i) => ({ session, running: i === 1 })) };

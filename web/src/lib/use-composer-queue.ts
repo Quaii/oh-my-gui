@@ -1,3 +1,4 @@
+import { api } from "./api";
 import { useQueueOwnership } from "./queue-ownership";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { StaleDelivery, QueueFailure, moveQueuedDraft, reorderQueuedDrafts, type DraftImage, type QueuedDraft } from "./composer-queue";
@@ -50,18 +51,50 @@ export function beginSubmission(owner: string, item: QueuedDraft, persist: boole
   return Object.assign(release, { saved });
 }
 let queuedDrafts = 0;
+const unflushedDraftText = new Set<string>();
+export function rememberUnflushedDraft(key: string, dirty: boolean) {
+  if (dirty && !deletedDraft(key)) unflushedDraftText.add(key);
+  else unflushedDraftText.delete(key);
+}
+export function hasUnflushedDraftText(key?: string) {
+  return key === undefined ? unflushedDraftText.size > 0 : unflushedDraftText.has(key);
+}
 const attachments = new Map<string, DraftImage[]>();
 export type DraftContext = { label: string; text: string };
 const contextAttachments = new Map<string, DraftContext[]>();
-export function draftContextFor(key: string) { return contextAttachments.get(key) ?? []; }
+const EMPTY_CONTEXT: DraftContext[] = [];
+export function draftContextFor(key: string) { return contextAttachments.get(key) ?? EMPTY_CONTEXT; }
 export function rememberContext(key: string, items: DraftContext[]) {
   if (items.length) contextAttachments.set(key, items);
   else contextAttachments.delete(key);
+  changeAttachments();
 }
-export function draftImagesFor(key: string) { return attachments.get(key) ?? []; }
+const EMPTY_IMAGES: DraftImage[] = [];
+const attachmentReaders = new Map<string, symbol>();
+const attachmentListeners = new Set<() => void>();
+const changeAttachments = () => attachmentListeners.forEach(listener => listener());
+export function subscribeDraftAttachments(listener: () => void) {
+  attachmentListeners.add(listener);
+  return () => { attachmentListeners.delete(listener); };
+}
+export function draftImagesFor(key: string) { return attachments.get(key) ?? EMPTY_IMAGES; }
+export function isReadingDraftAttachments(key: string) { return attachmentReaders.has(key); }
+export function beginDraftAttachmentRead(key: string) {
+  if (attachmentReaders.has(key) || deletedDraft(key)) return null;
+  const token = Symbol(key);
+  attachmentReaders.set(key, token);
+  changeAttachments();
+  return (images: DraftImage[], cap: number) => {
+    if (attachmentReaders.get(key) !== token) return;
+    attachmentReaders.delete(key);
+    if (images.length && !deletedDraft(key)) rememberImages(key, [...draftImagesFor(key), ...images].slice(0, cap));
+    else changeAttachments();
+  };
+}
 export function rememberImages(key: string, images: DraftImage[]) {
   if (images.length) attachments.set(key, images);
   else attachments.delete(key);
+  changeAttachments();
 }
 const forgotten = new Set<string>();
 export function deletedDraft(key: string) { return forgotten.has(key); }
@@ -70,11 +103,14 @@ export function forgetComposerDraft(owner: string) {
   // The composer cleanup may run after deletion and must not recreate its draft.
   forgotten.add(key);
   if (forgotten.size > 64) forgotten.delete(forgotten.keys().next().value!);
+  attachmentReaders.delete(key);
+  unflushedDraftText.delete(key);
   attachments.delete(key);
   contextAttachments.delete(key);
+  changeAttachments();
   try { localStorage.removeItem(key); } catch { /* Storage disabled. */ }
 }
-export function hasQueuedDrafts() { return queuedDrafts > 0 || attachments.size > 0 || contextAttachments.size > 0 || submitting.size > 0; }
+export function hasQueuedDrafts() { return queuedDrafts > 0 || hasUnflushedDraftText() || attachmentReaders.size > 0 || attachments.size > 0 || contextAttachments.size > 0 || submitting.size > 0; }
 
 const emptyQueue = { items: [] as QueuedDraft[], editing: null as QueuedDraft | null,
   unreadable: false, steering: "", paused: false, error: "", failure: "", reviewedFailure: "", storageWarning: "" };
@@ -87,6 +123,7 @@ export function useComposerQueue(key: string | null, ready: boolean, deliver: De
   const [deliveries, setDeliveries] = useState<Record<string, string>>({});
   const [retry, setRetry] = useState(0);
   const [reordering, setReordering] = useState<string | null>(null);
+  const [checking, setChecking] = useState<string | null>(null);
   const inFlight = useRef(new Set<string>());
   const stopped = useRef(new Set<string>());
   const temporary = useRef(new Set<string>());
@@ -179,7 +216,7 @@ export function useComposerQueue(key: string | null, ready: boolean, deliver: De
   }, []);
 
   const send = useCallback(async (chatKey: string, item: QueuedDraft, interrupt: boolean) => {
-    if (inFlight.current.has(chatKey)) return;
+    if (inFlight.current.has(chatKey) || item.uncertain) return;
     // A follow-up may arrive before the first prompt has been acknowledged.
     if (submitting.has(chatKey)) return;
     inFlight.current.add(chatKey);
@@ -192,8 +229,8 @@ export function useComposerQueue(key: string | null, ready: boolean, deliver: De
         // the earlier snapshot after the visible queue has changed.
         const latest = prior.current[chatKey];
         if (!latest || latest.editing || latest.unreadable || latest.storageWarning ||
-            (interrupt ? !latest.items.some(row => row.id === item.id) :
-              latest.paused || latest.items[0]?.id !== item.id)) return false;
+            latest.paused || stopped.current.has(chatKey) ||
+            (interrupt ? !latest.items.some(row => row.id === item.id) : latest.items[0]?.id !== item.id)) return false;
         if (!temporary.current.has(chatKey)) {
           try {
             assertQueueCurrent(storageKey(chatKey));
@@ -203,7 +240,7 @@ export function useComposerQueue(key: string | null, ready: boolean, deliver: De
             throw Error("Cannot verify the saved queue. Keep this window open.");
           }
         }
-        return interrupt || !stopped.current.has(chatKey);
+        return true;
       });
       if (result === "sent") {
         update(chatKey, current => ({
@@ -326,14 +363,40 @@ export function useComposerQueue(key: string | null, ready: boolean, deliver: De
     },
     steer(id: string) {
       const item = queue.items.find(draft => draft.id === id);
-      if (key && item && !queue.editing && !item.uncertain) void send(key, item, true);
+      if (key && item && !queue.paused && !stopped.current.has(key) && !queue.editing && !item.uncertain) void send(key, item, true);
     },
     pause,
+    checkingDelivery: checking === key && !!key,
+    async checkDelivery() {
+      if (!key || !bridge || checking === key || !key.startsWith("session:")) return;
+      const sessionId = key.slice("session:".length);
+      const ids = queue.items.filter(item => item.uncertain).map(item => item.id);
+      if (!ids.length) return;
+      setChecking(key);
+      try {
+        const statuses = new Map<string, string>();
+        for (let i = 0; i < ids.length; i += 256) {
+          const records = await api<{ id: string; sessionId: string; status: string }[]>("/api/delivery", {
+            method: "POST", body: JSON.stringify({ key: bridge, sessionId, ids: ids.slice(i, i + 256) }),
+            signal: AbortSignal.timeout(4000),
+          });
+          for (const record of records) if (record.sessionId === sessionId) statuses.set(record.id, record.status);
+        }
+        change(current => {
+          const items = current.items.filter(item => !item.uncertain || statuses.get(item.id) !== "accepted")
+            .map(item => item.uncertain && statuses.get(item.id) === "rejected" ? { ...item, uncertain: false } : item);
+          return { ...current, items, paused: true, error: items.some(item => item.uncertain) ?
+            "Delivery is still uncertain. Check the original chat before sending a new message." : "" };
+        });
+      } catch {
+        change(current => ({ ...current, error: "Could not verify delivery. Your message is still paused." }));
+      } finally { setChecking(current => current === key ? null : current); }
+    },
     resume() {
-      if (key) stopped.current.delete(key);
+      if (!key || queue.items.some(item => item.uncertain)) return;
+      stopped.current.delete(key);
       change(current => ({ ...current, paused: false, error: "",
         reviewedFailure: current.failure || current.reviewedFailure, failure: "",
-        items: current.items.map(item => item.uncertain ? { ...item, id: crypto.randomUUID(), uncertain: false } : item),
       }));
     },
     setReordering: markReordering,
@@ -354,7 +417,7 @@ export function useComposerQueue(key: string | null, ready: boolean, deliver: De
     },
     edit(id: string) {
       change(current => current.editing ? current : {
-        ...current, editing: current.items.find(item => item.id === id) ?? null,
+        ...current, editing: current.items.find(item => item.id === id && !item.uncertain) ?? null,
       });
     },
     updateEdit(id: string, patch: (draft: QueuedDraft) => QueuedDraft) {
@@ -364,7 +427,7 @@ export function useComposerQueue(key: string | null, ready: boolean, deliver: De
       const newId = crypto.randomUUID();
       change(current => {
         const edit = current.editing;
-        if (!edit) return current;
+        if (!edit || (commit && current.items.some(item => item.id === edit.id && item.uncertain))) return current;
         return {
           ...current,
           items: commit ? current.items.map(item => item.id === edit.id ? { ...edit, id: newId, uncertain: false, missingImages: edit.missingImages && !edit.images.length } : item) : current.items,

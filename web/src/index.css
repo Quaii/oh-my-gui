@@ -798,7 +798,6 @@
 [data-slot=canvas-node] { --card-spacing: 16px; }
 @keyframes canvas-edge-dot { to { stroke-dashoffset: -2; } }
 .animate-canvas-edge-dot { animation: canvas-edge-dot 1s linear infinite; }
-.workspace-image { opacity: .3; }
 .workspace-image img { width:100%;height:100%;object-fit:cover; }
 [data-glass=true] .workspace-main { background:var(--background);backdrop-filter:none; }
 [data-glass=true] [data-slot=popover-content] { background: color-mix(in srgb,var(--popover) 85%,transparent); backdrop-filter: blur(22px); }
@@ -1035,6 +1034,14 @@ html,body,#root {margin:0;padding:0;border:0;border-radius:0;}
 /* Final state specificity: selections use a surface step, never an accent fill. */
 .settings-sidebar .settings-nav button[aria-current=page] { background:var(--sidebar-accent);color:var(--primary);border:0;box-shadow:none; }
 .settings-main [data-slot=input]:focus-visible,.settings-main [data-slot=textarea]:focus-visible,.settings-main [data-slot=select-trigger]:focus-visible,.project-dialog [data-slot=input]:focus-visible { border-color:color-mix(in srgb,var(--foreground) 18%,transparent);outline:none;box-shadow:0 0 0 2px color-mix(in srgb,var(--foreground) 13%,transparent); }
+@media (forced-colors: active) {
+  .settings-main :is([data-slot=input],[data-slot=textarea],[data-slot=select-trigger]):focus-visible,
+  .project-dialog [data-slot=input]:focus-visible,
+  [data-slot=slider-thumb]:focus-visible {
+    outline:2px solid Highlight;
+    outline-offset:2px;
+  }
+}
 .settings-main [data-slot=button][data-variant=default] { background:var(--foreground);color:var(--background);border:0;box-shadow:none; }
 .settings-main [data-slot=button][data-variant=default]:hover { background:color-mix(in srgb,var(--foreground) 88%,var(--background)); }
 
@@ -1536,6 +1543,7 @@ html,body,#root {margin:0;padding:0;border:0;border-radius:0;}
 .settings-floating-toolbar [data-slot=button] {height:var(--control-height);border-radius:var(--radius-floating);}
 .setting-reset {order:-1;opacity:0;pointer-events:none;transition:opacity var(--dur-fast) var(--ease-out);}
 .setting-row:hover .setting-reset,.setting-row:focus-within .setting-reset {opacity:1;pointer-events:auto;}
+@media (hover:none) { .setting-reset {opacity:1;pointer-events:auto;} }
 .setting-control {justify-content:flex-end;flex-wrap:wrap;}
 .setting-control > [role=alert] {flex-basis:100%;text-align:end;overflow-wrap:anywhere;}
 @container (max-width: 40rem) {
@@ -2166,7 +2174,7 @@ html[data-theme-transition=true]::view-transition-old(root){animation:var(--dur-
 @media(prefers-reduced-motion:reduce){::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation-duration:0s!important;animation-delay:0s!important}}
 
 /* Shared one-line strips keep their edges readable as overflow advances. */
-.horizontal-carousel{--fade-start:0px;--fade-end:0px;width:100%;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;touch-action:pan-x;overscroll-behavior-x:contain;mask-image:linear-gradient(to right,transparent,#000 var(--fade-start),#000 calc(100% - var(--fade-end)),transparent);}
+.horizontal-carousel{--fade-start:0px;--fade-end:0px;width:100%;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;touch-action:pan-x pan-y;overscroll-behavior-x:contain;mask-image:linear-gradient(to right,transparent,#000 var(--fade-start),#000 calc(100% - var(--fade-end)),transparent);}
 .horizontal-carousel::-webkit-scrollbar{display:none}
 .horizontal-carousel[data-fade-start=true]{--fade-start:24px}
 .horizontal-carousel[data-fade-end=true]{--fade-end:24px}

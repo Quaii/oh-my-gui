@@ -8,13 +8,12 @@ import { Input } from "./ui/input";
 import { Textarea } from "./ui/textarea";
 
 type Props = {
-  target?: "draft" | "task";
   text?: string;
   disabled?: boolean;
-  onInsert?: (value: string, steps?: string[]) => void;
+  onInsert: (value: string) => void;
 };
 
-export function WorkflowLibrary({ target, text = "", disabled, onInsert }: Props) {
+export function WorkflowLibrary({ text = "", disabled, onInsert }: Props) {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<Workflow[]>([]);
   const [active, setActive] = useState<Workflow>();
@@ -49,21 +48,20 @@ export function WorkflowLibrary({ target, text = "", disabled, onInsert }: Props
   const filled = source.map(step => fillWorkflow(step, values));
   const prompt = filled.join("\n\n");
   const combined = text ? text + "\n\n" + prompt : prompt;
-  const tooLong = target === "task" && combined.length > 8000;
   return <Dialog open={open} onOpenChange={toggle}>
     <DialogTrigger asChild>
-      <Button type="button" size={target === "draft" ? "icon-sm" : "sm"} variant="ghost"
-        disabled={disabled} title={tr("Workflows")} aria-label={tr("Workflows")}>
-        <WorkflowIcon className="size-4"/>{target !== "draft" && tr("Workflows")}
+      <Button type="button" size="icon-sm" variant="ghost"
+        disabled={disabled} title={tr("Prompt templates")} aria-label={tr("Prompt templates")}>
+        <WorkflowIcon className="size-4"/>
       </Button>
     </DialogTrigger>
     <DialogContent className="max-h-[85vh] overflow-y-auto" onKeyDown={e => e.stopPropagation()}>
       <DialogHeader>
-        <DialogTitle>{tr("Workflows")}</DialogTitle>
-        <DialogDescription>{tr("Templates are saved locally across projects. Existing scheduled tasks keep their original text.")}</DialogDescription>
+        <DialogTitle>{tr("Prompt templates")}</DialogTitle>
+        <DialogDescription>{tr("Saved on this device across projects. Templates add text to your draft without sending it.")}</DialogDescription>
       </DialogHeader>
       {editor ? <>
-        <Input aria-label={tr("Workflow name")} placeholder={tr("Workflow name")} maxLength={100}
+        <Input aria-label={tr("Template name")} placeholder={tr("Template name")} maxLength={100}
           value={editor.name} onChange={e => setEditor({ ...editor, name: e.target.value })}/>
         <StepEditor steps={[editor.prompt, ...editor.steps ?? []]}
           change={([prompt,...steps]) => setEditor({ ...editor, prompt, steps })}/>
@@ -71,7 +69,7 @@ export function WorkflowLibrary({ target, text = "", disabled, onInsert }: Props
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={() => select(active)}>{tr("Cancel")}</Button>
           <Button type="button" disabled={!editor.name.trim() || !editor.prompt.trim() || editor.prompt.length > 8000 || editor.steps?.some(v => !v.trim())}
-            onClick={() => save(editor)}>{tr("Save workflow")}</Button>
+            onClick={() => save(editor)}>{tr("Save template")}</Button>
         </div>
       </> : active ? <>
         <div className="flex flex-wrap items-center gap-2">
@@ -87,16 +85,10 @@ export function WorkflowLibrary({ target, text = "", disabled, onInsert }: Props
             onChange={e => setValues(new Map(values).set(name, e.target.value))}/>
         </label>)}
         <div className="max-h-56 select-text overflow-auto whitespace-pre-wrap rounded-xl bg-secondary p-3 text-sm [overflow-wrap:anywhere]">{filled.map((v,i) => <p key={i} className="mb-2 last:mb-0">{filled.length > 1 && <strong>{i+1}. </strong>}{v}</p>)}</div>
-        <p className="text-xs text-muted-foreground">{tr(tooLong ? "The resulting task exceeds 8,000 characters."
-          : target === "draft" ? "In chat, steps are combined into one prompt. Use Schedule a task to run them separately."
-          : target === "task" ? "Choose a time and review the task before authorizing a run."
-          : "Use Workflows in a chat composer or under Schedule a task to run this template.")}</p>
-        {onInsert && <Button type="button" disabled={disabled || tooLong || fields.some(name => !values.get(name)?.trim())}
-          onClick={() => { if (target === "task") onInsert(text ? text + "\n\n" + filled[0] : filled[0], filled.slice(1));
-            else onInsert(combined);
-            toggle(false); }}>
-          {tr(target === "task" ? "Add to task" : "Add to draft")}
-        </Button>}
+        <Button type="button" disabled={disabled || fields.some(name => !values.get(name)?.trim())}
+          onClick={() => { onInsert(combined); toggle(false); }}>
+          {tr("Add to draft")}
+        </Button>
       </> : <>
         <div className="grid max-h-72 gap-1 overflow-auto">
           {items.map(item => <button key={item.id} type="button" onClick={() => select(item)}
@@ -108,7 +100,7 @@ export function WorkflowLibrary({ target, text = "", disabled, onInsert }: Props
         <div className="flex flex-wrap justify-end gap-2">
           {text.trim() && text.length <= 8000 && <Button type="button" variant="outline"
             onClick={() => setEditor({ id: "", name: "", prompt: text })}>{tr("Use current text")}</Button>}
-          <Button type="button" onClick={() => setEditor({ id: "", name: "", prompt: "" })}>{tr("New workflow")}</Button>
+          <Button type="button" onClick={() => setEditor({ id: "", name: "", prompt: "" })}>{tr("New template")}</Button>
         </div>
       </>}
       {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
@@ -116,7 +108,7 @@ export function WorkflowLibrary({ target, text = "", disabled, onInsert }: Props
   </Dialog>;
 }
 
-export function StepEditor({ steps, change, disabled }: {
+function StepEditor({ steps, change, disabled }: {
   steps: string[]; change: (steps: string[]) => void; disabled?: boolean;
 }) {
   const size = steps.join("").length;
@@ -142,6 +134,6 @@ export function StepEditor({ steps, change, disabled }: {
         onClick={() => change([...steps,""])}>{tr("Add step")}</Button>
       <span>{size} / 8000</span>
     </div>
-    {steps.length > 1 && <p className="text-xs text-muted-foreground">{tr("Automatic runs start a separate read-only subagent for each step after the previous one finishes successfully. Replies stay in each chat. Each step may incur costs.")}</p>}
+    {steps.length > 1 && <p className="text-xs text-muted-foreground">{tr("All steps are combined into one draft. Adding a template never starts a run.")}</p>}
   </div>;
 }

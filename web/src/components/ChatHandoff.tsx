@@ -1,5 +1,4 @@
 import { useMemo, useState } from "react";
-import { SharedInbox } from "./SharedInbox";
 import { Copy, Download, FileInput, Share2 } from "lucide-react";
 import { tr } from "@/lib/language";
 import type { ChatState } from "@/lib/store";
@@ -96,7 +95,7 @@ export function ChatHandoff({chat}: {chat: ChatState}) {
     <DialogContent className="sm:max-w-xl">
       <DialogHeader>
         <DialogTitle>{tr("Chat handoff")}</DialogTitle>
-        <DialogDescription>{tr("Review excerpts before saving them locally or publishing to a shared folder.")}</DialogDescription>
+        <DialogDescription>{tr("Choose chat excerpts to copy or save as a text file.")}</DialogDescription>
       </DialogHeader>
       {preview === undefined ? <>
         <div className="flex items-center gap-2 text-xs">
@@ -124,7 +123,6 @@ export function ChatHandoff({chat}: {chat: ChatState}) {
         <Review text={preview} change={value => { setPreview(value); setStatus(""); }}/>
         <small className={bytes > limit ? "text-destructive" : "text-muted-foreground"}>{bytes.toLocaleString()} / 65,536 {tr("bytes")}</small>
       </>}
-      <SharedInbox excerpt={preview && bytes <= limit ? text : undefined} chatKey={chat.key || ""} close={() => changeOpen(false)}/>
       {status && <p role="status" className="text-sm">{status}</p>}
       <DialogFooter>
         {preview === undefined ? <Button disabled={!selected.length} onClick={review}>{tr("Review selection")}</Button> : <>
@@ -180,7 +178,7 @@ export function ImportHandoff(props: ImportProps) {
     props.onSession(destination);
   }
   return <Dialog open={open} onOpenChange={changeOpen}>
-    <DialogTrigger asChild><Button variant="secondary" size={home ? "default":"sm"}><FileInput/>{tr("Import handoff")}</Button></DialogTrigger>
+    <DialogTrigger asChild><Button variant={home ? "ghost" : "secondary"} size={home ? "default" : "sm"}><FileInput/>{tr("Import handoff")}</Button></DialogTrigger>
     <DialogContent className="sm:max-w-xl">
       <DialogHeader>
         <DialogTitle>{tr("Import handoff")}</DialogTitle>

@@ -1,8 +1,9 @@
-import {promises as fs} from 'node:fs';
+import {constants, promises as fs} from 'node:fs';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import path from 'node:path';
-import {createHash} from 'node:crypto';
+import {createHash, randomUUID} from 'node:crypto';
+import {withFileMutationQueue, type SessionManager} from '@earendil-works/pi-coding-agent';
 const MAX_BYTES=2*1024*1024;
 const git = promisify(execFile);
 // Share the file-name scan between keystrokes, never across workspaces.
@@ -54,7 +55,7 @@ export async function resolveEditorPath(roots:string[],requested:string){
 export async function readEditorFile(roots:string[],requested:string){
  const file=await resolveEditorPath(roots,requested),stat=await fs.stat(file);
  if(!stat.isFile())throw new Error('Select a file to open.');if(stat.size>MAX_BYTES)throw new Error('This editor supports text files up to 2 MB.');
- const data=await fs.readFile(file);if(data.includes(0))throw new Error('Binary files cannot be edited here.');
+ const data=await fs.readFile(file);if(data.length>MAX_BYTES)throw new Error('This editor supports text files up to 2 MB.');if(data.includes(0))throw new Error('Binary files cannot be edited here.');
  const content=data.toString('utf8');if(!Buffer.from(content,'utf8').equals(data))throw new Error('This file is not UTF-8 text.');
  return {path:file,content,version:hash(data),size:data.length};
 }
@@ -75,9 +76,42 @@ export async function previewEditorImage(roots: string[], requested: string) {
 export async function saveEditorFile(roots:string[],requested:string,content:string,version:string){
  if(content.includes('\0'))throw new Error('Binary content cannot be saved by the text editor.');
  if(Buffer.byteLength(content,'utf8')>MAX_BYTES)throw new Error('This editor supports text files up to 2 MB.');
- const current=await readEditorFile(roots,requested);
- if(current.version!==version)throw new Error('The file changed on disk. Reload it before saving your edits.');
- await fs.writeFile(current.path,content,'utf8');return readEditorFile(roots,current.path);
+ const target=await resolveEditorPath(roots,requested);
+ // Pi's own edit and write tools share this queue with the desktop editor.
+ // Check the version only after any earlier admitted write has completed.
+ return withFileMutationQueue(target,async()=>{
+   const current=await readEditorFile(roots,requested);
+   if(current.path!==target||current.version!==version)throw new Error('The file changed on disk. Reload it before saving your edits.');
+   const original = await fs.lstat(target);
+   const hardLinks = () => new Error('This file has multiple hard links. Save it in your system editor to review which copies will change.');
+   const changed = () => new Error('The file changed on disk. Reload it before saving your edits.');
+   if (original.nlink > 1) throw hardLinks();
+   if (!original.isFile()) throw changed();
+   await fs.access(target, constants.W_OK);
+   const bytes = Buffer.from(content, 'utf8');
+   const staging = path.join(path.dirname(target), '.omp-edit-' + randomUUID() + '.tmp');
+   const temp = await fs.open(staging, 'wx', 0o600);
+   try {
+     try {
+       await temp.writeFile(bytes);
+       if (process.platform !== 'win32') {
+         const created = await temp.stat();
+         if (created.uid !== original.uid || created.gid !== original.gid) await temp.chown(original.uid, original.gid);
+         // Like a normal write, do not preserve elevated execution bits.
+         await temp.chmod(original.mode & 0o1777);
+       }
+       await temp.sync();
+     } finally { await temp.close(); }
+     const latest = await readEditorFile(roots, requested);
+     const stat = await fs.lstat(target);
+     if (stat.nlink > 1) throw hardLinks();
+     if (latest.path !== target || latest.version !== version || !stat.isFile() ||
+       stat.dev !== original.dev || stat.ino !== original.ino || stat.mode !== original.mode ||
+       stat.uid !== original.uid || stat.gid !== original.gid) throw changed();
+     await fs.rename(staging, target);
+     return { path: target, content, version: hash(bytes), size: bytes.length };
+   } finally { await fs.unlink(staging).catch(() => {}); }
+ });
 }
 export async function listEditorFiles(roots:string[],requested:string,query='',offset=0){
  const directory=await resolveEditorPath(roots,requested),entries=await fs.readdir(directory,{withFileTypes:true});
@@ -86,14 +120,42 @@ export async function listEditorFiles(roots:string[],requested:string,query='',o
  const parent=path.dirname(directory);let parentPath:string|null=null;try{parentPath=parent!==directory?await resolveEditorPath(roots,parent):null;}catch{}
  return {path:directory,parent:parentPath,total:filtered.length,nextOffset:start+200<filtered.length?start+200:null,entries:filtered.slice(start,start+200).map(e=>({name:e.name,path:path.join(directory,e.name),directory:e.isDirectory()}))};
 }
-export function reportedFileRoots(cwd:string,messages:any[]){
- const results=new Map(messages.filter(m=>m.role==='toolResult').map(m=>[m.toolCallId??m.tool_use_id??m.id,m]));
- const roots=[cwd];
- for(const message of messages)for(const block of Array.isArray(message.content)?message.content:[]){
-  if(block.type!=='toolCall'||!['read','write','edit','ast_edit'].includes(block.name))continue;
-  const result=results.get(block.id);if(!result||result.isError)continue;
-  let args=block.arguments;try{if(typeof args==='string')args=JSON.parse(args);}catch{continue;}
-  const file=args?.path??args?.file_path??args?.file;if(typeof file==='string')roots.push(path.dirname(path.resolve(cwd,file)));
- }
- return [...new Set(roots)];
+export function reportedFileRoots(cwd: string, messages: readonly any[]) {
+  const roots = new Set([cwd]);
+  const tools = new Set(['read', 'write', 'edit', 'ast_edit']);
+  const pending = new Map<string, { name: string; directory: string } | null>();
+  for (const message of messages) {
+    if (message.role === 'user') { pending.clear(); continue; }
+    if (message.role === 'assistant') {
+      pending.clear();
+      for (const block of Array.isArray(message.content) ? message.content : []) {
+        if (block?.type !== 'toolCall' || typeof block.id !== 'string' || !block.id) continue;
+        if (pending.has(block.id)) { pending.set(block.id, null); continue; }
+        pending.set(block.id, null); // Unknown, malformed or repeated IDs cannot be attributed.
+        if (!tools.has(block.name)) continue;
+        let args = block.arguments;
+        try { if (typeof args === 'string') args = JSON.parse(args); } catch { continue; }
+        const file = args?.path ?? args?.file_path ?? args?.file;
+        if (typeof file === 'string') pending.set(block.id, { name: block.name, directory: path.dirname(path.resolve(cwd, file)) });
+      }
+    } else if (message.role === 'toolResult') {
+      const id = message.toolCallId ?? message.tool_use_id ?? message.id;
+      const call = pending.get(id);
+      pending.delete(id);
+      if (call && !message.isError && (message.toolName === undefined || message.toolName === call.name)) roots.add(call.directory);
+    }
+  }
+  return [...roots];
+}
+
+const branchReports = new WeakMap<SessionManager, { session: string; leaf: string | null; cwd: string; roots: string[] }>();
+/** File reports refer to the displayed branch, not the compacted model context. */
+export function branchReportedFileRoots(cwd: string, manager: SessionManager) {
+  const leaf = manager.getLeafId(), session = manager.getSessionId();
+  const cached = branchReports.get(manager);
+  if (cached?.session === session && cached.leaf === leaf && cached.cwd === cwd) return cached.roots;
+  const messages = manager.getBranch().flatMap(entry => entry.type === 'message' ? [entry.message] : []);
+  const roots = reportedFileRoots(cwd, messages);
+  branchReports.set(manager, { session, leaf, cwd, roots });
+  return roots;
 }

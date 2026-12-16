@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import './Aurora.css';
 
 export interface AuroraProps {
@@ -23,6 +23,7 @@ export interface AuroraProps {
   dpr?: number;
   className?: string;
   style?: CSSProperties;
+  unavailableFallback?: ReactNode;
 }
 
 type Settings = {
@@ -280,8 +281,10 @@ const Aurora = ({
   paused = false,
   dpr,
   className = '',
-  style
+  style,
+  unavailableFallback
 }: AuroraProps) => {
+  const [unavailable, setUnavailable] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wakeRef = useRef<(() => void) | null>(null);
@@ -318,7 +321,11 @@ const Aurora = ({
       depth: false,
       stencil: false
     });
-    if (!container || !canvas || !gl) return undefined;
+    if (!container || !canvas) return undefined;
+    if (!gl) {
+      setUnavailable(true);
+      return undefined;
+    }
 
     const program = link(gl);
     if (!program) return undefined;
@@ -515,6 +522,8 @@ const Aurora = ({
   useEffect(() => {
     wakeRef.current?.();
   });
+
+  if (unavailable && unavailableFallback !== undefined) return unavailableFallback;
 
   return (
     <div ref={containerRef} className={`aurora-container${className ? ` ${className}` : ''}`} style={style}>

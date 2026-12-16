@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { GitBranch, RefreshCw } from "lucide-react";
 import { tr, localMessage } from "@/lib/language";
 import { post } from "../lib/api";
@@ -14,7 +14,7 @@ import { useOpenFile } from "../lib/file-workspace";
 import { GitDiffLines } from "./GitDiffLines";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "./ui/select";
 
-export type ReviewDraft = { comments: Record<number, string>; message: string; review?: WorkspaceReview; pull?: PullDraft };
+export type ReviewDraft = { comments: Record<number, string>; message: string; review?: WorkspaceReview; pull?: PullDraft; publishedPullUrl?: string; commitSaved?: boolean };
 type Props = {
   chat: ChatState;
   draft: ReviewDraft;
@@ -69,6 +69,11 @@ export function GitReview({ showWorktrees, chat, draft, setDraft, busy, setBusy,
   const openFile = useOpenFile();
   const [confirmRemoval, setConfirmRemoval] = useState("");
   const sessionId = chat.state?.sessionId;
+  const scopeLifetime = useRef<object | undefined>(undefined);
+  useLayoutEffect(() => {
+    scopeLifetime.current = {};
+    return () => { scopeLifetime.current = undefined; };
+  }, [key, sessionId]);
   const notesKey = sessionId && chat.state?.persistent === true ? "omg:review:" + sessionId : undefined;
   const [saved, setSaved] = useState(() => review && Object.keys(comments).length ? undefined : readNotes(notesKey));
   const [scope, setScope] = useState<ReviewScope>(saved?.scope ?? review?.scope ?? "all");
@@ -142,6 +147,7 @@ export function GitReview({ showWorktrees, chat, draft, setDraft, busy, setBusy,
 
   async function change(request: ReviewRequest) {
     if (!review || locked || (readOnly && request.action)) return;
+    const actionOwner = scopeLifetime.current;
     setBusy(true);
     setConfirm(false);
     setError("");
@@ -151,10 +157,12 @@ export function GitReview({ showWorktrees, chat, draft, setDraft, busy, setBusy,
       setConfirmRemoval("");
       if (result.maintained) setNotice(tr("Worktree updated."));
       if (request.action === "resolve") setNotice(tr("Resolution staged."));
-      if (result.destination) { onWorkspace(result.destination); return; }
+      if (result.destination) {
+        if (actionOwner && scopeLifetime.current === actionOwner) onWorkspace(result.destination);
+        return;
+      }
       if (request.action === "commit") {
-        setDraft(old => ({ ...old, message: "" }));
-        setNotice(tr("Committed locally."));
+        setDraft(old => ({ ...old, message: "", commitSaved: true }));
       } else if (request.hunk !== undefined) {
         setNotice(tr(request.action === "stage" ? "Hunk staged." : "Hunk unstaged."));
       }
@@ -204,13 +212,18 @@ export function GitReview({ showWorktrees, chat, draft, setDraft, busy, setBusy,
       <pre className="max-h-36 select-text overflow-auto whitespace-pre-wrap text-xs">{Object.values(saved.comments).join("\n\n")}</pre>
       <Button size="xs" variant="outline" onClick={clearNotes}>{tr("Discard earlier notes")}</Button>
     </details>}
-    {notice && <p role="status">{notice}</p>}
+    {(notice || draft.commitSaved) && <p role="status">{notice || tr("Committed locally.")}</p>}
+    {draft.publishedPullUrl && <div className="flex items-center justify-between gap-2 rounded-lg bg-muted p-3 text-xs">
+      <a className="underline" target="_blank" rel="noreferrer" href={draft.publishedPullUrl}>{tr("View on GitHub")}</a>
+      <Button size="xs" variant="ghost" onClick={() => setDraft(old => ({ ...old, publishedPullUrl: undefined }))}>{tr("Dismiss")}</Button>
+    </div>}
     {loading && <p role="status" className="text-muted-foreground">{tr("Reading changes…")}</p>}
     <RepositoryTools key={sessionId} chatKey={key} sessionId={sessionId} commit={review?.commit} locked={locked || !!message.trim()}
       openFile={path => {close(); openFile(path);}} onWorkspace={onWorkspace}/>
     {review && !loading && <>
-      {target?.branch && <GitHubPublish target={target} pullDraft={draft.pull}
-        update={pull => setDraft(old => ({ ...old, pull }))}/>}
+      {!draft.publishedPullUrl && target?.branch && <GitHubPublish target={target} pullDraft={draft.pull}
+        update={pull => setDraft(old => ({ ...old, pull }))}
+        onPullPublished={url => setDraft(old => ({ ...old, pull: undefined, publishedPullUrl: url }))}/>}
       {restricted && <p className="text-xs text-muted-foreground">{tr("Git changes are disabled in read-only and plan modes.")}</p>}
       <details open={showWorktrees || undefined} className="rounded-xl bg-muted p-3">
         <summary className="cursor-pointer"><GitBranch className="mx-1 inline size-4"/>
@@ -312,7 +325,7 @@ export function GitReview({ showWorktrees, chat, draft, setDraft, busy, setBusy,
       {!readOnly && scope === "staged" && files.some(file => file.staged) && !files.some(file => file.conflict) &&
         <div className="space-y-2">
           <Textarea maxLength={2000} aria-label={tr("Commit message")} placeholder={tr("Commit message")} value={message}
-            disabled={busy} onChange={event => { setConfirm(false); setDraft({ ...draft, message: event.target.value }); }}/>
+            disabled={busy} onChange={event => { setConfirm(false); setDraft(old => ({ ...old, message: event.target.value, commitSaved: false })); }}/>
           {confirm && <p>{tr("Commit all staged files locally? Git hooks may run. Nothing will be pushed.")}</p>}
           <div className="flex gap-2">
             <Button size="sm" disabled={locked || !message.trim()}
