@@ -190,7 +190,7 @@ export function SkillsPanel({
     <div className="settings-stack">
       <div className="flex flex-col gap-2">
         <p className="setting-description">{tr("Hidden skills stay available to Pi. Disabling a skill excludes its name from all Oh My GUI projects after a session restart. The Pi CLI keeps its own behavior.")}</p>
-        {settings.some(s => s.key === "enableSkillCommands" && s.value === false) && <p className="settings-status">{tr("Skill commands are off in Pi’s global settings. Menu preferences apply when skill commands are enabled.")}</p>}
+        {settings.some(s => s.key === "enableSkillCommands" && s.value === false) ? <p className="settings-status">{tr("Skill commands are off in Pi’s global settings. Menu preferences apply when skill commands are enabled.")}</p> : <p className="settings-status">{tr("Type / followed by a skill name in chat. If the name is taken, use /skill:name. Restart the session to load newly installed skills.")}</p>}
         <div className="settings-toolbar">
           <SettingsFilter value={q} onChange={event=>setQ(event.target.value)} placeholder={tr("Search skills")} aria-label={tr("Search skills")}/>
           {(source!=="all" || new Set(skills.map(s=>s.source)).size>1) && <Select value={source} onValueChange={setSource}>

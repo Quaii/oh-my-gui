@@ -88,6 +88,34 @@ interface PendingUi {
   reject: (error: Error) => void;
 }
 
+import { localCommands } from "../../shared/composer-commands.ts";
+
+// Keep Pi's canonical names as preference keys and reserve existing commands.
+function sessionCommands(session: AgentSession) {
+  const commands: any[] = [];
+  for (const command of session.extensionRunner.getRegisteredCommands()) {
+    commands.push({ name: command.invocationName, description: command.description, source: "extension", sourceInfo: command.sourceInfo });
+  }
+  for (const template of session.promptTemplates) {
+    commands.push({ name: template.name, description: template.description, source: "prompt", sourceInfo: template.sourceInfo });
+  }
+  const reserved = new Set([...Object.keys(localCommands), "plan", ...commands.map(c => c.name)]);
+  if (session.settingsManager.getSettings().enableSkillCommands !== false) for (const skill of session.resourceLoader.getSkills().skills) {
+    const shortName = !reserved.has(skill.name) && /^[a-zA-Z0-9_-]+$/.test(skill.name) ? skill.name : undefined;
+    commands.push({ shortName, name: `skill:${skill.name}`, description: skill.description, source: "skill", sourceInfo: skill.sourceInfo });
+  }
+  return commands;
+}
+
+function resolveSkill(message: string, session: AgentSession, commands?: ReturnType<typeof sessionCommands>) {
+  const match = /^\/([^\s/]+)(?=\s|$)/.exec(message);
+  if (!match) return message;
+  const skill = (commands ?? sessionCommands(session)).find(c => c.shortName === match[1]);
+  if (!skill) return message;
+  const args = message.slice(match[0].length).trimStart();
+  return "/" + skill.name + (args ? " " + args : "");
+}
+
 export class SdkBridge extends EventEmitter {
   readonly key: string;
   readonly cwd: string;
@@ -1009,14 +1037,16 @@ export class SdkBridge extends EventEmitter {
         return this.#sessionControls(session, cmd);
       case "prompt": {
         checkQueue();
+        let prompt = cmd.message;
         const slash = /^\/([^\s/]+)/.exec(String(cmd.message || ""))?.[1];
         if (slash) {
-          const catalog = await this.#handle({ type: "get_commands" });
+          const commands = sessionCommands(session);
+          prompt = resolveSkill(prompt, session, commands);
           if (cmd.planReviewId !== undefined && (!this.toolPolicy?.planning ||
               (this.toolPolicy.proposal?.id ?? null) !== cmd.planReviewId ||
-              !catalog.commands.some((command: any) => command.name === "plan")))
+              !commands.some((command: any) => command.name === "plan")))
             throw Error("The plan changed. Review the current proposal.");
-          if (!catalog.commands.some((command: any) => command.name === slash)) {
+          if (!commands.some((command: any) => command.name === slash || command.shortName === slash)) {
             const confirmed = await this.#dialog({
               method: "confirm", title: "Send as plain text?",
               message: `/${slash.slice(0, 80)} is not registered in this chat. Sending it as text may start a billable model request.`,
@@ -1043,7 +1073,7 @@ export class SdkBridge extends EventEmitter {
         return await new Promise((resolve, reject) => {
           let preflight = false;
           const release = reserveAgentRun(this);
-          void session.prompt(cmd.message, {
+          void session.prompt(prompt, {
             images: cmd.images,
             streamingBehavior: cmd.streamingBehavior,
             source: "rpc",
@@ -1067,9 +1097,9 @@ export class SdkBridge extends EventEmitter {
       }
       case "steer":
         checkQueue();
-        return { disposition: await session.steer(cmd.message, cmd.images, { source: "rpc" }) };
+        return { disposition: await session.steer(resolveSkill(cmd.message, session), cmd.images, { source: "rpc" }) };
       case "follow_up":
-        return { disposition: await session.followUp(cmd.message, cmd.images, { source: "rpc" }) };
+        return { disposition: await session.followUp(resolveSkill(cmd.message, session), cmd.images, { source: "rpc" }) };
       case "abort":
         await session.abort();
         return {};
@@ -1271,19 +1301,7 @@ export class SdkBridge extends EventEmitter {
         session.sessionManager.appendLabelChange(entryId, label);
         return {};
       }
-      case "get_commands": {
-        const commands: any[] = [];
-        for (const command of session.extensionRunner.getRegisteredCommands()) {
-          commands.push({ name: command.invocationName, description: command.description, source: "extension", sourceInfo: command.sourceInfo });
-        }
-        for (const template of session.promptTemplates) {
-          commands.push({ name: template.name, description: template.description, source: "prompt", sourceInfo: template.sourceInfo });
-        }
-        if (session.settingsManager.getSettings().enableSkillCommands !== false) for (const skill of session.resourceLoader.getSkills().skills) {
-          commands.push({ name: `skill:${skill.name}`, description: skill.description, source: "skill", sourceInfo: skill.sourceInfo });
-        }
-        return { commands };
-      }
+      case "get_commands": return { commands: sessionCommands(session) };
       case "get_session_preferences": {
         const settings = session.settingsManager;
         const global = settings.getGlobalSettings();

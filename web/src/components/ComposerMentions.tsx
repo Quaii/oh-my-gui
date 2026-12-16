@@ -13,11 +13,7 @@ type Entry = { name: string; directory: boolean };
 type Match = { id: string; label: string; kind: "file" | "folder" | "skill" | "chat" | "command"; source?: string; excerpt?: string; detail?: string; hint?: string };
 const icons = { command: Slash, file: FileText, folder: Folder, skill: Sparkles, chat: MessagesSquare };
 
-const localCommands: Record<string, string> = {
-  settings: "notifications", models: "models", providers: "providers", usage: "usage",
-  skills: "skills", marketplace: "extensions", mcp: "mcp", shortcuts: "notifications",
-  appearance: "appearance", tools: "tools", routing: "routing",
-};
+import { localCommands } from "../../../shared/composer-commands";
 export function localPanel(name: string, registered: ComposerProps["commands"]) {
   if (!Object.hasOwn(localCommands, name) || registered.some(command => command.name === name || command.aliases?.includes(name))) return;
   return localCommands[name];
@@ -28,9 +24,10 @@ function commandMatches(commands: ComposerProps["commands"], term: string): Matc
   const matches = new Map<string, Match & { rank: number }>();
   for (const command of commands) {
     if (!command.name || matches.has(command.name)) continue;
-    const name = command.name.toLowerCase();
+    const display = command.shortName ?? command.name;
+    const name = display.toLowerCase();
     const alias = command.aliases?.some((value: string) => value.toLowerCase().includes(query));
-    let rank = name === query ? 0 : name.startsWith(query) ? 1 : name.includes(query) || alias ? 2 : 3;
+    let rank = name === query ? 0 : name.startsWith(query) ? 1 : name.includes(query) || command.name.toLowerCase().includes(query) || alias ? 2 : 3;
     if (rank === 3 && !command.description?.toLowerCase().includes(query)) {
       let i = 0;
       for (const char of name) if (char === query[i]) i++;
@@ -38,7 +35,7 @@ function commandMatches(commands: ComposerProps["commands"], term: string): Matc
       rank = 4;
     }
     const source = command.source === "skill" ? tr("Skill") : command.source === "prompt" ? tr("Prompt") : tr("Command");
-    matches.set(command.name, { rank, id: "/" + command.name, label: "/" + command.name, kind: "command",
+    matches.set(command.name, { rank, id: "/" + command.name, label: "/" + display, kind: "command",
       detail: command.description, hint: command.input?.hint || source });
   }
   for (const name of Object.keys(localCommands)) {
@@ -95,7 +92,7 @@ export function useComposerSuggestions(
     if (text.startsWith("/") || directory) return matches;
     const term = query.toLowerCase();
     for (const command of commands.filter(c => c.name?.startsWith("skill:") && c.name.toLowerCase().includes(term)).slice(0, 5)) {
-      matches.push({ kind: "skill", label: command.name.slice(6), id: command.name });
+      matches.push({ kind: "skill", label: command.name.slice(6), id: command.shortName ?? command.name });
     }
     if (!cwd || !term) return matches;
     const root = projectForSession({ cwd }, projects);

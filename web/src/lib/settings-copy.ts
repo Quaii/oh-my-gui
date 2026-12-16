@@ -36,7 +36,7 @@ export const settingDescriptions: Record<string, string | undefined> = {
   "skills": "Skill sources loaded at startup. Manage them in Skills.",
   "prompts": "Prompt template sources. Manage them in Context files.",
   "themes": "Theme sources for the terminal UI.",
-  "enableSkillCommands": "Expose skills as /skill:name commands.",
+  "enableSkillCommands": "Show skills as /name commands. Use /skill:name if another command has the same name.",
   "terminal.showImages": "Render images inline in supported terminals.",
   "terminal.imageWidthCells": "Maximum width in cells for inline terminal images.",
   "terminal.clearOnShrink": "Clear the terminal when the pane shrinks to avoid redraw artifacts.",

@@ -43,7 +43,7 @@ export function CommandsPanel({
     <div key={c.name + ":" + c.source} className="flex items-center gap-[var(--space-content)] border-b border-border py-[var(--space-row)] last:border-b-0">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-          <span className="break-all font-mono text-sm font-medium text-foreground">/{c.name}</span>
+          <span className="break-all font-mono text-sm font-medium text-foreground">/{c.shortName ?? c.name}</span>
           {c.source && <span className="text-xs text-muted-foreground">{tr(c.source)}</span>}
           {!!c.aliases?.length && <span className="break-words font-mono text-xs text-muted-foreground">{c.aliases.map((a: string) => "/" + a).join(" ")}</span>}
           {!!c.subcommands?.length && <span className="text-xs text-muted-foreground">{c.subcommands.length} {tr("subcommands")}</span>}
@@ -51,8 +51,8 @@ export function CommandsPanel({
         {c.description && <p className="mt-1 break-words text-xs text-muted-foreground">{c.description}</p>}
       </div>
       <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-        <Toggle value={on} onChange={() => toggle(c.name)} label={`Show /${c.name} in the composer’s slash menu`} />
-        <Button variant="outline" size="sm" onClick={() => onRun(c.name)} aria-label={`Run /${c.name} in chat`}>{tr("Run")}</Button>
+        <Toggle value={on} onChange={() => toggle(c.name)} label={`Show /${c.shortName ?? c.name} in the composer’s slash menu`} />
+        <Button variant="outline" size="sm" onClick={() => onRun(c.shortName ?? c.name)} aria-label={`Run /${c.shortName ?? c.name} in chat`}>{tr("Run")}</Button>
       </div>
     </div>
   );
