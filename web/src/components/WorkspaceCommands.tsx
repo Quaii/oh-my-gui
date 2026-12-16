@@ -1,6 +1,6 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { TerminalOwner } from "../../../shared/terminal";
-import { FolderPlus, MessageSquare, Settings2, SquareTerminal } from "lucide-react";
+import { File, FolderPlus, MessageSquare, Settings2, SquareTerminal } from "lucide-react";
 import { api } from "../lib/api";
 import { tr } from "@/lib/language";
 import { SETTINGS_ITEMS } from "./settings/SettingsNavigation";
@@ -21,7 +21,8 @@ const actions = Object.keys(defaults) as Action[];
 const storage = "ompfe.shortcuts";
 const change = "omp:shortcuts-changed";
 const show = "omp:open-commands";
-const prefix = /Mac/i.test(navigator.platform) ? "⌘+" : "Ctrl+";
+const apple = /Mac/i.test(navigator.platform);
+const prefix = apple ? "⌘+" : "Ctrl+";
 const reserved = new Set("A C F H L N O P Q R S T V W X Y Z Shift+T Shift+W Shift+R Shift+Z Shift+V Shift+P Shift+S".split(" "));
 
 function chord(event: KeyboardEvent) {
@@ -33,8 +34,11 @@ function subscribe(update: () => void) {
   window.addEventListener("storage", update);
   return () => { window.removeEventListener(change, update); window.removeEventListener("storage", update); };
 }
+function readBindings() {
+  try { return localStorage.getItem(storage); } catch { return null; }
+}
 function useBindings() {
-  const raw = useSyncExternalStore(subscribe, () => localStorage.getItem(storage));
+  const raw = useSyncExternalStore(subscribe, readBindings, () => null);
   return useMemo(() => {
     try {
       const stored = JSON.parse(raw || "{}");
@@ -51,6 +55,11 @@ function useBindings() {
     } catch { /* use the shipped defaults */ }
     return defaults;
   }, [raw]);
+}
+
+/** The file toolbar and palette must display the same live shortcut setting. */
+export function useFileBrowserShortcut() {
+  return prefix + useBindings().files;
 }
 
 export function ShortcutSettings() {
@@ -153,8 +162,12 @@ export function ShortcutSettings() {
 
 type Session = { path: string; name?: string; preview?: string; cwd?: string };
 type Project = { path: string; name: string };
+type FileSearchScope = { bridge: string; sessionId: string; root: string; openFile: (path: string) => void };
+type FileHit = { name: string; path: string };
+type FileSearchResult = { sessionId: string; files: FileHit[]; limited: boolean };
 type Props = {
-  shortcuts: Partial<Record<Exclude<Action, "palette">, () => void>>;
+  shortcuts: Partial<Record<Exclude<Action, "palette">, (opener?: HTMLElement | null) => void>>;
+  fileSearch?: FileSearchScope;
   onHome: () => void;
   onTerminal: (owner: TerminalOwner) => void;
   onPlan?: () => void;
@@ -173,14 +186,50 @@ export function WorkspaceCommands(props: Props) {
   const bindings = useBindings();
   const [hits, setHits] = useState<{ path:string; stamp:number; snippet:string }[]>([]);
   const [status, setStatus] = useState("");
+  const fileBridge = props.fileSearch?.bridge;
+  const fileSession = props.fileSearch?.sessionId;
+  const fileRoot = props.fileSearch?.root;
+  const fileOwner = fileBridge && fileSession && fileRoot ? JSON.stringify([fileBridge, fileSession, fileRoot]) : "";
+  const fileQuery = search.trim();
+  const [fileSearch, setFileSearch] = useState<{
+    owner: string; query: string; files: FileHit[]; limited?: boolean; state: "searching" | "ready" | "failed";
+  }>();
+  const fileSelection = useRef({ owner: fileOwner, query: fileQuery, scope: props.fileSearch });
+  useLayoutEffect(() => {
+    fileSelection.current = { owner: fileOwner, query: fileQuery, scope: props.fileSearch };
+  }, [fileOwner, fileQuery, props.fileSearch]);
+  useEffect(() => {
+    if (!open || !fileOwner || fileQuery.length < 2 || fileQuery.length > 160) return;
+    const controller = new AbortController();
+    const owner = fileOwner, query = fileQuery;
+    let active = true;
+    setFileSearch({ owner, query, files: [], state: "searching" });
+    const timer = window.setTimeout(async () => {
+      const timeout = window.setTimeout(() => controller.abort(), 3500);
+      try {
+        const result = await api<FileSearchResult>("/api/workspace-files/search", {
+          method: "POST",
+          body: JSON.stringify({ key: fileBridge, sessionId: fileSession, query }),
+          signal: controller.signal,
+        });
+        if (!active || controller.signal.aborted) return;
+        if (result?.sessionId !== fileSession || !Array.isArray(result.files))
+          throw Error("The project changed before the search completed.");
+        setFileSearch({ owner, query, files: result.files, limited: result.limited, state: "ready" });
+      } catch {
+        if (active) setFileSearch({ owner, query, files: [], state: "failed" });
+      } finally { window.clearTimeout(timeout); }
+    }, 190);
+    return () => { active = false; window.clearTimeout(timer); controller.abort(); };
+  }, [open, fileOwner, fileBridge, fileSession, fileQuery]);
   useEffect(() => {
     const query = search.trim();
     setHits([]);
     setStatus("");
     if (!open || query.length < 3 || query.length > 120) return;
     const controller = new AbortController();
+    setStatus("Searching conversations…");
     const timer = setTimeout(async () => {
-      setStatus("Searching conversations…");
       try {
         const result = await api("/api/sessions/search", { method:"POST", body:JSON.stringify({query}), signal:controller.signal });
         if (!controller.signal.aborted) { setHits(result.hits); setStatus(""); }
@@ -194,23 +243,44 @@ export function WorkspaceCommands(props: Props) {
     if (document.documentElement.dataset.desktopSetup === "true" || document.querySelector('[aria-modal="true"], [role="dialog"][data-state="open"]')) return;
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setSearch("");
+    setFileSearch(undefined);
     setOpen(true);
   }
-  const keydown = useEffectEvent((event: KeyboardEvent) => {
-    if (open || event.defaultPrevented || event.repeat || document.documentElement.dataset.desktopSetup === "true" ||
-      (event.target as HTMLElement)?.closest?.('[role="dialog"], [role="alertdialog"], .monaco-editor, .cm-editor')) return;
+  const keydown = useEffectEvent((event: KeyboardEvent, capture = false) => {
+    const target = event.target as HTMLElement | null;
+    if (open || event.defaultPrevented || document.documentElement.dataset.desktopSetup === "true" ||
+      target?.closest?.('[role="dialog"], [role="alertdialog"], .monaco-editor')) return;
+    const inEditor = !!target?.closest?.(".cm-editor");
+    const inTerminal = !!target?.closest?.("[data-workspace-terminal]");
+    if ((inEditor || inTerminal) !== capture) return;
+    if (capture && (apple ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey)) return;
+    if (inEditor && !target?.closest?.(".cm-content")) return;
     const key = chord(event);
     const action = actions.find(name => bindings[name] === key);
     if (!action) return;
-    if (action !== "terminal" && (event.target as HTMLElement)?.closest?.(".xterm")) return;
+    // Native editor and PTY handlers can consume these before bubbling.
+    // Capture only the owner's mapped, available workspace actions.
+    if (inEditor && action !== "palette" && action !== "git") return;
+    if (action !== "terminal" && (inTerminal || target?.closest?.(".xterm"))) return;
     const run = action === "palette" ? launch : props.shortcuts[action];
-    if (run) { event.preventDefault(); run(); }
+    if (!run || (event.repeat && !(capture && inTerminal && action === "terminal"))) return;
+    event.preventDefault();
+    if (capture) event.stopPropagation();
+    // A held toggle can refocus the PTY before keyup; do not send its
+    // repeats to the shell or toggle the dock a second time.
+    if (!event.repeat) run(document.activeElement instanceof HTMLElement ? document.activeElement : null);
   });
   useEffect(() => {
     const handle = (event: KeyboardEvent) => keydown(event);
+    const fromNativeInput = (event: KeyboardEvent) => keydown(event, true);
+    window.addEventListener("keydown", fromNativeInput, true);
     window.addEventListener("keydown", handle);
     window.addEventListener(show, launch);
-    return () => { window.removeEventListener("keydown", handle); window.removeEventListener(show, launch); };
+    return () => {
+      window.removeEventListener("keydown", fromNativeInput, true);
+      window.removeEventListener("keydown", handle);
+      window.removeEventListener(show, launch);
+    };
   }, []);
   const [owners, setOwners] = useState<TerminalOwner[]>([]);
   useEffect(() => {
@@ -222,7 +292,18 @@ export function WorkspaceCommands(props: Props) {
     return () => { controller.abort(); setOwners([]); };
   }, [open]);
   if (!open) return null;
-  const choose = (run: () => void) => () => { opener.current = null; setOpen(false); run(); };
+  const choose = (run: (origin?: HTMLElement | null) => void) => () => {
+    const origin = opener.current;
+    opener.current = null;
+    setOpen(false);
+    run(origin);
+  };
+  const scopedFiles = fileOwner && fileSearch?.owner === fileOwner && fileSearch.query === fileQuery ? fileSearch : undefined;
+  const chooseFile = (file: FileHit) => () => {
+    const current = fileSelection.current;
+    if (current.owner !== fileOwner || current.query !== fileQuery || !current.scope) return;
+    choose(() => current.scope?.openFile(file.path))();
+  };
   const query = search.trim().toLowerCase();
   const matches = (title: string) => query.split(/\s+/).every(word => title.toLowerCase().includes(word));
   const planLabel = tr(props.planning ? "Exit plan mode" : "Start plan mode");
@@ -234,11 +315,14 @@ export function WorkspaceCommands(props: Props) {
       if (target?.isConnected && target.getClientRects().length) target.focus({ preventScroll: true });
     }}>
       <DialogTitle className="sr-only">{tr("Command palette")}</DialogTitle>
-      <DialogDescription className="sr-only">{tr("Search actions, chats, projects and settings.")}</DialogDescription>
+      <DialogDescription className="sr-only">
+        {tr("Search actions, chats, projects and settings.")}
+        {fileOwner && <>{' '}{tr("Search files in this trusted project.")}</>}
+      </DialogDescription>
       <Command shouldFilter={false}>
         <CommandInput value={search} onValueChange={setSearch} className="pr-10" placeholder={tr("Find an action, chat, project or setting…")}/>
         <CommandList className="max-h-[min(60dvh,28rem)]">
-          <CommandEmpty>{tr("No results")}</CommandEmpty>
+          {!status && !(fileOwner && fileQuery.length >= 2 && fileQuery.length <= 160) && <CommandEmpty>{tr("No results")}</CommandEmpty>}
           {!!owners.length && <CommandGroup heading={tr("Running terminals")}>
             {owners.filter(owner => matches([tr("Terminal"), owner.name, owner.cwd].join(" "))).map(owner =>
               <CommandItem key={owner.key} value={"terminal-" + owner.key} onSelect={choose(() => props.onTerminal(owner))}>
@@ -256,6 +340,22 @@ export function WorkspaceCommands(props: Props) {
             })}
             {props.onPlan && matches(planLabel) && <CommandItem value="plan" onSelect={choose(props.onPlan)}>{planLabel}<CommandShortcut>/plan</CommandShortcut></CommandItem>}
           </CommandGroup>
+          {scopedFiles && <CommandGroup forceMount heading={tr("Project files")}>
+            {scopedFiles.files.map(file =>
+              <CommandItem key={file.path} value={"file-" + file.path} onSelect={chooseFile(file)}>
+                <File/><div className="min-w-0">
+                  <div className="truncate">{file.name}</div>
+                  <div className="truncate text-xs text-muted-foreground" dir="auto">{file.path}</div>
+                </div>
+              </CommandItem>)}
+            {scopedFiles.state !== "ready" || !scopedFiles.files.length || scopedFiles.limited ?
+              <p role="status" className="px-2 py-1 text-xs text-muted-foreground">{tr(
+                scopedFiles.state === "searching" ? "Searching project files…" :
+                scopedFiles.state === "failed" ? "Project file search unavailable." :
+                scopedFiles.limited ? (scopedFiles.files.length ? "Limited file results. Try a more specific path." : "No files found in the searched portion of the project.") :
+                "No matching project files."
+              )}</p> : null}
+          </CommandGroup>}
           {status && <p role="status" className="p-3 text-xs text-muted-foreground">{tr(status)}</p>}
           {hits.length > 0 && <CommandGroup heading={tr("Messages")}>
             {hits.map((hit, i) => {

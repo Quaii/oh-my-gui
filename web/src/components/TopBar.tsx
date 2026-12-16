@@ -3,7 +3,7 @@ import {useMemo, type ReactNode} from 'react';
 import {DesktopWindowControls,dragDesktopWindow,hasCustomChrome} from "./DesktopWindowControls";
 import {LogOut,FolderOpen} from 'lucide-react';
 import {PlanUsageMenu} from './PlanUsageMenu';
-import {shortcutLabel} from '../lib/platform';
+import {useFileBrowserShortcut} from './WorkspaceCommands';
 import {Button} from '@/components/ui/button';
 import {Tooltip,TooltipContent,TooltipTrigger} from '@/components/ui/tooltip';
 import {Activity,Menu,ChevronRight,Folder} from './NavigationIcons';
@@ -28,6 +28,7 @@ function compactTitle(title: string) {
 export interface TopBarProps {actions?:ReactNode;home?:boolean;showWindowControls?:boolean;title:string;onOpenFiles?:()=>void;filesOpen?:boolean;showWorkspaceCards?:boolean;inProject?:boolean;onLeaveProject?:()=>void;cwd?:string;connected?:boolean;chatKey?:string;modelId?:string;provider?:string;running:boolean;notice?:string|null;contextPercent?:number;railOpen:boolean;onOpenSidebar:()=>void;onToggleRail:()=>void;inspector?:React.ReactNode;}
 export function TopBar(p:TopBarProps){
   const title = useMemo(() => compactTitle(p.title), [p.title]);
+  const fileBrowserShortcut = useFileBrowserShortcut();
   return <header onMouseDown={dragDesktopWindow} className="workspace-header relative z-20 flex shrink-0 items-center"><div className="md:hidden"><Button variant="ghost" size="icon" aria-label={tr("Open navigation")} onClick={p.onOpenSidebar} className="floating-toolbar-button size-9 text-muted-foreground"><Menu className="size-4"/></Button></div>{!p.home && <div className="workspace-breadcrumb flex min-w-0 items-center gap-2 text-[13px]">
     {!p.home && p.inProject && <>
       <Folder className="hidden size-3.5 shrink-0 text-muted-foreground sm:block" />
@@ -60,7 +61,7 @@ export function TopBar(p:TopBarProps){
              <FolderOpen className="size-4"/>
            </Button>
          </TooltipTrigger>
-         <TooltipContent sideOffset={6}>{tr("Open files ·")} {shortcutLabel('E',undefined,true)}</TooltipContent>
+         <TooltipContent sideOffset={6}>{tr("Open files ·")} {fileBrowserShortcut}</TooltipContent>
        </Tooltip>
      )}
    </div>

@@ -66,6 +66,7 @@ export function savedSettingsPanel():SettingsPanelId {
 
 type SettingsSelection = { panel: SettingsPanelId; onSelect: (id: SettingsPanelId) => void; locked?: boolean };
 export function SettingsMobileNavigation({ panel, onSelect, locked }: SettingsSelection) {
+  const currentLabel = tr(SETTINGS_ITEMS.find(entry => entry.id === panel)?.label ?? "Settings");
   const item = (entry: PanelItem) => (
     <DropdownMenuItem key={entry.id} aria-current={panel === entry.id ? "page" : undefined} onSelect={() => onSelect(entry.id)}>
       <entry.icon className="size-4" />{tr(entry.label)}
@@ -73,9 +74,10 @@ export function SettingsMobileNavigation({ panel, onSelect, locked }: SettingsSe
   );
   return <DropdownMenu>
     <DropdownMenuTrigger asChild>
-      <Button variant="outline" size="sm" aria-label={tr("Settings sections")} disabled={locked} className="max-w-[38vw]">
-        <span className="truncate">{tr(SETTINGS_ITEMS.find(entry => entry.id === panel)?.label ?? "Settings")}</span>
-        <ChevronRight className="size-3 rotate-90" />
+      <Button variant="outline" size="sm" aria-label={`${tr("Settings sections")}: ${currentLabel}`} title={currentLabel}
+        disabled={locked} className="min-w-0 max-w-[38vw]">
+        <span className="min-w-0 truncate">{currentLabel}</span>
+        <ChevronRight className="size-3 shrink-0 rotate-90" />
       </Button>
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end" className="max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto">

@@ -33,6 +33,9 @@ type Props = {
   hidden: string[];
   onVisibilityChange: (hidden: string[]) => void;
   onSelect: (provider: string, id: string) => void;
+  onOpenProviders: () => void;
+  catalogStatus: "loading" | "ready" | "failed";
+  onRetryModels: () => void;
 };
 
 function ModelDetails({ model }: { model: ChatModelOption }) {
@@ -49,7 +52,7 @@ function ModelDetails({ model }: { model: ChatModelOption }) {
   </>;
 }
 
-export function ChatModelPicker({ className, model, models, hidden, onVisibilityChange, onSelect }: Props) {
+export function ChatModelPicker({ className, model, models, hidden, onVisibilityChange, onSelect, onOpenProviders, catalogStatus, onRetryModels }: Props) {
   const [open, setOpen] = useState(false);
   useEffect(() => {
     const show = () => setOpen(true);
@@ -146,14 +149,27 @@ export function ChatModelPicker({ className, model, models, hidden, onVisibility
           </SelectContent>
         </Select>}
       </div>
-      {editing ? <>
+      {models.length === 0 && catalogStatus === "loading" ? (
+        <p role="status" className="p-3 text-sm text-muted-foreground">{tr("Loading models…")}</p>
+      ) : models.length === 0 && catalogStatus === "failed" ? (
+        <div className="p-2">
+          <Empty compact title={tr("Could not load models")} action={{ label: "Retry", onClick: onRetryModels }} />
+        </div>
+      ) : models.length === 0 ? (
+        <div className="p-2">
+          <Empty compact title={tr("No models available")} action={{ label: "Open Providers", onClick: () => {
+            changeOpen(false);
+            onOpenProviders();
+          } }}>{tr("Connect an account in Settings → Providers.")}</Empty>
+        </div>
+      ) : editing ? <>
         <div className="relative p-1.5">
           <Search aria-hidden="true" className="pointer-events-none absolute start-4 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input ref={focusSwappedSearch} value={filter} onChange={event => setFilter(event.target.value)}
             aria-label={tr("Search models")} placeholder={tr("Search models")} className="bg-transparent ps-9 focus-visible:ring-1" />
         </div>
         <div className="model-popover-list">
-          {matches.length === 0 && <Empty compact search={!!query} title={query ? tr("No matching models") : tr("No models available")} action={query ? {label:"Clear search",onClick:()=>setFilter("")} : undefined}>{query ? tr("Try a model or provider name.") : tr("Connect an account in Settings → Providers.")}</Empty>}
+          {matches.length === 0 && <Empty compact search title={tr("No matching models")} action={query ? {label:"Clear search",onClick:()=>setFilter("")} : undefined}>{tr("Try a model or provider name.")}</Empty>}
           {matches.map(option => {
             const key = chatModelKey(option);
             return <div key={key} className="model-popover-row flex items-center gap-3 rounded-lg px-3 py-1 focus-within:bg-accent hover:bg-accent">
@@ -179,7 +195,7 @@ export function ChatModelPicker({ className, model, models, hidden, onVisibility
         <Command shouldFilter={false}>
           <CommandInput autoFocus ref={focusSwappedSearch} placeholder={tr("Search models")} value={filter} onValueChange={setFilter} />
           <CommandList className="model-popover-list">
-            <CommandEmpty>{!models.length ? tr("Connect an account in Settings → Providers.") : !visible.length ? tr("All models are hidden. Edit the list to show a model.") : tr("No matches. Try a model or provider name.")}</CommandEmpty>
+            <CommandEmpty>{!visible.length ? tr("All models are hidden. Edit the list to show a model.") : tr("No matches. Try a model or provider name.")}</CommandEmpty>
             {matches.map(option => <CommandItem key={chatModelKey(option)} value={chatModelKey(option)}
               className="model-popover-row gap-3 rounded-lg px-3 py-1"
               data-current={option.provider === model?.provider && option.id === model.id} onSelect={() => {

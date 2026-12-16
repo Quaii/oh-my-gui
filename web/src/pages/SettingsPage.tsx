@@ -319,8 +319,9 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
   const current = tr(ALL_ITEMS.find((i) => i.id === panel)?.label ?? "Settings");
   const pageDescription = searching ? undefined : tr(PAGE_DESCRIPTIONS[panel]||"");
   const [packageCount,setPackageCount]=useState<number>();
+  const [providerActionHost, setProviderActionHost] = useState<HTMLDivElement | null>(null);
   const usagePage = !searching && panel === "usage";
-  const pageHeading = <SettingsHeading level="h1" title={searching ? tr("Search results") : panel==="extensions" && packageCount!==undefined ? <>{current} <span className="catalog-count">{packageCount.toLocaleString()}</span></> : current} description={pageDescription} />;
+  const pageHeading = <SettingsHeading level="h1" title={searching ? tr("Search results") : panel==="extensions" && packageCount!==undefined ? <>{current} <span className="catalog-count">{packageCount.toLocaleString()}</span></> : current} description={pageDescription} action={!searching && panel === "providers" ? <div ref={setProviderActionHost} /> : undefined} />;
 
   const settingsSearch = (
         <div className="relative hidden w-full max-w-[300px] min-w-0 md:block">
@@ -448,7 +449,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
                 settings={settings.filter((s) => s.ui?.tab === "providers")}
                 onSave={save}
                 onReset={reset}
-              /><CustomProvidersPanel onRestart={onRestart} /></div>
+              /><CustomProvidersPanel onRestart={onRestart} actionHost={providerActionHost} /></div>
             ) : panel === "tools" ? (
               <ToolsPanel settingsLoading={loading && !payload} settings={settings} chatKey={chat.loaded ? chat.key : null} onSave={save} onReset={reset} />
             ) : panel === "skills" ? (
@@ -636,7 +637,7 @@ function ProvidersPanel({
         <Notice error={error} title={tr("Couldn’t load providers")} retry={onCredentialsChanged}/>
         {!loading && !error && !visible.length && (filter.trim() ?
           <Empty search title={tr("No matching providers")} action={{label: "Clear search", onClick: () => setFilter("")}}>{tr("Search by provider name or ID.")}</Empty> :
-          <Empty title={tr("No provider accounts yet")}>{tr("Add a custom API provider below or install a provider extension.")}</Empty>)}
+          <Empty title={tr("No provider accounts yet")}>{tr("Use Add provider for a custom API endpoint, or install a provider extension.")}</Empty>)}
       </div></SkeletonReveal>
       <p className="text-xs text-muted-foreground">
         {tr("Pi keeps active credentials in")} <span className="font-mono">auth.json</span>. {tr("Saved inactive accounts live alongside it in")} <span className="font-mono">gui-provider-accounts.json</span>. {tr("Keep both files private. Environment credentials are managed outside Oh My GUI.")}

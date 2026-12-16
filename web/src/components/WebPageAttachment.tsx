@@ -118,9 +118,9 @@ export function AttachmentMenu({editing, onFile, disabled, add, maxBytes, imageA
     <DropdownMenu>
       <Tooltip>
         <TooltipTrigger asChild><DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger></TooltipTrigger>
-        <TooltipContent side="top">{title}</TooltipContent>
+        <TooltipContent side="top" className="composer-attachment-tooltip">{title}</TooltipContent>
       </Tooltip>
-      <DropdownMenuContent side="top" align="start" sideOffset={8}>
+      <DropdownMenuContent side="top" align="start" sideOffset={8} className="composer-attachment-menu">
         <DropdownMenuItem onSelect={onFile}><Paperclip/>{tr("Images or text files")}</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => setOpen(true)}><Globe/>{tr("Web page")}</DropdownMenuItem>
       </DropdownMenuContent>

@@ -10,7 +10,8 @@ import {FileOpenContext} from "./lib/file-workspace";
 import {ProjectSuggestions}from"./components/ProjectSuggestions";
 import { FindInChat } from "./components/FindInChat";
 import { SelectionActions } from "./components/SelectionActions";
-import { SquareTerminal, Network } from "lucide-react";
+import { SquareTerminal, Network, GitBranch } from "lucide-react";
+import type { SessionReviewRequest } from "./components/SessionActions";
 import { TerminalDock } from "./components/TerminalDock";
 import { WorkspaceCommands } from "./components/WorkspaceCommands";
 import { TranscriptAnchor } from "./components/TranscriptAnchor";
@@ -83,6 +84,8 @@ export default function App() {
   const [interactionAnchor, setInteractionAnchor] = useState<HTMLDivElement | null>(null);
   const [boot, setBoot] = useState<any>(null);
   const [models, setModels] = useState<any[]>([]);
+  const [modelCatalog, setModelCatalog] = useState<"loading" | "ready" | "failed">("loading");
+  const modelCatalogRevision = useRef(0);
   const [hiddenChatModels, setHiddenChatModels] = useState(readHiddenChatModels);
   const updateModelVisibility = useCallback((hidden: string[]) => {
     saveHiddenChatModels(hidden);
@@ -110,7 +113,7 @@ export default function App() {
   const closeSettings = useCallback(() => navigate("/"), []);
   const [focusedEditor,setFocusedEditor]=useState<string|null>(null);
   const [minimizedEditors, setMinimizedEditors] = useState<Set<string>>(() => new Set());
-  const [fileWorkspaces,setFileWorkspaces]=useState<Record<string,{bridge:string;cwd:string;request:{path?:string;n:number}}>>({});
+  const [fileWorkspaces,setFileWorkspaces]=useState<Record<string,{bridge:string;cwd:string;request:{path?:string;n:number;focus?:boolean}}>>({});
   const [connected, setConnected] = useState(false);
   const [canScrollDown, setCanScrollDown] = useState(false);
   const composerEditor = useRef<ComposerEditor>(null);
@@ -183,6 +186,10 @@ export default function App() {
   const activeChat = workspaceReady && hasMessages;
   const [terminalSessions, setTerminalSessions] = useState<Set<string>>(() => new Set());
   const [workerSession, setWorkerSession] = useState<string>();
+  const [reviewRequest, setReviewRequest] = useState<SessionReviewRequest>();
+  const consumeReviewRequest = useCallback((request: SessionReviewRequest) => {
+    setReviewRequest(current => current === request ? undefined : current);
+  }, []);
   const editorOwner = workspaceReady ? chat.state?.sessionId : undefined;
   const fileRequest = editorOwner && !minimizedEditors.has(editorOwner) ? fileWorkspaces[editorOwner]?.request : null;
   const focusChatAfterMinimizing = useRef<string | null>(null);
@@ -216,15 +223,25 @@ export default function App() {
       return !current || current.bridge === bridge ? previous : { ...previous, [editorOwner]: { ...current, bridge } };
     });
   }, [editorOwner, chat.key]);
-  const toolsSession = !home && !inSettings && !offline && connected && chat.loaded && !chat.error &&
-    !fileRequest && chat.key && chat.state?.sessionId ? chat.state.sessionId : undefined;
-  const terminalOpen = !!toolsSession && terminalSessions.has(toolsSession);
+  const terminalOwner = editorOwner;
+  const toolsSession = fileRequest ? undefined : editorOwner; // Workers keep the existing visibility rules.
+  const terminalOpen = !!terminalOwner && terminalSessions.has(terminalOwner);
+  const editorCoversChat = () => !!fileRequest && !!document.querySelector(
+    '.workspace-route.editor-focused, .file-panel-motion[data-overlay="true"]:not([hidden])',
+  );
+  const revealTerminal = (owner: string, cover = editorCoversChat()) => {
+    if (!cover || !fileWorkspaces[owner] || minimizedEditors.has(owner)) return;
+    setFocusedEditor(current => current === owner ? null : current);
+    setMinimizedEditors(current => current.has(owner) ? current : new Set([...current, owner]));
+  };
   const toggleTerminal = () => {
-    if (!toolsSession) return;
+    if (!terminalOwner || !ownsChat()) return;
+    const covered = editorCoversChat();
+    if (covered) revealTerminal(terminalOwner, true);
     setTerminalSessions(previous => {
       const next = new Set(previous);
-      if (next.has(toolsSession)) next.delete(toolsSession);
-      else next.add(toolsSession);
+      if (!covered && next.has(terminalOwner)) next.delete(terminalOwner);
+      else next.add(terminalOwner);
       return next;
     });
   };
@@ -234,14 +251,14 @@ export default function App() {
   const canReview = linkedProject
     || (!!project && !!chat.state?.projectTrusted && workspacePath(project.path) === workspacePath(changedFilesCwd));
 
-  const openFiles = useCallback((path?: string) => {
+  const openFiles = useCallback((path?: string, focus = false) => {
     const key = keyRef.current;
     if (!editorOwner || latestSession.current !== editorOwner || !changedFilesCwd || !key ||
         key !== chat.key || (!path && !canBrowseFiles)) return;
     transitionUpdate(() => {
       setMinimizedEditors(previous => { const next = new Set(previous); next.delete(editorOwner); return next; });
       setFileWorkspaces(previous => ({
-        ...previous, [editorOwner]: {bridge: key, cwd: changedFilesCwd, request: {path, n: Date.now()}},
+        ...previous, [editorOwner]: {bridge: key, cwd: changedFilesCwd, request: {path, n: Date.now(), focus}},
       }));
     });
   }, [editorOwner, changedFilesCwd, canBrowseFiles, chat.key]);
@@ -331,8 +348,17 @@ export default function App() {
     const key = keyRef.current;
     if (!key) return;
     const version = attachVersion.current;
-    const result = await post("/api/cmd", { key, cmd: { type: "get_available_models" } }).catch(() => null);
-    if (result?.ok && version === attachVersion.current) setModels(result.data?.models ?? []);
+    const request = ++modelCatalogRevision.current;
+    setModelCatalog("loading");
+    const result = await api("/api/cmd", {
+      method: "POST", body: JSON.stringify({ key, cmd: { type: "get_available_models" } }),
+      signal: AbortSignal.timeout(10000),
+    }).catch(() => null);
+    if (version !== attachVersion.current || request !== modelCatalogRevision.current || keyRef.current !== key) return;
+    if (result?.ok && Array.isArray(result.data?.models)) {
+      setModels(result.data.models);
+      setModelCatalog("ready");
+    } else setModelCatalog("failed");
   }, []);
 
   useEffect(() => {
@@ -365,6 +391,7 @@ export default function App() {
       setReattaching(false);
       setOffline(false);
       setModels([]);
+      setModelCatalog("loading");
       setModelThinking(null);
       setStats(null);
       keyRef.current = key;
@@ -422,13 +449,12 @@ export default function App() {
             if (status === "error") setReattaching(true);
           }
         );
-        const [m, cmds, st] = await Promise.all([
-          post("/api/cmd", { key, cmd: { type: "get_available_models" } }).catch(() => null),
+        const [cmds, st] = await Promise.all([
           post("/api/cmd", { key, cmd: { type: "get_commands" } }).catch(() => null),
           post("/api/cmd", { key, cmd: { type: "get_session_stats" } }).catch(() => null),
+          refreshModels(),
         ]);
         if (version !== attachVersion.current) return;
-        if (m?.ok) setModels(m.data?.models ?? []);
         if (cmds?.ok) dispatch((s) => ({ ...s, commands: cmds.data?.commands ?? [] }));
         if (st?.ok) setStats(st.data);
       } catch (e: any) {
@@ -510,6 +536,16 @@ export default function App() {
   const ownsChat = useCallback(() => !!originKey && !!originSession && keyRef.current === originKey &&
     latestSession.current === originSession && attachVersion.current === originVersion,
     [originKey, originSession, originVersion]);
+  const reviewAvailable = workspaceReady && canReview;
+  function requestSessionReview(kind: SessionReviewRequest["kind"], opener?: HTMLElement | null) {
+    if (!reviewAvailable || !originKey || !originSession || !ownsChat()) return;
+    const target = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    setReviewRequest({ key: originKey, sessionId: originSession, kind, opener: target });
+  }
+  useEffect(() => {
+    setReviewRequest(request => request && reviewAvailable && request.key === originKey && request.sessionId === originSession ? request : undefined);
+  }, [reviewAvailable, originKey, originSession]);
+
 
   const sendCmd = useCallback(
     async (cmd: any) => {
@@ -1288,23 +1324,26 @@ export default function App() {
           running={running}
           notice={chat.notice}
           contextPercent={chat.state?.contextUsage?.percent}
-          actions={<>{toolsSession && <>
-            <Tooltip><TooltipTrigger asChild>
+          actions={<>{terminalOwner && <Tooltip><TooltipTrigger asChild>
               <Button variant="ghost" size="icon" aria-label={tr("Toggle integrated terminal")} aria-pressed={terminalOpen}
                 onClick={toggleTerminal} className="floating-toolbar-button size-9 text-muted-foreground">
                 <SquareTerminal className="size-4"/>
               </Button>
-            </TooltipTrigger><TooltipContent>{tr("Integrated terminal")}</TooltipContent></Tooltip>
-            {activeChat && <Tooltip><TooltipTrigger asChild>
+            </TooltipTrigger><TooltipContent>{tr("Integrated terminal")}</TooltipContent></Tooltip>}
+            {toolsSession && activeChat && <Tooltip><TooltipTrigger asChild>
               <Button variant="ghost" size="icon" aria-label={tr("Manage subagents")} aria-haspopup="dialog"
                 onClick={() => setWorkerSession(toolsSession)} className="floating-toolbar-button size-9 text-muted-foreground">
                 <Network className="size-4"/>
               </Button>
             </TooltipTrigger><TooltipContent>{tr("Subagents")}</TooltipContent></Tooltip>}
-          </>}
-          {!home && chat.state?.sessionId && hasMessages && <Suspense fallback={null}>
-            <SessionActions key={chat.state.sessionId} visible={!!toolsSession && activeChat} title={chatTitle}
-              canReview={canReview} chat={chat} cmd={sendCmd} queued={!!composerQueue.items.length} onWorkspace={newProjectChat} />
+          {reviewAvailable && <Tooltip><TooltipTrigger asChild>
+            <Button variant="ghost" size="icon" aria-label={tr("Git review")} onClick={event => requestSessionReview("review", event.currentTarget)}
+              className="floating-toolbar-button size-9 text-muted-foreground"><GitBranch className="size-4"/></Button>
+          </TooltipTrigger><TooltipContent>{tr("Git review")}</TooltipContent></Tooltip>}
+          {!home && chat.state?.sessionId && (hasMessages || reviewAvailable) && <Suspense fallback={null}>
+            <SessionActions key={chat.state.sessionId} visible={workspaceReady} title={chatTitle}
+              canReview={canReview} chat={chat} cmd={sendCmd} queued={!!composerQueue.items.length} onWorkspace={newProjectChat}
+              ownsChat={ownsChat} reviewRequest={reviewRequest} onReviewConsumed={consumeReviewRequest}/>
           </Suspense>}</>}
           onOpenFiles={canBrowseFiles && !fileRequest ? () => openFiles() : undefined}
           filesOpen={!!fileRequest}
@@ -1355,7 +1394,7 @@ export default function App() {
                     </p>
                   </div>
                   {conflictChat && <Button size="sm" variant="ghost" onClick={() => openSession(conflictChat)}>{tr("View chat")}</Button>}
-                  {canReview && !fileRequest && <Button size="sm" variant="outline" onClick={() => window.dispatchEvent(new Event("omp:review-worktrees"))}>{tr("Worktrees")}</Button>}
+                  {reviewAvailable && <Button size="sm" variant="outline" onClick={event => requestSessionReview("worktrees", event.currentTarget)}>{tr("Worktrees")}</Button>}
                   <Button size="sm" variant="ghost" onClick={() => setIgnoredConflict(conflictKey)}>{tr("Dismiss")}</Button>
                 </div>}
                 <RuntimeOutput outputs={chat.outputs} links={chat.authLinks} />
@@ -1406,6 +1445,8 @@ export default function App() {
               stats={stats}
               commands={paletteCommands}
               models={models}
+              modelCatalog={modelCatalog}
+              onRetryModels={() => void refreshModels()}
               hiddenModels={hiddenChatModels}
               onModelVisibilityChange={updateModelVisibility}
               thinkingLevels={thinkingLevels}
@@ -1431,8 +1472,8 @@ export default function App() {
             <ExtensionWidgets widgets={chat.widgets} placement="belowEditor" />
           </div>
         </div>}
-        {terminalOpen && toolsSession && chat.key && <TerminalDock key={toolsSession}
-          chatKey={chat.key} sessionId={toolsSession} onClose={toggleTerminal}/>}
+        {terminalOpen && terminalOwner && chat.key && <TerminalDock key={terminalOwner}
+          chatKey={chat.key} sessionId={terminalOwner} onClose={toggleTerminal}/>}
         {workerSession && workerSession === chat.state?.sessionId && chat.key && <Suspense fallback={null}>
           <WorkerPanel key={workerSession} chatKey={chat.key} sessionId={workerSession} visible={toolsSession === workerSession}
             models={visibleChatModels(models, hiddenChatModels)} onChange={refreshSessions}
@@ -1456,12 +1497,18 @@ export default function App() {
 
       </PageTransition>
       {boot && <WorkspaceCommands
+        fileSearch={workspaceReady && canReview && canBrowseFiles && chat.key && editorOwner && changedFilesCwd
+          ? { bridge: chat.key, sessionId: editorOwner, root: changedFilesCwd, openFile: path => openFiles(path, true) }
+          : undefined}
         onTerminal={owner => {
+          const same = owner.sessionId === terminalOwner && owner.key === originKey && ownsChat();
+          invalidateWorkspaceViewIntent();
+          revealTerminal(owner.sessionId, !same || editorCoversChat());
           setTerminalSessions(current => new Set(current).add(owner.sessionId));
           setSearchTarget(undefined);
           navigate("/");
           setHome(false);
-          if (owner.sessionId === toolsSession && owner.key === chat.key) return;
+          if (same) return;
           localStorage.setItem(LS_CWD, owner.cwd);
           setBoot((current: any) => ({...current, cwd: owner.cwd}));
           void attach(owner.key, undefined, owner.cwd, false, owner.sessionId);
@@ -1469,9 +1516,9 @@ export default function App() {
         shortcuts={{
           newChat: newSession,
           composer: activeChat ? () => window.dispatchEvent(new Event("omp:focus-composer")) : undefined,
-          terminal: toolsSession ? toggleTerminal : undefined,
+          terminal: terminalOwner ? toggleTerminal : undefined,
           workers: toolsSession && activeChat ? () => setWorkerSession(toolsSession) : undefined,
-          git: activeChat && canReview ? () => window.dispatchEvent(new Event("omp:review-worktrees")) : undefined,
+          git: reviewAvailable ? opener => requestSessionReview("review", opener) : undefined,
           jobs: activeChat && chat.state?.sessionFeatures?.includes("background") ? () => window.dispatchEvent(new Event("omp:open-jobs")) : undefined,
           voice: activeChat ? () => window.dispatchEvent(new Event("omp:voice-input")) : undefined,
           next: () => stepChat(1),
@@ -1502,6 +1549,7 @@ export default function App() {
         return <Suspense key={sessionId} fallback={null}>
           <FileWorkspace chatKey={active && chat.key ? chat.key : pane.bridge} sessionId={sessionId}
             focused={focusedEditor === sessionId}
+            onReview={active && reviewAvailable ? opener => requestSessionReview("review", opener) : undefined}
             onToggleFocus={() => transitionUpdate(() => setFocusedEditor(current => current === sessionId ? null : sessionId))}
             onMinimize={() => {
               focusChatAfterMinimizing.current = sessionId;

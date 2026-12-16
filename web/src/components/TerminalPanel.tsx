@@ -231,9 +231,8 @@ function SessionTerminals({ chatKey, sessionId, onClose }: Props) {
   const [reviewSSH, setReviewSSH] = useState(false);
   const [destination, setDestination] = useState<string | null>(null);
   const atLimit = tabs.length >= 4;
-  return <section aria-label={tr("Terminal")} className="workspace-floating-surface flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-xl text-sm text-foreground"
+  return <section data-workspace-terminal aria-label={tr("Terminal")} className="workspace-floating-surface flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-xl text-sm text-foreground"
     onKeyDown={event => {
-      if (event.key === "`" && (event.ctrlKey || event.metaKey)) return;
       event.stopPropagation();
       if (event.key === "Escape") {
         if (destination !== null) { setDestination(null); setError(""); }

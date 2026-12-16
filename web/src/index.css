@@ -2167,7 +2167,14 @@ html,body,#root {margin:0;padding:0;border:0;border-radius:0;}
 .file-editor-mode-slot{margin-left:auto;flex-shrink:0}.file-editor-mode-slot:empty{display:none}
 .file-editor-mode-slot .markdown-mode-switch{padding:0;align-items:flex-end;gap:var(--space-1)}.file-editor-mode-slot [data-slot=tabs-list]{height:32px;background:color-mix(in srgb,var(--background) 58%,transparent);backdrop-filter:blur(28px)}
 .file-editor-mode-slot .markdown-mode-switch p{max-width:180px;text-align:right}
-@container file-pane (max-width:480px){.file-editor-topline{flex-wrap:wrap;gap:var(--space-2)}.file-editor-mode-slot{margin-left:auto}}
+@container file-pane (max-width:480px){
+  .file-editor-topline{flex-wrap:wrap;gap:var(--space-2)}
+  .file-editor-topline .file-editor-tabs{flex-basis:100%}
+  .file-editor-mode-slot{width:min(100%,12rem);max-width:100%;margin-inline-start:auto}
+  .file-editor-mode-slot [data-slot=tabs-list]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;max-width:100%;height:auto;min-height:32px;align-items:stretch}
+  .file-editor-mode-slot [data-slot=tabs-trigger]{min-width:0;height:auto;padding-inline:var(--space-1);white-space:normal;overflow-wrap:anywhere}
+  .file-editor-mode-slot [data-slot=tabs-label]{display:block;min-width:0;text-align:center}
+}
 
 .workspace-motion-root{height:100%;min-height:0}
 html[data-theme-transition=true]::view-transition-old(root){animation:var(--dur-control) var(--ease-out) both tk-page-fade-out}html[data-theme-transition=true]::view-transition-new(root){animation:var(--dur-slow) var(--ease-out) both tk-page-fade-in}
@@ -2778,3 +2785,40 @@ input:disabled + .mcp-choice {opacity:.5}
   @keyframes feedback-in { from { opacity: 0; transform: translateY(3px); } }
   .feedback-notice, .feedback-empty { animation: feedback-in var(--dur-control) var(--ease-out); }
 }
+
+@media (max-height: 590px) {
+  /* Leave room for draft-anchored menus when a long draft scrolls internally. */
+  .composer-region :is([data-slot="prompt-box-field"],[data-slot="prompt-box-input"]) {
+    max-height:calc(24dvh / var(--workspace-ui-scale,1));
+  }
+}
+/* These fixed Radix wrappers receive viewport-space coordinates. Unscale the
+   placement wrapper, then restore the user's scale on the menu itself. */
+html:not([data-desktop-setup=true],[data-tray=true]) [data-radix-popper-content-wrapper]:has(> :is(.composer-menu,.composer-attachment-menu,.composer-attachment-tooltip,.composer-status-popover,.composer-thinking-menu)) {
+  zoom:calc(1 / var(--workspace-ui-scale,1));
+}
+html:not([data-desktop-setup=true],[data-tray=true]) [data-radix-popper-content-wrapper] > :is(.composer-menu,.composer-attachment-menu,.composer-attachment-tooltip,.composer-status-popover,.composer-thinking-menu) {
+  zoom:var(--workspace-ui-scale,1);
+}
+html:not([data-desktop-setup=true],[data-tray=true]) [data-radix-popper-content-wrapper] > .composer-menu {
+  max-width:calc(min(var(--radix-popover-trigger-width, 90vw),var(--radix-popover-content-available-width, 90vw)) / var(--workspace-ui-scale,1));
+  max-height:calc(min(65dvh,var(--radix-popover-content-available-height, 65dvh)) / var(--workspace-ui-scale,1));
+}
+html:not([data-desktop-setup=true],[data-tray=true]) [data-radix-popper-content-wrapper] > .composer-status-popover {
+  max-width:calc(min(calc(100vw - 24px),var(--radix-popover-content-available-width, 90vw)) / var(--workspace-ui-scale,1));
+  max-height:calc(min(60dvh,var(--radix-popover-content-available-height, 60dvh)) / var(--workspace-ui-scale,1));
+}
+html:not([data-desktop-setup=true],[data-tray=true]) [data-radix-popper-content-wrapper] > .composer-thinking-menu {
+  max-width:calc(min(calc(100vw - 24px),var(--radix-dropdown-menu-content-available-width, 90vw)) / var(--workspace-ui-scale,1));
+  max-height:calc(var(--radix-dropdown-menu-content-available-height, 60dvh) / var(--workspace-ui-scale,1));
+}
+html:not([data-desktop-setup=true],[data-tray=true]) [data-radix-popper-content-wrapper] > .composer-suggestions {
+  max-height:min(22rem,calc(min(38dvh,var(--radix-popover-content-available-height, 38dvh)) / var(--workspace-ui-scale,1)));
+}
+
+/* A compact Files overlay can give its editor the tree’s space without unmounting navigation. */
+.file-workspace-body[data-tree-collapsed=true]{grid-template-columns:minmax(0,1fr)}
+.file-workspace-body>.file-browser[hidden]{display:none}
+.file-workspace-title .file-browser-toggle{flex:0 0 var(--space-8);width:var(--space-8);height:var(--space-8);color:var(--muted-foreground)}
+.file-workspace-title .file-browser-toggle:hover{color:var(--foreground)}
+@container file-pane (max-width:330px){.file-workspace-title:has(.file-browser-toggle) h2{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}}

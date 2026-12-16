@@ -171,7 +171,7 @@ export function ComposerStatus({ chat, running, reports }: {
         <div className="flex items-center justify-between gap-2 px-2 py-1 text-xs font-medium text-muted-foreground">
           {tr("Latest turn with file changes")}<ChangeTotals files={files} />
         </div>
-        <p className="mb-2 px-2 text-xs text-muted-foreground">{tr("Includes tracked file tools. Shell and extension changes may be missing.")}</p>
+
         <FileReport files={files} cwd={reports.cwd} projectRoot={reports.projectRoot} />
       </div>
     </StatusButton>}

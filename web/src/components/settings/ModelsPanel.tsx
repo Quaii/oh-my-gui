@@ -2,6 +2,7 @@ import { localMessage, tr } from "@/lib/language";
 import { Empty } from "../ui/feedback";
 import { ModelsSkeleton,CustomProvidersSkeleton } from "@/components/ui/loading-shapes";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { del, put, post } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -228,7 +229,8 @@ function ModelPricing({ cost, onChange }: { cost?: Record<string, number> | null
   </section>;
 }
 
-export function CustomProvidersPanel({ onRestart }: { onRestart: () => void }) {
+export function CustomProvidersPanel({ onRestart, actionHost }: { onRestart: () => void; actionHost?: HTMLElement | null }) {
+  const providerOpener = useRef<HTMLButtonElement | null>(null);
   const { data, loading, error, setData, refresh } = useRemote("/api/model-config");
   const [draft, setDraft] = useState<any>(null); const [busy, setBusy] = useState(false); const [failure, setFailure] = useState(""); const [notice, setNotice] = useState("");
   const [confirmRemove, setConfirmRemove] = useState(false);
@@ -267,8 +269,19 @@ export function CustomProvidersPanel({ onRestart }: { onRestart: () => void }) {
       setBusy(false);
     }
   }
-  return <section className="settings-card-stack"><SettingsHeading title={tr("Custom API providers")} description={tr("Connect an API endpoint. Saved keys stay on this device.")} action={<Button variant="outline" size="sm" onClick={() => { setDraft(newProvider()); setFailure(""); }}><Plus className="size-4" />{tr("Add provider")}</Button>} /><Notice error={error} text={notice} retry={refresh} /><SkeletonReveal loading={loading} skeleton={<CustomProvidersSkeleton/>} label={tr("Loading provider configuration")}><div className="settings-card-stack">{data?.providers.map((p: any) => <button key={p.id} onClick={() => { setDraft({ ...p, originalId: p.id, models: [...p.models], apiKey: "" }); setFailure(""); }} className="settings-card settings-card-action flex w-full items-center gap-3 text-left transition-colors"><ProviderIcon provider={p.id} website={p.baseUrl} className="size-6" /><div className="min-w-0 flex-1"><span className="block text-sm font-medium">{p.id}</span><span className="mt-1 block truncate text-xs text-muted-foreground">{p.baseUrl}</span></div><span className="text-xs text-muted-foreground">{p.models.length} {tr("models")}</span></button>)}</div>{data && !error && !data.providers.length && <Empty title={tr("No custom providers")}>{tr("Use Add provider to connect a local model server or another API endpoint.")}</Empty>}{notice && <Button variant="outline" size="sm" className="mt-4" onClick={onRestart}>{tr("Restart session")}</Button>}</SkeletonReveal>
-    <Dialog open={!!draft} onOpenChange={v => { if (!v && !busy) { setConfirmRemove(false); setDraft(null); } }}><DialogContent className="provider-config-dialog max-h-[85vh] max-w-2xl overflow-y-auto overflow-x-hidden"><DialogHeader><DialogTitle>{confirmRemove ? tr("Remove provider?") : draft?.originalId ? tr("Edit provider") : tr("Add provider")}</DialogTitle><DialogDescription>{confirmRemove ? `Remove ${draft?.originalId} and its model registrations from Pi. Files stored by the provider stay on disk.` : tr("Choose the protocol your endpoint supports. Review the detected models before saving.")}</DialogDescription></DialogHeader><Notice error={failure} />{confirmRemove ? <DialogFooter>
+  const addProvider = <Button type="button" variant="outline" size="sm" onClick={event => {
+    providerOpener.current = event.currentTarget;
+    setDraft(newProvider()); setFailure("");
+  }}><Plus className="size-4" />{tr("Add provider")}</Button>;
+  return <section className="settings-card-stack">{actionHost && createPortal(addProvider, actionHost)}<SettingsHeading title={tr("Custom API providers")} description={tr("Connect an API endpoint. Saved keys stay on this device.")} action={!actionHost ? addProvider : undefined} /><Notice error={error} text={notice} retry={refresh} /><SkeletonReveal loading={loading} skeleton={<CustomProvidersSkeleton/>} label={tr("Loading provider configuration")}><div className="settings-card-stack">{data?.providers.map((p: any) => <button key={p.id} onClick={event => { providerOpener.current = event.currentTarget; setDraft({ ...p, originalId: p.id, models: [...p.models], apiKey: "" }); setFailure(""); }} className="settings-card settings-card-action flex w-full items-center gap-3 text-left transition-colors"><ProviderIcon provider={p.id} website={p.baseUrl} className="size-6" /><div className="min-w-0 flex-1"><span className="block text-sm font-medium">{p.id}</span><span className="mt-1 block truncate text-xs text-muted-foreground">{p.baseUrl}</span></div><span className="text-xs text-muted-foreground">{p.models.length} {tr("models")}</span></button>)}</div>{data && !error && !data.providers.length && <Empty title={tr("No custom providers")}>{tr("Use Add provider to connect a local model server or another API endpoint.")}</Empty>}{notice && <Button variant="outline" size="sm" className="mt-4" onClick={onRestart}>{tr("Restart session")}</Button>}</SkeletonReveal>
+    <Dialog open={!!draft} onOpenChange={v => { if (!v && !busy) { setConfirmRemove(false); setDraft(null); } }}><DialogContent className="provider-config-dialog max-h-[85vh] max-w-2xl overflow-y-auto overflow-x-hidden" onCloseAutoFocus={event => {
+      const opener = providerOpener.current;
+      providerOpener.current = null;
+      if (opener?.isConnected && opener.getClientRects().length) {
+        event.preventDefault();
+        opener.focus({ preventScroll: true });
+      }
+    }}><DialogHeader><DialogTitle>{confirmRemove ? tr("Remove provider?") : draft?.originalId ? tr("Edit provider") : tr("Add provider")}</DialogTitle><DialogDescription>{confirmRemove ? `Remove ${draft?.originalId} and its model registrations from Pi. Files stored by the provider stay on disk.` : tr("Choose the protocol your endpoint supports. Review the detected models before saving.")}</DialogDescription></DialogHeader><Notice error={failure} />{confirmRemove ? <DialogFooter>
       <Button variant="outline" autoFocus disabled={busy} onClick={() => { setConfirmRemove(false); setFailure(""); }}>{tr("Cancel")}</Button>
       <Button variant="destructive" disabled={busy} onClick={remove}>{busy ? tr("Removing…") : tr("Remove provider")}</Button>
     </DialogFooter> : draft && <fieldset disabled={busy} className="min-w-0 space-y-5">

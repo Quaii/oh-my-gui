@@ -42,6 +42,8 @@ export interface ComposerProps {
   stats?: any;
   commands: any[];
   models: ChatModelOption[];
+  modelCatalog: "loading" | "ready" | "failed";
+  onRetryModels: () => void;
   hiddenModels: string[];
   onModelVisibilityChange: (hidden: string[]) => void;
   thinkingLevels: string[];
@@ -522,7 +524,7 @@ export function Composer(props: ComposerProps) {
               void attach(event.clipboardData.files);
             } else context.onPaste(event);
           },
-          "aria-label": historyEdit ? "Edit message" : editId ? "Edit queued message" : "Message Pi",
+          "aria-label": tr(historyEdit ? "Edit message" : editId ? "Edit queued message" : "Message Pi"),
         }}
         actions={
           <>
@@ -540,8 +542,9 @@ export function Composer(props: ComposerProps) {
             />
 
             <ChatModelPicker className={chip} model={model} models={models} hidden={props.hiddenModels}
-              onVisibilityChange={props.onModelVisibilityChange} onSelect={props.onModelChange} />
-            {thinkingLevels.length>1 && <DropdownMenu open={thinkOpen} onOpenChange={setThinkOpen}><DropdownMenuTrigger asChild><button className={chip} aria-label={`Thinking level: ${st?.thinkingLevel ?? "Default"}`}><Brain className="size-3.5"/><span>{st?.thinkingLevel ?? tr("Default")}</span><ChevronDown className="size-3"/></button></DropdownMenuTrigger><DropdownMenuContent side="top" align="start" className="w-52 rounded-2xl p-2"><DropdownMenuLabel className="px-3 pb-2 pt-1 text-xs font-medium text-muted-foreground">{tr("Thinking level")}</DropdownMenuLabel><DropdownMenuRadioGroup value={st?.thinkingLevel || ""} onValueChange={props.onThinkingChange}>{thinkingLevels.map(level=><DropdownMenuRadioItem key={level} value={level} className="min-h-9 rounded-lg text-[13px] capitalize">{level}</DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu>}
+              onVisibilityChange={props.onModelVisibilityChange} onSelect={props.onModelChange}
+              onOpenProviders={() => props.onSlash("providers")} catalogStatus={props.modelCatalog} onRetryModels={props.onRetryModels} />
+            {thinkingLevels.length>1 && <DropdownMenu open={thinkOpen} onOpenChange={setThinkOpen}><DropdownMenuTrigger asChild><button className={chip} aria-label={tr("Thinking level") + ": " + (st?.thinkingLevel ?? tr("Default"))}><Brain className="size-3.5"/><span>{st?.thinkingLevel ?? tr("Default")}</span><ChevronDown className="size-3"/></button></DropdownMenuTrigger><DropdownMenuContent side="top" align="start" className="composer-thinking-menu w-52 rounded-2xl p-2"><DropdownMenuLabel className="px-3 pb-2 pt-1 text-xs font-medium text-muted-foreground">{tr("Thinking level")}</DropdownMenuLabel><DropdownMenuRadioGroup value={st?.thinkingLevel || ""} onValueChange={props.onThinkingChange}>{thinkingLevels.map(level=><DropdownMenuRadioItem key={level} value={level} className="min-h-9 rounded-lg text-[13px] capitalize">{level}</DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu>}
 
             {chat.loaded && <PermissionControl key={chat.key} chatKey={chat.key} sessionId={st?.sessionId} policy={st?.toolPolicy}
               canPlan={st?.sessionFeatures?.includes("planning")} onCommand={command => st?.toolPolicy?.planning ? props.onPlanCommand(command) : onSend(command, [])}

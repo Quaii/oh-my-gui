@@ -345,7 +345,7 @@ function PromptBox({
         >
             {attachments}
             <div className="relative px-4 pt-4">
-                <motion.div ref={fieldRef} className="relative overflow-hidden" style={{ height: LINE }}>
+                <motion.div ref={fieldRef} data-slot="prompt-box-field" className="relative overflow-hidden" style={{ height: LINE }}>
                     <AnimatePresence initial={false}>
                         {!value && (
                             <motion.span
@@ -426,11 +426,12 @@ function PromptBox({
                 )}
             </div>
 
-            <div data-slot="prompt-box-toolbar" className="flex items-center gap-2 px-3 pt-3 pb-3">
-                <div data-slot="prompt-box-actions" className="flex min-w-0 flex-1 items-center gap-1">
+            <div data-slot="prompt-box-toolbar" className="flex flex-wrap items-center gap-2 px-3 pt-3 pb-3">
+                <div data-slot="prompt-box-actions" className="flex min-w-0 flex-[1_1_13rem] items-center gap-1">
                     {actions}
                 </div>
 
+                <div data-slot="prompt-box-trailing" className="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-[var(--space-compact)]">
                 {/* only the effort is announced; the hint repeats the button's label and would speak on every first keystroke */}
                 <span aria-live="polite" className="sr-only">
                     {charging ? effort.label : ''}
@@ -659,6 +660,7 @@ function PromptBox({
                             </AnimatePresence>
                         </motion.span>
                     </motion.button>
+                </div>
                 </div>
             </div>
         </div>

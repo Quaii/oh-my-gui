@@ -3,6 +3,8 @@ import { forgetTerminalProfiles } from "./terminal-profiles.ts";
 import { projectContext, activityLog, clearActivityHistory, forgetActivity, recordActivity } from "./activity.ts";
 import type { WorkerRequest } from "../../shared/workers.ts";
 import { verifyLinkedCheckout, reviewWorkspace } from "./workspace-review.ts";
+import { captureWorkspaceSearchRoot, matchesWorkspaceSearchRoot, searchWorkspaceFiles, workspaceFileQuery,
+  type WorkspaceSearchRoot } from "./workspace-file-search.ts";
 import { deliveryStatuses, reserveDelivery, settleDelivery, type Receipt } from "./delivery-receipts.ts";
 import {desktopTrayData} from "./desktop-tray.ts";
 import { createInterface } from 'node:readline';
@@ -79,6 +81,7 @@ interface Slot {
   notificationEvents?: AgentNotificationEvents;
   initializing?: Promise<void>;
   openingFile?: string;
+  fileSearchRoot?: Promise<WorkspaceSearchRoot | undefined>;
   startupError?: Error;
   detachedAt?: number;
   deleting?: boolean;
@@ -97,6 +100,8 @@ interface Slot {
   login?: { providerId: string; hasAuthLink: boolean };
 }
 const slots = new Map<string, Slot>();
+const fileSearches = new Map<string, { active: number }>();
+let fileSearchScans = 0;
 // Retain the last outcome across idle bridge eviction. Temporary chats have no file.
 const outcomes = new Map<string, { at: number; failed: boolean }>();
 let trayRecent: ReturnType<typeof listSessions> | undefined;
@@ -348,6 +353,10 @@ async function startBridge(key: string, cwd: string, sessionPath?: string, args?
   if (integrationActive(cwd)) throw Error("Wait for subagent integration to finish.");
   const bridge = new SdkBridge(key, cwd);
   const slot: Slot = { bridge, cwd, openingFile: sessionPath, subscribers: new Set(), state: null, startedAt: Date.now(), replay: new UiReplay() };
+  // Capture before the bridge uses lexical project trust. A folder or symlink
+  // replaced during this bridge's life must not inherit palette search access.
+  // Search can fail closed without delaying other actions on a slow mount.
+  slot.fileSearchRoot = captureWorkspaceSearchRoot(cwd).catch(() => undefined);
   slot.notificationEvents = new AgentNotificationEvents();
   slots.set(key, slot);
   slot.host = new HostRpcAdapter(record => bridge.write(record));
@@ -681,6 +690,67 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       } catch (error: any) {
         json(res, 400, { error: error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
           ? "This diff is too large to display here. Open it in your Git client." : error.message });
+      }
+      return true;
+    }
+    if (p === "/api/workspace-files/search" && req.method === "POST") {
+      const body = await readBody(req, 4096);
+      const query = workspaceFileQuery(body?.query);
+      if (!query || typeof body?.key !== "string" || typeof body?.sessionId !== "string")
+        return json(res, 400, { error: "Enter at least two characters to find a project file." }), true;
+      const key = body.key;
+      const slot = slots.get(key);
+      const session = slot?.bridge.session;
+      const current = () => !!slot && !!session && slots.get(key) === slot && !slot.changingBranch &&
+        !slot.initializing && !slot.deleting && slot.bridge.session === session && session.sessionId === body.sessionId;
+      if (!slot || !session || !current()) return json(res, 409, { error: "Reopen the active conversation to search project files." }), true;
+      if (!session.settingsManager.isProjectTrusted()) return json(res, 403, { error: "File search requires a trusted project." }), true;
+
+      const searches = fileSearches.get(key) ?? { active: 0 };
+      if (searches.active >= 2 || fileSearchScans >= 8)
+        return json(res, 503, { error: "File search is busy. Try again." }), true;
+      // Each palette cancels its own obsolete HTTP request. A second window
+      // sharing this bridge must not cancel the first window's valid query.
+      const controller = new AbortController();
+      searches.active++;
+      fileSearches.set(key, searches);
+      fileSearchScans++;
+      const close = () => controller.abort();
+      res.once("close", close);
+      // A stale request must not return new session data even if it shares a bridge and path.
+      const parent = slot.bridge.workerAccess?.projectCwd;
+      const cwd = slot.cwd;
+      const registered = async () => {
+        const owner = parent ?? cwd;
+        const project = projectForSession({ cwd: owner }, (await readControl()).projects);
+        return project && !path.relative(project.path, owner) ? project : undefined;
+      };
+      try {
+        const [project, root] = await Promise.all([registered(), slot.fileSearchRoot]);
+        controller.signal.throwIfAborted();
+        if (!project || !current() || !session.settingsManager.isProjectTrusted() ||
+            path.relative(cwd, session.sessionManager.getCwd()))
+          return json(res, 403, { error: "File search requires the active trusted project root." }), true;
+        if (!root || !await matchesWorkspaceSearchRoot(cwd, root))
+          return json(res, 409, { error: "The project folder changed. Reopen the chat." }), true;
+        if (parent) await verifyLinkedCheckout(project.path, cwd);
+        const result = await searchWorkspaceFiles(cwd, query, controller.signal, root);
+        const [latest, sameRoot] = await Promise.all([registered(), matchesWorkspaceSearchRoot(cwd, root)]);
+        controller.signal.throwIfAborted();
+        if (!current() || !session.settingsManager.isProjectTrusted() || slot.cwd !== cwd ||
+            slot.bridge.workerAccess?.projectCwd !== parent || latest?.id !== project.id ||
+            !sameRoot || path.relative(cwd, session.sessionManager.getCwd()))
+          return json(res, 409, { error: "The active project changed. Search again." }), true;
+        json(res, 200, { sessionId: session.sessionId, ...result });
+      } catch {
+        if (!res.destroyed && !controller.signal.aborted)
+          json(res, 400, { error: "Could not search this project folder." });
+        else if (!res.destroyed && !res.writableEnded) res.end();
+      } finally {
+        searches.active--;
+        if (!searches.active && fileSearches.get(key) === searches) fileSearches.delete(key);
+        fileSearchScans--;
+        res.removeListener("close", close);
       }
       return true;
     }

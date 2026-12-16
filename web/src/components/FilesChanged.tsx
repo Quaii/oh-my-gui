@@ -47,14 +47,14 @@ function FileRow({ name, file }: { name: string; file: FileChange }) {
           ? <LineCounts added={file.added} removed={file.removed} />
           : <span className="text-muted-foreground">{tr("updated")}</span>}
       </CollapsibleTrigger>
-      <button type="button" className="shrink-0 rounded-lg p-2 text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+      <button type="button" className="inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
         title={openLabel} aria-label={openLabel} onClick={() => openFile(file.path)}>
-        <PanelRightOpen className="size-3.5" />
+        <PanelRightOpen className="size-3.5" aria-hidden="true" /><span className="hidden sm:inline">{tr("Open file")}</span>
       </button>
     </div>
     <CollapsibleContent className="min-w-0 px-1 pb-2">
       {file.diff ? <>
-        {file.calls > 1 && <p className="px-1 py-1 text-xs text-muted-foreground">{tr("Latest diff")}</p>}
+        <p className="px-1 py-1 text-xs text-muted-foreground">{tr("Latest reported diff")}</p>
         <CodeBlock code={file.diff} language="diff" filename={file.path} />
       </> : <p className="px-1 py-1 text-xs text-muted-foreground">
         {file.calls} {tr(file.calls === 1 ? "successful file operation" : "successful file operations")} · {tr("No diff reported")}
@@ -81,7 +81,7 @@ function Nodes({ nodes, depth = 0 }: { nodes: Map<string, FileChangeNode>; depth
 
 export const FileReport = memo(function FileReport({ files, cwd, projectRoot }: ReportProps) {
   const tree = useMemo(() => fileChangeTree(files, cwd, projectRoot), [files, cwd, projectRoot]);
-  return <div className="min-w-0 px-1"><Nodes nodes={tree} /></div>;
+  return <div className="min-w-0 px-1"><p className="mb-2 px-1 text-xs text-muted-foreground">{tr("Line counts add up across tracked file operations, not the net change. Shell and extension changes may be missing.")}</p><Nodes nodes={tree} /></div>;
 });
 
 export function FilesChanged(props: ReportProps) {
@@ -90,7 +90,7 @@ export function FilesChanged(props: ReportProps) {
   const label = files.length + " " + tr(files.length === 1 ? "file" : "files") + " " + tr("changed");
   return <TurnReport className="files-changed-card mt-3" icon={<Files className="size-4" />}
     label={label} totals={<ChangeTotals files={files} />}>
-    <p className="mb-2 text-xs text-muted-foreground">{tr("Includes tracked file tools. Shell and extension changes may be missing.")}</p>
+
     <FileReport {...props} />
   </TurnReport>;
 }

@@ -73,7 +73,11 @@ test("keyless models work from PI_MODELS_PATH and Stop cancels routing even with
   assert.equal(local.providers[0].auth, "none");
   assert.equal(local.providers[0].apiKeyConfigured, false);
   const target = { id: "main", provider: "fixture", modelId: "chat" };
-  await post("control", { routing: {
+  const settings = await fetch(base + "/api/control", { headers: { cookie } });
+  assert.equal(settings.status, 200);
+  const { routingVersion } = await settings.json();
+  assert.equal(typeof routingVersion, "string");
+  await post("control", { routingVersion, routing: {
     enabled: true, name: "test", classifier: { provider: "fixture", modelId: "classifier", prompt: "Route" },
     targets: [target], branches: [{ id: "simple", label: "Simple", target: target.id }],
     fallback: { id: "backup", provider: "fixture", modelId: "fallback" },

@@ -94,7 +94,7 @@ export function applyCustomAppearance() {
  root.style.setProperty("--chat-text-size",`${a.chatSize}px`); root.style.setProperty("--chat-line-height",String(a.lineHeight)); root.style.setProperty("--workspace-radius",`${a.radius}px`);
  root.style.setProperty("--workspace-shadow",a.shadow==="none"?"none":a.shadow==="deep"?"0 20px 64px #0005":"0 8px 28px #0002");
  updateFavicon(a.accent||root.style.getPropertyValue("--theme-accent")||"#ff5f2e");
- root.style.setProperty("zoom",String(a.scale/100)); root.dataset.glass=String(a.glass);root.dataset.cardGlass=String(a.glassCards); root.dataset.sidebarGlass=String(!floating && a.translucentSidebar); root.dataset.icons=a.icons;root.dataset.fileIcons=a.fileIcons; root.dataset.contrast=a.contrast;
+ root.style.setProperty("--workspace-ui-scale",String(a.scale/100)); root.style.setProperty("zoom",String(a.scale/100)); root.dataset.glass=String(a.glass);root.dataset.cardGlass=String(a.glassCards); root.dataset.sidebarGlass=String(!floating && a.translucentSidebar); root.dataset.icons=a.icons;root.dataset.fileIcons=a.fileIcons; root.dataset.contrast=a.contrast;
 }
 export function saveAppearance(a:CustomAppearance) {const validated=validateAppearance(a);localStorage.setItem(APPEARANCE_KEY,JSON.stringify(validated));applyCustomAppearance();window.dispatchEvent(new Event("omp:appearance"));}
 

@@ -82,8 +82,8 @@ function QueueRow({ item, index, queue, running, blocked, focusEditor }: QueuePr
         </Button> : <>
           {canSteer && <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="secondary" size="sm" aria-label={tr("Send now")} disabled={locked} onClick={() => queue.steer(item.id)}>
-                <ArrowUpFromLine/><span>{tr("Send now")}</span>
+              <Button variant="secondary" size="sm" aria-label={tr("Steer turn")} disabled={locked} onClick={() => queue.steer(item.id)}>
+                <ArrowUpFromLine/><span>{tr("Steer turn")}</span>
               </Button>
             </TooltipTrigger>
             <TooltipContent>{tr("Steer the current turn at the next opportunity")}</TooltipContent>
