@@ -33,7 +33,7 @@ import { api, get, post, put } from "../lib/api";
 import { fetchSettings, resetSetting, saveSetting, type Setting, type SettingsPayload } from "../lib/settings";
 import { Btn, Empty, Group } from "../components/settings/Controls";
 import { ConfigList } from "../components/settings/ConfigList";
-import { SettingsSearch, useSettingsDestination } from "../components/settings/SettingsSearch";
+import { beginSettingsDestination, SettingsSearch, useSettingsDestination, type SettingsDestinationRequest } from "../components/settings/SettingsSearch";
 import { BusyDeliverySetting } from "../components/QueuedMessages";
 import { Tooltip, TooltipTrigger, TooltipContent } from "../components/ui/tooltip";
 import { SettingsHeading } from "../components/settings/SettingsHeading";
@@ -130,19 +130,21 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
   const { onBack, sidebarCollapsed, onToggleSidebar, chat, config, onConfigSaved, onRunCommand, flags, setFlags, onRestart, info, onRefreshState, onRefreshModels } = props;
 
   const contentRef=useRef<HTMLDivElement>(null);
+  const destinationOwner = useRef<AbortController | null>(null);
+  useEffect(() => () => { destinationOwner.current?.abort(); }, []);
   const [selectedPanel,setPanel]=useState<PanelId>(() => preview ? "appearance" : savedSettingsPanel());
   const panel = preview ? "appearance" : selectedPanel;
   useSmoothWheel(contentRef,undefined,panel);
   useEffect(() => {
     if (preview) return;
-    const selectSavedPanel = () => { setDestination(undefined); setQ(""); setPanel(savedSettingsPanel()); };
+    const selectSavedPanel = () => { destinationOwner.current?.abort(); setDestination(undefined); setQ(""); setPanel(savedSettingsPanel()); };
     window.addEventListener('omp:settings-panel', selectSavedPanel);
     return () => window.removeEventListener('omp:settings-panel', selectSavedPanel);
   }, [preview]);
   const [payload, setPayload] = useState<SettingsPayload | null>(null);
   const [loading, setLoading] = useState(!preview);
   const [q, setQ] = useState("");
-  const [destination, setDestination] = useState<string>();
+  const [destination, setDestination] = useState<SettingsDestinationRequest>();
   const [modifiedOnly, setModifiedOnly] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -338,8 +340,12 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
         </div>
 
   );
-  const selectPanel = (id: PanelId, title?: string) => {
-    if (!preview) transitionUpdate(() => { setDestination(title); setPanel(id); setQ(""); });
+  const selectPanel = (id: PanelId, title?: string, anchor?: SettingsDestinationRequest["anchor"]) => {
+    if (preview) return;
+    destinationOwner.current?.abort();
+    const next = title ? beginSettingsDestination(title, anchor) : undefined;
+    destinationOwner.current = next?.controller ?? null;
+    transitionUpdate(() => { setDestination(next); setPanel(id); setQ(""); });
   };
 
   return (
@@ -399,7 +405,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
             {!usagePage && pageHeading}
 
             {searching && <SettingsSearch settings={settings} query={q} clearSearch={() => setQ("")}
-              onSave={save} onReset={reset} onSelect={result => selectPanel(result.panel, result.title)} />}
+              onSave={save} onReset={reset} onSelect={result => selectPanel(result.panel, result.title, result.anchor)} />}
             <div hidden={searching}>
             <SkeletonReveal loading={(loading && !payload && ["all", "interaction", "network", "shell", "context"].includes(panel)) || (!chat.loaded && !chat.error && (panel === "models" || panel === "commands"))} skeleton={<PanelSkeleton panel={panel}/>} label={tr("Loading settings")}>
             <PageTransition id={panel} transition="fade" duration={160}>
@@ -412,7 +418,7 @@ export function SettingsPage(input: SettingsPageProps | { appearancePreview: tru
             ) : panel === "native" ? (<NativeManager cwd={info?.cwd || ''}/>
             ) : panel === "usage" ? (<UsagePanel title={current} description={pageDescription} />
             ) : panel === "routing" ? (<RoutingPanel chatKey={chat.loaded ? chat.key : null} />
-            ) : panel === "extensions" ? (<ExtensionsPanel openInstalled={destination === "Installed packages" && !searching} onPresets={() => selectPanel("presets")} onCount={setPackageCount} cwd={info?.cwd || ""} projectPath={info?.projectPath} onRestart={onRestart} />
+            ) : panel === "extensions" ? (<ExtensionsPanel openInstalled={destination?.anchor === "installed-packages" && !searching} onPresets={() => selectPanel("presets")} onCount={setPackageCount} cwd={info?.cwd || ""} projectPath={info?.projectPath} onRestart={onRestart} />
             ) : panel === "context-files" ? (<ContextFilesPanel key={info?.cwd || ""} flags={flags} setFlags={next=>{setFlags(next);setFlagDraft(formatLaunchArgs(next))}} cwd={info?.cwd || ""} onRestart={onRestart} chatKey={chat.loaded ? chat.key : null} />
             ) : panel === "capabilities" ? (<CapabilitiesPanel chatKey={chat.loaded ? chat.key : null} />
             ) : panel === "models" ? (<div className="settings-stack"><ChatModelVisibility models={props.chatModels} providers={providers} connect={() => selectPanel("providers")} hidden={props.hiddenChatModels} onChange={props.onChatModelsVisibilityChange}/><ProjectModels models={props.chatModels} cwd={info?.projectPath}/><ModelRolesPanel settingsLoading={loading && !payload} models={props.chatModels} settings={settings} onSave={save} /><ConfigList settings={tabSettings.filter(s=>s.key!=="modelRoles" && s.key!=="modelRoles.smol")} onSave={save} onReset={reset} /></div>

@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs";
 import { createHash } from "node:crypto";
+import { requiresRawNumbers } from "../../shared/json-number-precision.ts";
 import { CONFIG_PATH, AGENT_DIR } from "./sessions.ts";
 import { readSettingsText, replaceSettingsText, writeSetting } from "./settings.ts";
 
@@ -25,6 +26,8 @@ export function writeConfig(next: { text?: string; data?: any; revision?: string
     const previous = await readSettingsText();
     if (revision(previous) !== next.revision)
       throw Error("Settings changed on disk. Copy your edits before reloading the file.");
+    if (next.text == null && requiresRawNumbers(previous))
+      throw Error("This settings file contains numbers the structured editor cannot preserve. Use the raw JSON editor to save without changing them.");
     const text = next.text ?? JSON.stringify(next.data, null, 2) + "\n";
     const parsed = JSON.parse(text);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw Error("settings.json must contain a JSON object");

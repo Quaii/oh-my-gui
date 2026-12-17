@@ -107,13 +107,23 @@ function sessionCommands(session: AgentSession) {
   return commands;
 }
 
-function resolveSkill(message: string, session: AgentSession, commands?: ReturnType<typeof sessionCommands>) {
+// Use the live Pi catalog for both alias expansion and admission. Only inspect
+// the separator here; leave argument parsing and expansion to the SDK.
+function resolveSlash(message: string, session: AgentSession) {
   const match = /^\/([^\s/]+)(?=\s|$)/.exec(message);
-  if (!match) return message;
-  const skill = (commands ?? sessionCommands(session)).find(c => c.shortName === match[1]);
-  if (!skill) return message;
-  const args = message.slice(match[0].length).trimStart();
-  return "/" + skill.name + (args ? " " + args : "");
+  if (!match) return { message, registered: false };
+  const name = match[1];
+  const separator = message[match[0].length];
+  for (const command of sessionCommands(session)) {
+    if (command.shortName === name) {
+      const args = message.slice(match[0].length).trimStart();
+      return { message: "/" + command.name + (args ? " " + args : ""), registered: true };
+    }
+    // Extensions and native skills require a literal space. Templates accept any whitespace.
+    if (command.name === name && (!separator || separator === " " || command.source === "prompt"))
+      return { message, registered: true };
+  }
+  return { message, registered: false };
 }
 
 export class SdkBridge extends EventEmitter {
@@ -1040,13 +1050,13 @@ export class SdkBridge extends EventEmitter {
         let prompt = cmd.message;
         const slash = /^\/([^\s/]+)/.exec(String(cmd.message || ""))?.[1];
         if (slash) {
-          const commands = sessionCommands(session);
-          prompt = resolveSkill(prompt, session, commands);
+          const resolved = resolveSlash(prompt, session);
+          prompt = resolved.message;
           if (cmd.planReviewId !== undefined && (!this.toolPolicy?.planning ||
               (this.toolPolicy.proposal?.id ?? null) !== cmd.planReviewId ||
-              !commands.some((command: any) => command.name === "plan")))
+              slash !== "plan" || !resolved.registered))
             throw Error("The plan changed. Review the current proposal.");
-          if (!commands.some((command: any) => command.name === slash || command.shortName === slash)) {
+          if (!resolved.registered) {
             const confirmed = await this.#dialog({
               method: "confirm", title: "Send as plain text?",
               message: `/${slash.slice(0, 80)} is not registered in this chat. Sending it as text may start a billable model request.`,
@@ -1097,9 +1107,9 @@ export class SdkBridge extends EventEmitter {
       }
       case "steer":
         checkQueue();
-        return { disposition: await session.steer(resolveSkill(cmd.message, session), cmd.images, { source: "rpc" }) };
+        return { disposition: await session.steer(resolveSlash(cmd.message, session).message, cmd.images, { source: "rpc" }) };
       case "follow_up":
-        return { disposition: await session.followUp(resolveSkill(cmd.message, session), cmd.images, { source: "rpc" }) };
+        return { disposition: await session.followUp(resolveSlash(cmd.message, session).message, cmd.images, { source: "rpc" }) };
       case "abort":
         await session.abort();
         return {};

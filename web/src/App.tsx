@@ -7,6 +7,7 @@ import {PageTransition} from './components/transitions/page-transition';
 import {LayoutMotion} from './components/transitions/WorkspaceMotion';
 import {prefersReducedMotion,transitionUpdate} from './lib/motion';
 import {FileOpenContext} from "./lib/file-workspace";
+import { hasPendingEditorChanges } from "./lib/editor-session";
 import {ProjectSuggestions}from"./components/ProjectSuggestions";
 import { FindInChat } from "./components/FindInChat";
 import { SelectionActions } from "./components/SelectionActions";
@@ -52,6 +53,7 @@ import { SkeletonReveal } from "@/components/ui/skeleton-reveal";
 import { SlidingTabs } from "@/components/ui/sliding-tabs";
 import ProximitySidebar from "@/components/ui/proximity-sidebar";
 import { Toaster } from "@/components/ui/sonner";
+import { toast } from "sonner";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -114,6 +116,18 @@ export default function App() {
   const [focusedEditor,setFocusedEditor]=useState<string|null>(null);
   const [minimizedEditors, setMinimizedEditors] = useState<Set<string>>(() => new Set());
   const [fileWorkspaces,setFileWorkspaces]=useState<Record<string,{bridge:string;cwd:string;request:{path?:string;n:number;focus?:boolean}}>>({});
+  const focusChatAfterMinimizing = useRef<string | null>(null);
+  const deletingEditorOwners = useRef(new Set<string>());
+  const [deletingEditors, setDeletingEditors] = useState<ReadonlySet<string>>(() => new Set());
+  const retireFileWorkspace = useCallback((sessionId: string) => {
+    if (focusChatAfterMinimizing.current === sessionId) focusChatAfterMinimizing.current = null;
+    setFocusedEditor(current => current === sessionId ? null : current);
+    setMinimizedEditors(previous => { const next = new Set(previous); next.delete(sessionId); return next; });
+    setFileWorkspaces(previous => {
+      if (!Object.hasOwn(previous, sessionId)) return previous;
+      const next = { ...previous }; delete next[sessionId]; return next;
+    });
+  }, []);
   const [connected, setConnected] = useState(false);
   const [canScrollDown, setCanScrollDown] = useState(false);
   const composerEditor = useRef<ComposerEditor>(null);
@@ -192,7 +206,6 @@ export default function App() {
   }, []);
   const editorOwner = workspaceReady ? chat.state?.sessionId : undefined;
   const fileRequest = editorOwner && !minimizedEditors.has(editorOwner) ? fileWorkspaces[editorOwner]?.request : null;
-  const focusChatAfterMinimizing = useRef<string | null>(null);
   useLayoutEffect(() => {
     const owner = focusChatAfterMinimizing.current;
     if (!owner) return;
@@ -254,10 +267,13 @@ export default function App() {
   const openFiles = useCallback((path?: string, focus = false) => {
     const key = keyRef.current;
     if (!editorOwner || latestSession.current !== editorOwner || !changedFilesCwd || !key ||
-        key !== chat.key || (!path && !canBrowseFiles)) return;
+        key !== chat.key || deletingEditorOwners.current.has(editorOwner) || (!path && !canBrowseFiles)) return;
     transitionUpdate(() => {
-      setMinimizedEditors(previous => { const next = new Set(previous); next.delete(editorOwner); return next; });
-      setFileWorkspaces(previous => ({
+      setMinimizedEditors(previous => {
+        if (deletingEditorOwners.current.has(editorOwner)) return previous;
+        const next = new Set(previous); next.delete(editorOwner); return next;
+      });
+      setFileWorkspaces(previous => deletingEditorOwners.current.has(editorOwner) ? previous : ({
         ...previous, [editorOwner]: {bridge: key, cwd: changedFilesCwd, request: {path, n: Date.now(), focus}},
       }));
     });
@@ -895,14 +911,35 @@ export default function App() {
       setChat({type:"bridge_error", message:"Send or remove this chat’s queued messages before deleting it."});
       return;
     }
+    const currentOwner = chat.state?.sessionId;
+    const fileOwner = typeof s.id === "string" && s.id ? s.id
+      : s.path === activePath && s.path === chat.state?.sessionFile &&
+        chat.key === keyRef.current && currentOwner === latestSession.current ? currentOwner : undefined;
+    if (fileOwner) {
+      if (deletingEditorOwners.current.has(fileOwner)) return;
+      if (hasPendingEditorChanges(fileOwner)) {
+        toast.warning(tr("Save or close this chat’s unsaved files before deleting it."));
+        return;
+      }
+      // Lock the native owner before dispatching the request, even if a panel transition is queued.
+      deletingEditorOwners.current.add(fileOwner);
+      setDeletingEditors(new Set(deletingEditorOwners.current));
+    }
     let warning: string | undefined;
     try {
       const result = await del<{ warning?: string }>(`/api/session?path=${encodeURIComponent(s.path)}`);
       warning = result.warning;
+      if (fileOwner) retireFileWorkspace(fileOwner);
     }
     catch (error) {
       setChat({ type: "bridge_error", message: (error as Error).message });
       return;
+    }
+    finally {
+      if (fileOwner) {
+        deletingEditorOwners.current.delete(fileOwner);
+        setDeletingEditors(new Set(deletingEditorOwners.current));
+      }
     }
     clearSessionMeta(s.path);
     if (s.id) {
@@ -1362,7 +1399,7 @@ export default function App() {
           <div ref={scrollRef} className="transcript-scroll h-full overflow-y-auto">
           {home ? <SkeletonReveal loading={!boot} skeleton={<HomeSkeleton />} label={tr("Loading workspace")}>
             <HomeOverview projects={boot?.control?.projects ?? []} sessions={boot?.allSessions ?? boot?.sessions ?? []}
-              runningPaths={runningPaths} activePath={activePath} running={running}
+              runningPaths={runningPaths} waitingPaths={waitingPaths} activePath={activePath} running={running}
               onCreate={() => openProjectDialog()} onProject={changeCwd} onProjectChat={newProjectChat}
               onSession={openSession} onNewChat={newSession} />
           </SkeletonReveal> : <>
@@ -1558,12 +1595,8 @@ export default function App() {
                 setMinimizedEditors(previous => new Set([...previous, sessionId]));
               });
             }}
-            cwd={pane.cwd} request={pane.request} hidden={!active}
-            onClose={() => {
-              setFocusedEditor(current => current === sessionId ? null : current);
-              setMinimizedEditors(previous => { const next = new Set(previous); next.delete(sessionId); return next; });
-              setFileWorkspaces(previous => { const next = { ...previous }; delete next[sessionId]; return next; });
-            }} />
+            cwd={pane.cwd} request={pane.request} hidden={!active} deleting={deletingEditors.has(sessionId)}
+            onClose={() => retireFileWorkspace(sessionId)} />
         </Suspense>;
       })}
       <ProjectDialog open={projectDialog} onOpenChange={setProjectDialog} cwd={cwd}

@@ -47,12 +47,16 @@ export function FindInChat({ rows, target }: { target?: {stamp:number;query:stri
   }, [matches, current]);
   if (query === null) return null;
   const move = (offset: number) => setCursor((current + offset + matches.length) % (matches.length || 1));
-  return <div role="search" className="chat-find workspace-floating-surface absolute z-30 flex items-center gap-1 p-1 shadow-lg">
+  return <div role="search" onKeyDown={event => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    setQuery(null);
+  }} className="chat-find workspace-floating-surface absolute z-30 flex items-center gap-1 p-1 shadow-lg">
     <input autoFocus ref={input} value={query} placeholder={tr("Find in chat")} aria-label={tr("Find in chat")}
       className="min-w-0 bg-transparent px-2 text-sm outline-none"
       onChange={event => { setCursor(0); setQuery(event.target.value); }}
       onKeyDown={event => {
-        if (event.key === "Escape") { event.stopPropagation(); setQuery(null); }
         if (event.key === "Enter") move(event.shiftKey ? -1 : 1);
       }}/>
     <span aria-live="polite" className="whitespace-nowrap text-xs text-muted-foreground">{matches.length ? `${current+1} / ${matches.length}` : query?.trim() ? tr("No matches") : tr("Type to find")}</span>

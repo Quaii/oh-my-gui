@@ -38,7 +38,7 @@ export function ResponseLanguagePicker() {
     } catch { setError(tr("Could not save the response language.")); }
     finally { setBusy(false); }
   }
-  return <section className="settings-card settings-card-row">
+  return <section data-settings-target="agent-response-language" data-settings-target-state={!language && error ? "unavailable" : undefined} className="settings-card settings-card-row">
     <div>
       <label className="settings-heading-title" htmlFor="response-language">{tr("Agent response language")}</label>
       <p className="text-xs text-muted-foreground">{tr("Applies to new turns with workspace extensions enabled. You can request a different language in chat.")}</p>

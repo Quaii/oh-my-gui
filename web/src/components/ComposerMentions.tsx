@@ -19,7 +19,7 @@ export function localPanel(name: string, registered: ComposerProps["commands"]) 
   return localCommands[name];
 }
 
-function commandMatches(commands: ComposerProps["commands"], term: string): Match[] {
+function commandMatches(commands: ComposerProps["commands"], term: string, registered: ComposerProps["commands"]): Match[] {
   const query = term.toLowerCase();
   const matches = new Map<string, Match & { rank: number }>();
   for (const command of commands) {
@@ -39,7 +39,7 @@ function commandMatches(commands: ComposerProps["commands"], term: string): Matc
       detail: command.description, hint: command.input?.hint || source });
   }
   for (const name of Object.keys(localCommands)) {
-    if (!name.includes(query) || !localPanel(name, commands)) continue;
+    if (!name.includes(query) || !localPanel(name, registered)) continue;
     matches.set(name, { rank: name === query ? 0 : 2, id: "/" + name, label: "/" + name, kind: "command",
       detail: tr("Open in Settings"), hint: tr("Workspace") });
   }
@@ -78,7 +78,7 @@ export function useComposerSuggestions(
   }, [url]);
 
   const options = useMemo(() => {
-    if (slash) return commandMatches(commands, text.slice(1));
+    if (slash) return commandMatches(commands, text.slice(1), chat.commands);
     const matches: Match[] = [];
     if (token === undefined) return matches;
     if (url && listing?.url === url) {
@@ -108,7 +108,7 @@ export function useComposerSuggestions(
       if (++count === 12) break;
     }
     return matches;
-  }, [slash, text, listing, token, url, directory, query, commands, sessions, cwd, projects, chat.state?.sessionId, chat.state?.sessionFile]);
+  }, [slash, text, listing, token, url, directory, query, commands, chat.commands, sessions, cwd, projects, chat.state?.sessionId, chat.state?.sessionFile]);
 
   const selected = options.find(item => item.id === active) ?? options[0];
   const waiting = !!url && listing?.url !== url;

@@ -80,11 +80,18 @@ export function SettingsMobileNavigation({ panel, onSelect, locked }: SettingsSe
         <ChevronRight className="size-3 shrink-0 rotate-90" />
       </Button>
     </DropdownMenuTrigger>
-    <DropdownMenuContent align="end" className="max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto">
+    <DropdownMenuContent align="end" className="settings-section-menu">
       {SETTINGS_GROUPS.map(group => group.section === "Advanced"
         ? <DropdownMenuSub key={group.section}>
-          <DropdownMenuSubTrigger>{tr("Advanced")}</DropdownMenuSubTrigger>
-          <DropdownMenuPortal><DropdownMenuSubContent>{group.items.map(item)}</DropdownMenuSubContent></DropdownMenuPortal>
+          <DropdownMenuSubTrigger onPointerLeave={event => {
+            // The inward submenu can appear beneath a stationary mouse. This
+            // is entry into the submenu, not a departure from its trigger.
+            if (event.pointerType === "mouse" && window.matchMedia("(max-width:640px)").matches &&
+              event.relatedTarget instanceof Element && event.relatedTarget.closest(".settings-section-submenu")) {
+              event.preventDefault();
+            }
+          }}>{tr("Advanced")}</DropdownMenuSubTrigger>
+          <DropdownMenuPortal><DropdownMenuSubContent className="settings-section-menu settings-section-submenu">{group.items.map(item)}</DropdownMenuSubContent></DropdownMenuPortal>
         </DropdownMenuSub>
         : <DropdownMenuGroup key={group.section}>
           <DropdownMenuLabel>{tr(group.section)}</DropdownMenuLabel>

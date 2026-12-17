@@ -14,12 +14,14 @@ import type { overviewWork } from "../../../server/src/overview";
 import { useRemote } from "./settings/ManagementShared";
 
 type Project = { id: string; name: string; path: string; createdAt?: string };
-type Work = NonNullable<Awaited<ReturnType<typeof overviewWork>>[number]>;
+type OverviewWork = NonNullable<Awaited<ReturnType<typeof overviewWork>>[number]>;
+type Work = Omit<OverviewWork, "running"> & { running: boolean };
 
 type Props = {
   projects: Project[];
   sessions: SessionSummary[];
   runningPaths: ReadonlySet<string>;
+  waitingPaths: Readonly<Record<string, string>>;
   activePath: string | null;
   running: boolean;
   onProject: (path: string) => void;
@@ -31,7 +33,7 @@ type Props = {
 
 const titleOf = (session: SessionSummary) => session.name || session.preview || tr("Untitled chat");
 
-export function HomeOverview({ projects, sessions, runningPaths, activePath, running, onProject, onProjectChat, onSession, onCreate, onNewChat }: Props) {
+export function HomeOverview({ projects, sessions, runningPaths, waitingPaths, activePath, running, onProject, onProjectChat, onSession, onCreate, onNewChat }: Props) {
   const { data, loading, error, refresh } = useRemote<{ work: Work[] }>("/api/overview");
   const runningSignature = JSON.stringify([[...runningPaths].sort(), running ? activePath : null]);
   const lastRunning = useRef(runningSignature);
@@ -47,13 +49,16 @@ export function HomeOverview({ projects, sessions, runningPaths, activePath, run
     .map(item => [item.session.path, item]));
   for (const session of recentSessions) {
     const isRunning = session.path === activePath ? running : runningPaths.has(session.path);
-    if (!isRunning) continue;
+    const waiting = waitingPaths[session.path];
+    if (!isRunning && !waiting) continue;
     const item = work.get(session.path);
+    if (item && !isRunning) continue;
     work.set(session.path, item ? { ...item, running: true } : {
-      session, title: "", running: true,
+      session, title: "", running: isRunning,
     });
   }
-  const priority = [...work.values()].sort((a, b) => Number(b.running) - Number(a.running)
+  const priority = [...work.values()].sort((a, b) =>
+    Number(!!waitingPaths[b.session.path]) - Number(!!waitingPaths[a.session.path]) || Number(b.running) - Number(a.running)
     || b.session.updatedAt.localeCompare(a.session.updatedAt));
   const available = recentSessions.filter(session => !work.has(session.path))
     .sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
@@ -105,6 +110,7 @@ export function HomeOverview({ projects, sessions, runningPaths, activePath, run
         <div className="home-work-list">
           {priority.map(item => {
             const { session } = item;
+            const waiting = waitingPaths[session.path];
             return <button key={session.path} type="button" className="home-work-card" onClick={() => onSession(session)}>
               <span className="home-work-heading">
                 <Activity className="size-4 shrink-0 text-primary" />
@@ -113,7 +119,7 @@ export function HomeOverview({ projects, sessions, runningPaths, activePath, run
               </span>
               <span className="home-work-meta">
                 <span>{projectOf(session)?.name ?? tr("Workspace")}</span>
-                <span className="text-primary">{item.running?tr("Running"):tr("Unfinished")}</span>
+                <span className="text-primary">{waiting === "permission" ? tr("Needs approval") : waiting ? tr("Needs an answer") : item.running ? tr("Running") : tr("Unfinished")}</span>
               </span>
             </button>;
           })}

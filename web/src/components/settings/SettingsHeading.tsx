@@ -6,17 +6,18 @@ export function SettingsFilter(props:React.ComponentProps<typeof Input>){
 }
 import type { ReactNode } from "react";
 
-export function SettingsHeading({ title, description, action, level = "h2" }: {
+export function SettingsHeading({ title, description, action, searchAnchor, level = "h2" }: {
   title: ReactNode;
   description?: ReactNode;
   action?: ReactNode;
+  searchAnchor?: string;
   level?: "h1" | "h2" | "h3";
 }) {
   const Heading = level;
   return (
     <header className={level === "h1" ? "settings-heading settings-page-heading" : "settings-heading"}>
       <div className="settings-heading-copy">
-        <Heading className="settings-heading-title">{localMessage(title)}</Heading>
+        <Heading data-settings-target={searchAnchor} className="settings-heading-title">{localMessage(title)}</Heading>
         {description && <p className="settings-heading-description">{localMessage(description)}</p>}
       </div>
       {action && <div className="settings-heading-action">{action}</div>}

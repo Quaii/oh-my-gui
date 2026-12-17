@@ -7,8 +7,22 @@ import { SETTINGS_GROUPS, type SettingsPanelId } from "./SettingsNavigation";
 import { ConfigList, matchesQuery, type ConfigListProps } from "./ConfigList";
 import { Empty } from "./Controls";
 
-type Topic = [title: string, aliases: string];
-type Destination = { panel: SettingsPanelId; title?: string };
+type SettingsAnchor = "agent-response-language" | "local-backups" | "installed-packages";
+type Topic = [title: string, aliases: string, anchor?: SettingsAnchor];
+type Destination = { panel: SettingsPanelId; title?: string; anchor?: SettingsAnchor };
+export type SettingsDestinationRequest = { title: string; anchor?: SettingsAnchor; controller: AbortController };
+
+export function beginSettingsDestination(title: string, anchor?: SettingsAnchor): SettingsDestinationRequest {
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  // Register after selection: this listens for a new intent, not the result click.
+  for (const type of ["focusin", "pointerdown", "keydown", "input", "wheel"]) {
+    document.addEventListener(type, cancel, { capture: true, signal: controller.signal });
+  }
+  const timer = window.setTimeout(cancel, 5000);
+  controller.signal.addEventListener("abort", () => window.clearTimeout(timer), { once: true });
+  return { title, anchor, controller };
+}
 
 // Index the controls that live outside Pi's settings schema. Searching must
 // never mount other panels, connect to a provider, or index account values.
@@ -26,8 +40,9 @@ const topics: Partial<Record<SettingsPanelId, Topic[]>> = {
   ],
   notifications: [
     ["Interface language", "locale translation display"],
+    ["Agent response language", "reply answer output assistant agent response language", "agent-response-language"],
     ["Surfaces & layout", "scale zoom corner radius shadow frosted menus translucent cards glass"],
-    ["Keyboard shortcuts", "hotkeys bindings keys command palette reset export import backup restore"],
+    ["Keyboard shortcuts", "hotkeys bindings keys command palette reset export import"],
     ["Desktop notifications", "alerts sound notify approval questions agent activity finished completion tray quiet hours"],
   ],
   usage: [["Usage over time", "activity tokens requests prices model costs API billing charts"]],
@@ -35,7 +50,7 @@ const topics: Partial<Record<SettingsPanelId, Topic[]>> = {
   "context-files": [["Prompts & rules", "AGENTS.md instructions system prompt templates project user files"]],
   extensions: [
     ["Marketplace", "npm extensions plugins packages discover install downloads"],
-    ["Installed packages", "configure update remove reload extensions settings"],
+    ["Installed packages", "configure update remove reload extensions settings", "installed-packages"],
   ],
   mcp: [["MCP servers", "connection import discover project user json live state tools"]],
   models: [["Models", "chat picker visibility hide filter"], ["Project defaults", "starting model new chats folder"], ["Follow-up suggestions", "role smol model thinking"]],
@@ -55,6 +70,7 @@ const topics: Partial<Record<SettingsPanelId, Topic[]>> = {
     ["Runtime diagnostics", "diagnostics storage repair runtime pi sdk version logs"],
     ["Network & connections", "transport proxy timeout"],
     ["Launch configuration", "flags arguments overrides startup"],
+    ["Local backups & recovery", "backup backups recovery restore recover encrypted snapshot passphrase schedule extract storage", "local-backups"],
   ],
   updates: [["Updates & changelog", "releases version downloads"]],
   about: [["Getting started", "onboarding open setup welcome"], ["Credits", "licenses libraries"]],
@@ -64,19 +80,27 @@ const topics: Partial<Record<SettingsPanelId, Topic[]>> = {
   capabilities: [["Runtime capabilities", "extension compatibility sdk support limitations"]],
 };
 
-const normalize = (value: string) => value.toLocaleLowerCase().replace(/[-_./]+/g, " ");
+const normalize = (value: string) => value.normalize("NFKC").toLocaleLowerCase().replace(/[-_./]+/g, " ").replace(/\s+/gu, " ").trim();
 
 function findDestinations(query: string) {
-  const tokens = normalize(query).trim().split(/\s+/).filter(Boolean);
+  const exact = normalize(query);
+  const tokens = exact.split(" ").filter(Boolean);
+  const matches = (words: string) => !!tokens.length && tokens.every(token => normalize(words).includes(token));
+  const qualifiedKeyboard = tokens.some(token => /^(?:keyboard|shortcuts?|hotkeys?|bindings?|raccourcis?|tastenkürzel|клавиш\p{L}*|atajos?|快捷键|快捷方式)$/u.test(token));
   return SETTINGS_GROUPS.flatMap(group => group.items.flatMap(item => {
-    const matches = (words: string) => tokens.length && tokens.every(token => normalize(words).includes(token));
     const page = [group.section, tr(group.section), item.label, tr(item.label)].join(" ");
     const sections = (topics[item.id] ?? []).filter(([title, aliases]) => {
       if (!isDesktopHost() && ["Desktop notifications", "Getting started"].includes(title)) return false;
-      return matches([page, title, tr(title), aliases].join(" "));
+      const keyboardBackup = title === "Keyboard shortcuts" && qualifiedKeyboard
+        ? ["backup restore", ...["Export shortcuts", "Import shortcuts", "Restore shortcuts"].map(label => tr(label))].join(" ") : "";
+      return matches([page, title, tr(title), aliases, keyboardBackup].join(" "));
     });
-    if (!matches(page) && !sections.length) return [];
-    return [{ ...item, group: group.section, title: matches(page) ? undefined : sections[0]?.[0] }];
+    const pageMatch = matches(page);
+    if (!pageMatch && !sections.length) return [];
+    const exactTopic = sections.find(([title]) => exact === normalize(title) || exact === normalize(tr(title)));
+    const sameAsPageLabel = exact === normalize(item.label) || exact === normalize(tr(item.label));
+    const topic = (!sameAsPageLabel ? exactTopic : undefined) ?? (pageMatch ? undefined : sections[0]);
+    return [{ ...item, group: group.section, title: topic?.[0], anchor: topic?.[2] }];
   }));
 }
 
@@ -90,8 +114,8 @@ export function SettingsSearch({ settings, query, clearSearch, onSelect, onSave,
     action={clearSearch && { label: "Clear search", onClick: clearSearch }}>{tr("Try a shorter name or a single keyword.")}</Empty>;
   return <div className="settings-stack">
     {pages.length > 0 && <div className="settings-card settings-card-list">
-      {pages.map(({ id, icon: Icon, label, title, group }) => <button key={id} type="button"
-        onClick={() => onSelect({ panel: id, title })}
+      {pages.map(({ id, icon: Icon, label, title, anchor, group }) => <button key={id} type="button"
+        onClick={() => onSelect({ panel: id, title, anchor })}
         className="flex w-full items-center gap-3 rounded-lg px-2 py-3 text-left text-sm hover:bg-secondary focus-visible:bg-secondary">
         <Icon className="size-4 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1">
@@ -110,28 +134,34 @@ export function SettingsSearch({ settings, query, clearSearch, onSelect, onSave,
 
 // Lazy panels may not be present on the navigation frame. Stop observing as
 // soon as the heading is available, or if the user moves somewhere else.
-export function useSettingsDestination(
-  viewport: RefObject<HTMLDivElement | null>, title?: string,
-) {
+export function useSettingsDestination(viewport: RefObject<HTMLDivElement | null>, destination?: SettingsDestinationRequest) {
   useEffect(() => {
     const root = viewport.current;
-    if (!root || !title) return;
+    if (!root || !destination || destination.controller.signal.aborted) return;
+    const { anchor, title, controller } = destination;
+    const selector = anchor ? `[data-settings-target="${anchor}"]` : "h1,h2,h3,summary,label,.setting-label,.appearance-option p,button";
     const reveal = () => {
-      const match = Array.from(root.querySelectorAll<HTMLElement>("h1,h2,h3,summary,label,.setting-label,.appearance-option p,button"))
-        .find(node => !node.closest('[aria-hidden="true"],[inert],[hidden]') && node.textContent?.trim() === tr(title));
-      if (!match) return false;
+      if (controller.signal.aborted) return;
+      const match = Array.from(root.querySelectorAll<HTMLElement>(selector)).find(node =>
+        !node.closest('[aria-hidden="true"],[inert],[hidden]') && (anchor || node.textContent?.trim() === tr(title)),
+      );
+      if (!match) return;
+      const control = anchor === "agent-response-language" ? match.querySelector<HTMLElement>("#response-language:not([disabled])") : null;
+      if (anchor === "agent-response-language" && !control && match.dataset.settingsTargetState !== "unavailable") return;
+      const target = control ?? match;
+      controller.abort(); // Disarm observers before our own programmatic focus.
       for (let parent = match.parentElement; parent && parent !== root; parent = parent.parentElement) {
         if (parent instanceof HTMLDetailsElement) parent.open = true;
       }
-      if (!match.hasAttribute("tabindex") && !match.matches("summary,button")) match.tabIndex = -1;
-      match.focus({ preventScroll: true });
-      match.scrollIntoView({ block: "center", behavior: "instant" });
-      return true;
+      if (!target.hasAttribute("tabindex") && !target.matches("summary,button")) target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "center", behavior: "instant" });
     };
-    if (reveal()) return;
-    const observer = new MutationObserver(() => { if (reveal()) observer.disconnect(); });
-    observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["inert"] });
-    const timer = window.setTimeout(() => observer.disconnect(), 5000);
-    return () => { observer.disconnect(); window.clearTimeout(timer); };
-  }, [viewport, title]);
+    const observer = new MutationObserver(reveal);
+    const stop = () => observer.disconnect();
+    controller.signal.addEventListener("abort", stop, { once: true });
+    observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["inert", "hidden", "aria-hidden", "disabled", "aria-disabled", "data-settings-target-state"] });
+    reveal();
+    return () => { stop(); controller.signal.removeEventListener("abort", stop); };
+  }, [viewport, destination]);
 }

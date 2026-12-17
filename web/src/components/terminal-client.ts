@@ -60,6 +60,7 @@ export function connectTerminal(host: HTMLElement, session: Session, info: Termi
   let exited = info.ended !== undefined;
   let failed = false;
   let reading = false;
+  let readTimeouts = 0;
   let writing = false;
   let offset = 0;
   let initialized = false;
@@ -95,9 +96,11 @@ export function connectTerminal(host: HTMLElement, session: Session, info: Termi
   async function read() {
     if (reading || signal.aborted || failed || document.hidden) return;
     reading = true;
+    const readDeadline = AbortSignal.timeout(8000);
     try {
-      const result = await requestTerminal(session, { action: "read", id, offset }, signal);
+      const result = await requestTerminal(session, { action: "read", id, offset }, AbortSignal.any([signal, readDeadline]));
       if (signal.aborted) return;
+      readTimeouts = 0;
       const current = result.terminals.find(tab => tab.id === id);
       callbacks.onSnapshot(result);
       if (!current) return;
@@ -115,7 +118,12 @@ export function connectTerminal(host: HTMLElement, session: Session, info: Termi
       idle = result.output ? 0 : Math.min(idle + 1, 8);
       if (!exited) scheduleRead(30 + idle * 65);
     } catch (error) {
-      fail(error);
+      if (signal.aborted || failed) return;
+      if (!readDeadline.aborted) return fail(error);
+      // Reads are offset-based. Retry only reads and pause input until output catches up.
+      term.options.disableStdin = true;
+      if (++readTimeouts <= 2) scheduleRead(300 * readTimeouts);
+      else fail(new Error(tr("Terminal disconnected.")));
     } finally {
       reading = false;
     }

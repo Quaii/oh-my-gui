@@ -1054,12 +1054,46 @@ html,body,#root {margin:0;padding:0;border:0;border-radius:0;}
 .settings-floating-toolbar {position:absolute;inset:0 0 auto;z-index:20;pointer-events:none;background:transparent;height:var(--toolbar-height);padding-inline:var(--space-toolbar);gap:var(--space-toolbar-actions);}
 .settings-floating-toolbar> * {pointer-events:auto;}
 .settings-floating-toolbar>button,.settings-floating-toolbar>div {border-radius:var(--radius-floating);background:color-mix(in srgb,var(--background) 76%,transparent);backdrop-filter:blur(16px);box-shadow:0 0 14px 5px color-mix(in srgb,var(--background) 35%,transparent);}
+/* Keep the Settings model chooser in viewport space, without changing
+   ChatModelPicker or the other Radix menus. The search stays above one list. */
+[data-radix-popper-content-wrapper]:has(> .settings-model-picker-popover) {
+  zoom:calc(1 / var(--workspace-ui-scale,1));
+}
+[data-radix-popper-content-wrapper] > .settings-model-picker-popover {
+  zoom:var(--workspace-ui-scale,1);
+  --settings-model-picker-room:calc(var(--radix-popover-content-available-height,85dvh) / var(--workspace-ui-scale,1));
+  width:min(460px,calc((100vw - 32px) / var(--workspace-ui-scale,1)));
+  max-width:calc(var(--radix-popover-content-available-width,90vw) / var(--workspace-ui-scale,1));
+  max-height:var(--settings-model-picker-room);
+  overflow:hidden;
+}
+.settings-model-picker-popover [data-slot="command-list"] {
+  max-height:min(18rem,max(0px,calc(var(--settings-model-picker-room) - 2.5rem - 2px)));
+}
 .settings-page-content {
   max-width: 72rem;
   padding-inline: var(--space-page-inline);
   padding-block: calc(var(--toolbar-height) + var(--space-section)) var(--space-section);
 }
 .settings-mobile-search { margin-block-end: var(--space-content); }
+/* Radix uses viewport-space positions. Undo app zoom on the placement
+   wrapper, then restore it on these two Settings menus only. */
+[data-radix-popper-content-wrapper]:has(> .settings-section-menu) {
+  zoom:calc(1 / var(--workspace-ui-scale,1));
+}
+[data-radix-popper-content-wrapper] > .settings-section-menu {
+  zoom:var(--workspace-ui-scale,1);
+  min-width:min(8rem,calc((100vw - 24px) / var(--workspace-ui-scale,1)));
+  max-width:calc((100vw - 24px) / var(--workspace-ui-scale,1));
+  max-height:calc(var(--radix-dropdown-menu-content-available-height,85dvh) / var(--workspace-ui-scale,1));
+  overflow:auto;
+  overscroll-behavior:contain;
+}
+@media (max-width:640px) {
+  /* Keep nested menus reachable in narrow windows. */
+  .settings-section-submenu[data-side=right] {translate:-100% 0;}
+  .settings-section-submenu[data-side=left] {translate:100% 0;}
+}
 .settings-heading {
   display:flex;
   flex-wrap:wrap;
@@ -1416,6 +1450,20 @@ html,body,#root {margin:0;padding:0;border:0;border-radius:0;}
 @media (hover:none) {
   .assistant-reply > .message-actions-inline {opacity:1;pointer-events:auto;}
 }
+@media (hover:none) and (pointer:coarse) {
+  .user-message > .message-actions:not(.message-actions-inline) {
+    position:static;
+    inset:auto;
+    opacity:1;
+    pointer-events:auto;
+    flex-wrap:wrap;
+    justify-content:flex-end;
+  }
+  .user-message > .message-actions:not(.message-actions-inline) > button {
+    min-inline-size:44px;
+    min-block-size:44px;
+  }
+}
 .turn-activity {min-width:0;}
 .turn-activity-trigger {
   display:flex;
@@ -1481,6 +1529,22 @@ html,body,#root {margin:0;padding:0;border:0;border-radius:0;}
 .conversation-timeline-list:not(:has(.conversation-timeline-tick:is(:hover,:focus-visible))) [aria-current=location] .conversation-timeline-dash,
 .conversation-timeline-tick:is(:hover,:focus-visible) .conversation-timeline-dash {background:var(--primary);}
 /* Keep the title, close button and tabs outside the scrolling pane. */
+.session-actions-dialog {
+  max-height:min(85dvh,calc(85dvh / var(--workspace-ui-scale,1)));
+}
+@media (max-width:640px) {
+  .session-actions-dialog > [data-slot=tabs] > [data-slot=tabs-list] {
+    flex-wrap:wrap;
+    align-items:stretch;
+    width:100%;
+    height:auto;
+    overflow:visible;
+  }
+  .session-actions-dialog > [data-slot=tabs] > [data-slot=tabs-list] > [data-slot=tabs-trigger] {
+    height:auto;
+    min-height:28px;
+  }
+}
 .session-actions-dialog .action-section {
   background:var(--card);
   border-radius:var(--radius-item);

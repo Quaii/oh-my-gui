@@ -78,7 +78,7 @@ export function BackupPanel() {
     setOpen(event.currentTarget.open);
     if (event.currentTarget.open) void refresh(); else clear();
   }}>
-    <summary className="cursor-pointer text-sm font-medium">{tr("Local backups & recovery")}</summary>
+    <summary data-settings-target="local-backups" className="cursor-pointer text-sm font-medium">{tr("Local backups & recovery")}</summary>
     <div className="mt-4 grid min-w-0 gap-3 text-sm">
       <p className="text-muted-foreground">{tr("Back up saved chats, interface preferences, Pi settings, prompt and skill Markdown, activity and project policies. Project files, credential stores, installed packages and unsent drafts are excluded.")}</p>
       <p className="text-xs text-muted-foreground">{tr("Chats and settings can contain secrets. Keep the passphrase somewhere safe. Copy the complete snapshot folder to a second device for safekeeping.")}</p>
